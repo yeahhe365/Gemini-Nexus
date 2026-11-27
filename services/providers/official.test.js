@@ -156,7 +156,7 @@ describe('extractOfficialResponseData', () => {
         expect(url).toContain('/models/gemini-3.1-pro-preview:streamGenerateContent');
     });
 
-    it('maps legacy Gemini Flash UI aliases to gemini-3.8-flash', async () => {
+    it('maps legacy Gemini Flash UI aliases to gemini-4-hydrogen', async () => {
         global.fetch = vi.fn().mockResolvedValue({
             ok: true,
             body: makeSseStream('done'),
@@ -179,7 +179,7 @@ describe('extractOfficialResponseData', () => {
         );
 
         const [url] = global.fetch.mock.calls[0];
-        expect(url).toContain('/models/gemini-3.8-flash:streamGenerateContent');
+        expect(url).toContain('/models/gemini-4-hydrogen:streamGenerateContent');
     });
 
     it('does not send unsupported minimal thinking level to Gemini Pro models', async () => {

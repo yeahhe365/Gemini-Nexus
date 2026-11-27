@@ -83,7 +83,7 @@ describe('sendWebMessage', () => {
         expect(modelHeader[7]).toBe(0);
     });
 
-    it('uses the captured Gemini 3.8 Flash Web model contract', async () => {
+    it('uses the captured 4 Hydrogen Web model contract', async () => {
         global.fetch = vi.fn().mockResolvedValue({
             ok: true,
             body: makeStream(buildGeminiLine()),
@@ -143,6 +143,62 @@ describe('sendWebMessage', () => {
         expect(modelHeader[11]).toBe(1);
         expect(modelHeader[14]).toBe(8);
         expect(modelHeader[15]).toBe(1);
+    });
+
+    it('selects added Gemini 4 names through the existing mode slots', async () => {
+        const cases = [
+            {
+                model: 'gemini-4-hydrogen',
+                hash: '56fdd199312815e2',
+                capabilities: [4, 5, 6, 8, 4, 5, 6, 8],
+                legacyMode: 2,
+                mode: 1,
+            },
+            {
+                model: 'gemini-4-neon',
+                hash: 'e6fa609c3fa255c0',
+                capabilities: [4, 5, 6, 8],
+                legacyMode: 3,
+                mode: 3,
+            },
+            {
+                model: 'gemini-4-carbon',
+                hash: '95a4c0abcba24364',
+                capabilities: [4, 5, 6, 8],
+                legacyMode: 1,
+                mode: 8,
+            },
+        ];
+
+        for (const expected of cases) {
+            global.fetch = vi.fn().mockResolvedValue({
+                ok: true,
+                body: makeStream(buildGeminiLine()),
+            });
+
+            await sendWebMessage(
+                'hello',
+                {
+                    atValue: 'at-token',
+                    blValue: 'bl-token',
+                    fSid: 'sid-token',
+                    locale: 'en-US',
+                    authUser: '0',
+                },
+                expected.model,
+                [],
+                undefined,
+                undefined,
+                { thinkingLevel: 'low' }
+            );
+
+            const [, init] = global.fetch.mock.calls[0];
+            const modelHeader = JSON.parse(init.headers['x-goog-ext-525001261-jspb']);
+            expect(modelHeader[4]).toBe(expected.hash);
+            expect(modelHeader[8]).toEqual(expected.capabilities);
+            expect(modelHeader[11]).toBe(expected.legacyMode);
+            expect(modelHeader[14]).toBe(expected.mode);
+        }
     });
 
     it('sends the selected Gemini Web thinking mode as native side-channel metadata', async () => {

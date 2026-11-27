@@ -5,10 +5,11 @@
 
     const WEB_MODEL_OPTIONS = Object.freeze(
         [
-            // Gemini Web now labels this Lite tier as 3.5 Flash-Lite. The
-            // underlying Web model hash and request contract are unchanged.
-            { value: '8c46e95b1a07cecc', label: '3.5 Flash-Lite' },
-            { value: '56fdd199312815e2', label: '3.8 Flash' },
+            // 4 Hydrogen is the default. It uses the former 3.8 Flash slot:
+            // mode 1 and hash 56fdd199312815e2.
+            { value: '56fdd199312815e2', label: '4 Hydrogen' },
+            { value: 'gemini-4-neon', label: '4 Neon' },
+            { value: 'gemini-4-carbon', label: '4 Carbon' },
             { value: 'e6fa609c3fa255c0', label: '3.1 Pro' },
             { value: '95a4c0abcba24364', label: '4 Argon' },
         ].map((option) => Object.freeze(option))
@@ -26,6 +27,9 @@
         'gemini-3.1-pro': 'e6fa609c3fa255c0',
         'gemini-3-pro': 'e6fa609c3fa255c0',
         'gemini-4-argon': '95a4c0abcba24364',
+        'gemini-4-hydrogen': '56fdd199312815e2',
+        'gemini-4-neon': 'e6fa609c3fa255c0',
+        'gemini-4-carbon': '95a4c0abcba24364',
     });
 
     const WEB_MODEL_HEADER_CONFIGS = Object.freeze({
@@ -34,7 +38,7 @@
             mode: 6,
             fastThinkingLevel: 'minimal',
         }),
-        // Gemini 3.8 Flash: GA Flash lineup on Gemini Web.
+        // Gemini 3.8 Flash / 4 Hydrogen: mode 1. The picker label is 4 Hydrogen.
         '56fdd199312815e2': Object.freeze({
             hash: '56fdd199312815e2',
             // The live request uses different legacy and native mode fields.

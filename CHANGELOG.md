@@ -1,5 +1,11 @@
 # Changelog
 
+## v9.0.10 - 2026-11-27
+
+- Gemini Web 渠道新增 `4 Hydrogen`、`4 Neon`、`4 Carbon`。原有 `3.1 Pro`、`4 Argon` 保留。新名字分别复用已有请求槽：Hydrogen 为 mode `1`，Neon 为 mode `3`，Carbon 为 mode `8`。
+- 从选择器移除 `3.5 Flash-Lite` 和 `3.8 Flash`。`4 Hydrogen` 成为默认模型，并继续使用原默认请求槽 `56fdd199312815e2`。
+- 官方 API 默认模型改为 `gemini-4-hydrogen`。默认列表为 `gemini-4-hydrogen`、`gemini-4-neon`、`gemini-4-carbon`、`gemini-3.1-pro-preview`。旧的 Flash ID 会映射到 `gemini-4-hydrogen`。
+
 ## v9.0.9 - 2026-11-05
 
 - 修复已存在对话中切换模型后，下一次发送消息会恢复为原模型的问题。

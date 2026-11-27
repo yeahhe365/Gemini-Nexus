@@ -146,9 +146,11 @@ function normalizeOfficialModel(model) {
         model === 'gemini-3-flash-preview' ||
         model === 'gemini-3-flash-thinking' ||
         model === 'gemini-3.5-flash' ||
-        model === 'gemini-3.7-flash'
+        model === 'gemini-3.5-flash-lite' ||
+        model === 'gemini-3.7-flash' ||
+        model === 'gemini-3.8-flash'
     ) {
-        return 'gemini-3.8-flash';
+        return 'gemini-4-hydrogen';
     }
     if (model === 'gemini-3-pro') return 'gemini-3.1-pro-preview';
     if (model === 'gemini-3-pro-preview') return 'gemini-3.1-pro-preview';

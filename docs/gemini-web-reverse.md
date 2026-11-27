@@ -1,6 +1,6 @@
 # Gemini Web Reverse Contract
 
-Last verified: 2026-09-03 (Gemini 3.8 Flash GA lineup on Gemini Web; `56fdd199312815e2` model contract verified against live web session; older model hashes cross-checked against public reverse catalogs; protocol tokens last captured with `js-reverse` on 2026-05-26, `https://gemini.google.com/app`, locale `zh-CN`).
+Last verified: 2026-11-27 (Picker lists 4 Hydrogen as the default, plus 4 Neon, 4 Carbon, 3.1 Pro, and 4 Argon. 3.5 Flash-Lite and 3.8 Flash are no longer offered. Hydrogen still uses mode `1` / `56fdd199312815e2`.)
 
 This document records the Gemini Web assumptions used by the reverse provider. Gemini Web is not a public API, so these details should be treated as a contract that can drift.
 
@@ -15,14 +15,15 @@ Supported:
 - Upload image attachments through the current push upload endpoint before `StreamGenerate`.
 - Parse streamed text, thoughts, continuation ids, and hosted generated-image URLs.
 - Expose the current Gemini Web chat modes:
-    - `8c46e95b1a07cecc` -> `3.5 Flash-Lite`
-    - `56fdd199312815e2` -> `3.8 Flash` (default)
-    - `e6fa609c3fa255c0` -> `3.1 Pro`
-    - `95a4c0abcba24364` -> `4 Argon` (header index 14 mode `8`, index 11 `1`)
+    - `56fdd199312815e2` -> `4 Hydrogen` (default, former 3.8 Flash slot, mode `1`)
+    - `e6fa609c3fa255c0` -> `3.1 Pro` and `4 Neon` (mode `3`)
+    - `95a4c0abcba24364` -> `4 Argon` and `4 Carbon` (header index 14 mode `8`, index 11 `1`)
 
-`4 Argon` comes from the logged-in Gemini Web model menu (`otAQ7b`). The menu
-hash alone does not select it: captured requests select it with mode `8`.
-Accounts that do not have Argon are silently downgraded by Gemini Web.
+`3.5 Flash-Lite` (`8c46e95b1a07cecc`) and the `3.8 Flash` label are not in the picker.
+Saved Flash-Lite hashes still resolve for older sessions, but the UI falls back to
+4 Hydrogen when that model is no longer listed. Neon is mode `3` and Carbon is
+mode `8`. Accounts that do not have Neon or Carbon are silently downgraded by
+Gemini Web.
 
 Not claimed as complete:
 
@@ -72,7 +73,7 @@ Current field observations from `BardChatUi`:
 | :--------------- | :---------------------------------------------------------------- |
 | `4`              | Selected model hash                                               |
 | `7`              | Temporary-chat flag                                               |
-| `8`              | Client capabilities; 3.8 Flash currently uses `[4,5,6,8,4,5,6,8]` |
+| `8`              | Client capabilities; 4 Hydrogen currently uses `[4,5,6,8,4,5,6,8]` |
 | `11`             | Legacy model/mode value retained by Nexus                         |
 | `14`             | Native mode category                                              |
 | `15`             | Native thinking level                                             |

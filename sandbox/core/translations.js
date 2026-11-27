@@ -94,7 +94,7 @@ export const translations = {
         modelIds: 'Model IDs',
         modelIdsCommaSeparated: 'Model IDs (comma separated)',
         officialModelPlaceholder:
-            'e.g. gemini-3.8-flash, gemini-3.5-flash-lite, gemini-3.1-pro-preview',
+            'e.g. gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon, gemini-3.1-pro-preview',
         thinkingLevel: 'Thinking Level',
         thinkingLevelGemini3: 'Thinking Level (Gemini 3)',
         thinkingMinimal: 'Minimal',
@@ -386,7 +386,8 @@ export const translations = {
         modelListFailed: '获取模型列表失败',
         modelIds: '模型 IDs',
         modelIdsCommaSeparated: '模型 IDs（逗号分隔）',
-        officialModelPlaceholder: '例如 gemini-3.8-flash, gemini-3.5-flash-lite, gemini-3.1-pro-preview',
+        officialModelPlaceholder:
+            '例如 gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon, gemini-3.1-pro-preview',
         thinkingLevel: '思考级别',
         thinkingLevelGemini3: '思考级别（Gemini 3）',
         thinkingMinimal: 'Minimal',
