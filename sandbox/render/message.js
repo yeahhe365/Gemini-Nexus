@@ -1,6 +1,7 @@
 import { renderContent } from './content.js';
 import { createCopyButton } from './copy_button.js';
 import { createMessageEditControl } from './message_edit.js';
+import { createDeleteFromHereButton, createRetryButton } from './message_rewind.js';
 import { createGeneratedImagesGrid, createUserImagesGrid } from './message_media.js';
 import { getMessageSpacingKind, isToolMessageKind, syncMessageSpacing } from './message_spacing.js';
 import { cleanupStructuredSourceText, createSourcesElement } from './sources.js';
@@ -195,6 +196,15 @@ export function appendMessage(
             });
 
             getMessageActionsHost()?.appendChild(editController.button);
+        }
+
+        if (role === 'user' && !isToolMessage) {
+            if (typeof options.onRetry === 'function') {
+                getMessageActionsHost()?.appendChild(createRetryButton(options.onRetry));
+            }
+            if (typeof options.onDelete === 'function') {
+                getMessageActionsHost()?.appendChild(createDeleteFromHereButton(options.onDelete));
+            }
         }
     }
 

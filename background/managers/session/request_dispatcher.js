@@ -521,10 +521,9 @@ export class RequestDispatcher {
         let attemptCount = 0;
         const maxAttempts = Math.max(3, this.auth.accountIndices.length > 1 ? 3 : 2);
 
-        if (getRequestHistory(request)) {
-            throw new Error('History editing is not supported for Gemini Web Client.');
-        }
-
+        // Native Gemini Web context IDs are stripped below, so the transcript is
+        // always rebuilt from local history; a historyOverride (retry / rewind)
+        // therefore works the same way as for the stateless API providers.
         const history = await resolveRequestHistory(request, files);
 
         // Concatenate System Instruction for Web Client

@@ -109,11 +109,14 @@ export class PromptController {
     }
 
     getMessageEditOptions(messageIndex) {
-        if (!this.canEditHistory()) return {};
-
-        return {
-            onEdit: (nextText) => this.resendFromMessage(messageIndex, nextText),
+        const options = {
+            onRetry: () => this.retryFromMessage(messageIndex),
+            onDelete: () => this.deleteFromMessage(messageIndex),
         };
+        if (this.canEditHistory()) {
+            options.onEdit = (nextText) => this.resendFromMessage(messageIndex, nextText);
+        }
+        return options;
     }
 
     isSessionGenerating(sessionId) {
@@ -257,6 +260,46 @@ export class PromptController {
             }, 3000);
             return false;
         }
+
+        return this.rewindAndResend(messageIndex, editedText);
+    }
+
+    async retryFromMessage(messageIndex) {
+        const session = this.sessionManager.getCurrentSession();
+        const target = session?.messages?.[messageIndex];
+        if (!target || target.role !== 'user') return false;
+        return this.rewindAndResend(messageIndex, target.text || '');
+    }
+
+    deleteFromMessage(messageIndex) {
+        const currentId = this.sessionManager.currentSessionId;
+        if (!currentId || this.isSessionGenerating(currentId)) return false;
+
+        const result = this.sessionManager.truncateFromUserMessage(currentId, messageIndex);
+        if (!result) return false;
+
+        if (result.isEmpty) {
+            this.sessionManager.deleteSession(currentId);
+            saveSessionsToStorage(this.sessionManager.getPersistableSessions(), {
+                type: 'deleteSession',
+                sessionId: currentId,
+            });
+            this.app.sessionFlow.enterDraft();
+            return true;
+        }
+
+        saveSessionsToStorage(this.sessionManager.getPersistableSessions(), {
+            type: 'replaceSession',
+            sessionId: currentId,
+        });
+        this.app.sessionFlow.refreshHistoryUI();
+        this.app.rerender();
+        return true;
+    }
+
+    async rewindAndResend(messageIndex, editedText) {
+        const currentId = this.sessionManager.currentSessionId;
+        if (this.isSessionGenerating(currentId)) return false;
 
         const session = this.sessionManager.getCurrentSession();
         if (!session || !Array.isArray(session.messages)) return false;

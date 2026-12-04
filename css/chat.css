@@ -180,7 +180,9 @@ body.layout-wide .msg.ai {
 }
 
 .message-actions .copy-btn,
-.message-actions .edit-btn {
+.message-actions .edit-btn,
+.message-actions .retry-btn,
+.message-actions .delete-from-here-btn {
     display: flex;
     width: 28px;
     height: 28px;
@@ -199,13 +201,34 @@ body.layout-wide .msg.ai {
 }
 
 .message-actions .copy-btn:hover,
-.message-actions .edit-btn:hover {
+.message-actions .edit-btn:hover,
+.message-actions .retry-btn:hover,
+.message-actions .delete-from-here-btn:hover {
     background: var(--btn-hover);
     color: var(--text-primary);
 }
 
+.message-actions .delete-from-here-btn.confirming,
+.message-actions .delete-from-here-btn.confirming:hover {
+    background: rgba(217, 48, 37, 0.12);
+    color: #d93025;
+}
+
+.message-actions .retry-btn:disabled,
+.message-actions .delete-from-here-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.msg.editing .message-actions .retry-btn,
+.msg.editing .message-actions .delete-from-here-btn {
+    display: none;
+}
+
 .message-actions .copy-btn svg,
-.message-actions .edit-btn svg {
+.message-actions .edit-btn svg,
+.message-actions .retry-btn svg,
+.message-actions .delete-from-here-btn svg {
     width: 16px;
     height: 16px;
 }

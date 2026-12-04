@@ -279,6 +279,25 @@ export class SessionManager {
         };
     }
 
+    truncateFromUserMessage(id, messageIndex) {
+        const session = this.sessions.find((storedSession) => storedSession.id === id);
+        if (!session || !Array.isArray(session.messages)) return null;
+
+        const target = session.messages[messageIndex];
+        if (!target || target.role !== 'user') return null;
+
+        session.messages = session.messages.slice(0, messageIndex);
+        session.context = null;
+        session.contextSummary = null;
+        session.timestamp = Date.now();
+
+        return {
+            session,
+            removedMessage: target,
+            isEmpty: session.messages.length === 0,
+        };
+    }
+
     updateContext(id, context) {
         const session = this.sessions.find((storedSession) => storedSession.id === id);
         if (session) {

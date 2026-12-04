@@ -191,3 +191,45 @@ describe('SessionManager draft and persistence state', () => {
         expect(manager.getSessionById('session-1').groupId).toBeNull();
     });
 });
+
+describe('SessionManager truncateFromUserMessage', () => {
+    it('removes the target user message and everything after it', () => {
+        const manager = new SessionManager();
+        const session = manager.createSession();
+        manager.addMessage(session.id, 'user', 'q1');
+        manager.addMessage(session.id, 'ai', 'a1');
+        manager.addMessage(session.id, 'user', 'q2');
+        manager.addMessage(session.id, 'ai', 'a2');
+        session.context = { cid: 'x' };
+        session.contextSummary = { sourceMessageCount: 3 };
+
+        const result = manager.truncateFromUserMessage(session.id, 2);
+
+        expect(result.isEmpty).toBe(false);
+        expect(session.messages.map((message) => message.text)).toEqual(['q1', 'a1']);
+        expect(session.context).toBeNull();
+        expect(session.contextSummary).toBeNull();
+    });
+
+    it('reports an empty session when truncating from the first message', () => {
+        const manager = new SessionManager();
+        const session = manager.createSession();
+        manager.addMessage(session.id, 'user', 'q1');
+        manager.addMessage(session.id, 'ai', 'a1');
+
+        const result = manager.truncateFromUserMessage(session.id, 0);
+
+        expect(result.isEmpty).toBe(true);
+        expect(session.messages).toEqual([]);
+    });
+
+    it('refuses to truncate from a non-user message', () => {
+        const manager = new SessionManager();
+        const session = manager.createSession();
+        manager.addMessage(session.id, 'user', 'q1');
+        manager.addMessage(session.id, 'ai', 'a1');
+
+        expect(manager.truncateFromUserMessage(session.id, 1)).toBeNull();
+        expect(session.messages).toHaveLength(2);
+    });
+});

@@ -18,11 +18,6 @@ export { hasInlinePageSnapshot } from './prompt/tool_loop.js';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const REQUEST_CANCELLED_TEXT = 'Request cancelled.';
 
-async function getStoredProvider() {
-    const stored = await chrome.storage.local.get(['geminiProvider', 'geminiUseOfficialApi']);
-    return stored.geminiProvider || (stored.geminiUseOfficialApi === true ? 'official' : 'web');
-}
-
 async function sendRuntimeMessage(message) {
     try {
         await chrome.runtime.sendMessage(message);
@@ -129,10 +124,8 @@ export class PromptHandler {
 
             try {
                 if (request.sessionSnapshot) {
-                    const provider = await getStoredProvider();
-                    if (provider === 'web') {
-                        throw new Error('History editing is not supported for Gemini Web Client.');
-                    }
+                    // Every provider (including Gemini Web, which rebuilds the
+                    // transcript from local history) can rewind to a snapshot.
                     const snapshotSaved = await replaceSessionSnapshot(request.sessionSnapshot);
                     if (!snapshotSaved) {
                         throw new Error('Could not save edited session before sending prompt.');

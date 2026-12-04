@@ -98,6 +98,11 @@ export class SessionFlowController {
         session.messages.forEach((message, index) => {
             if (this.shouldSkipRestoredMessage(message)) return;
 
+            const historyActions =
+                message.role === 'user' && this.getMessageKind(message) !== 'tool-output'
+                    ? this.app.prompt.getMessageEditOptions(index) || {}
+                    : {};
+
             if (index === compressionNoticeIndex) {
                 this.appendRestoredCompressionNotice();
             }
@@ -127,10 +132,9 @@ export class SessionFlowController {
                     isCollapsed: true,
                     thoughtsDurationSeconds: message.thoughtsDurationSeconds,
                     autoScroll: false,
-                    onEdit:
-                        message.role === 'user' && this.getMessageKind(message) !== 'tool-output'
-                            ? this.app.prompt.getMessageEditOptions(index).onEdit
-                            : null,
+                    onEdit: historyActions.onEdit || null,
+                    onRetry: historyActions.onRetry || null,
+                    onDelete: historyActions.onDelete || null,
                 }
             );
         });
