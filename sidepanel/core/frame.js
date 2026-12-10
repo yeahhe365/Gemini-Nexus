@@ -1,4 +1,4 @@
-import { isDesktopAskLocation } from '../../shared/desktop_ask.js';
+import { isDesktopAskLocation } from '../../shared/config/desktop_ask.js';
 
 export class FrameManager {
     constructor() {

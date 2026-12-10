@@ -1,5 +1,5 @@
 import { CONNECTION_STORAGE_KEYS } from '../../shared/settings/connection.js';
-import { isDesktopAskLocation } from '../../shared/desktop_ask.js';
+import { isDesktopAskLocation } from '../../shared/config/desktop_ask.js';
 import { getRuntimeLastErrorMessage } from '../../shared/logging/runtime_error.js';
 import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../../shared/settings/selection_tools.js';
 import {

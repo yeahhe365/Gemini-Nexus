@@ -1,4 +1,4 @@
-import { DESKTOP_ASK_PATH } from '../shared/desktop_ask.js';
+import { DESKTOP_ASK_PATH } from '../shared/config/desktop_ask.js';
 
 let openingWindow = null;
 

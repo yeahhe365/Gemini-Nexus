@@ -1,5 +1,5 @@
 import { downloadFile, downloadText } from './downloads.js';
-import { DESKTOP_ASK_TITLE } from '../../shared/desktop_ask.js';
+import { DESKTOP_ASK_TITLE } from '../../shared/config/desktop_ask.js';
 import { getRuntimeLastError } from '../../shared/logging/runtime_error.js';
 import {
     HISTORY_STORAGE_KEYS,

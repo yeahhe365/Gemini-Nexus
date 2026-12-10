@@ -3,7 +3,7 @@ import { PromptPreviewHandler } from './prompt_preview_handler.js';
 import { QuickAskHandler } from './quick_ask_handler.js';
 import { ContextHandler } from './context_handler.js';
 import { TtsHandler } from './tts_handler.js';
-import { isDesktopAskLocation } from '../../../shared/desktop_ask.js';
+import { isDesktopAskLocation } from '../../../shared/config/desktop_ask.js';
 
 function getDesktopAskTabId(sender) {
     if (
