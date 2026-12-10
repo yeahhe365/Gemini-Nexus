@@ -48,6 +48,13 @@ jobs:
       - name: Run project checks
         run: npm run check
 
+      - name: Show formatting diff on failed checks
+        if: failure()
+        run: |
+          npm run format
+          git diff --stat
+          git diff -- sandbox content shared css
+
       - name: Build extension bundle
         run: npm run package:extension
 

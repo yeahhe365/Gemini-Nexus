@@ -41,8 +41,7 @@ export class SessionFlowController {
         const previousSessionId = this.sessionManager.currentSessionId;
         const isSameSession = previousSessionId === sessionId;
         const restoreScrollState =
-            options.restoreScrollState ||
-            (isSameSession ? this.ui.getChatScrollState?.() : null);
+            options.restoreScrollState || (isSameSession ? this.ui.getChatScrollState?.() : null);
 
         this.app.messageHandler.resetStream();
         this.sessionManager.setCurrentId(sessionId);

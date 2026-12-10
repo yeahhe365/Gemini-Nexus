@@ -1,5 +1,8 @@
 import { t } from '../core/i18n.js';
-import { buildConversationOutlineTurns, findActiveConversationTurn } from './conversation_outline.js';
+import {
+    buildConversationOutlineTurns,
+    findActiveConversationTurn,
+} from './conversation_outline.js';
 
 function setActiveOutlineTurn(controller, messageIndex) {
     controller.listEl?.querySelectorAll('[data-message-index]').forEach((row) => {
