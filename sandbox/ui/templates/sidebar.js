@@ -23,6 +23,10 @@ export const SidebarTemplate = `
                     ${TemplateIcons.SEARCH}
                     <span data-i18n="searchPlaceholder">Search for chats</span>
                 </button>
+                <button id="sidebar-outline-toggle" class="sidebar-action-row" type="button" data-i18n-title="conversationOutline" title="Conversation outline" aria-pressed="false">
+                    ${TemplateIcons.SUMMARY}
+                    <span data-i18n="conversationOutline">Conversation outline</span>
+                </button>
                 <button id="new-group-sidebar-btn" class="sidebar-action-row" data-i18n-title="newGroupTooltip" title="New Group">
                     ${TemplateIcons.NEW_GROUP}
                     <span data-i18n="newGroup">New Group</span>

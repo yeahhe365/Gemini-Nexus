@@ -161,7 +161,7 @@ describe('SessionFlowController', () => {
             undefined,
             undefined,
             undefined,
-            expect.objectContaining({ autoScroll: false })
+            expect.objectContaining({ autoScroll: false, sessionMessageIndex: 0 })
         );
         expect(appendMessage).toHaveBeenNthCalledWith(
             2,

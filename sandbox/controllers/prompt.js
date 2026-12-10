@@ -295,7 +295,10 @@ export class PromptController {
             displayAttachments,
             null,
             null,
-            this.getMessageEditOptions(messageIndex)
+            {
+                ...this.getMessageEditOptions(messageIndex),
+                sessionMessageIndex: messageIndex,
+            }
         );
 
         this.sessionManager.addMessage(currentId, 'user', text, displayAttachments);

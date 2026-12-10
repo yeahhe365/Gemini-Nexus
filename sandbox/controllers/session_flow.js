@@ -97,6 +97,7 @@ export class SessionFlowController {
                         isCollapsed: true,
                         thoughtsDurationSeconds: message.thoughtsDurationSeconds,
                         autoScroll: false,
+                        sessionMessageIndex: index,
                         onEdit:
                             message.role === 'user' &&
                             this.getMessageKind(message) !== 'tool-output'

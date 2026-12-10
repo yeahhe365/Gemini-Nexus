@@ -27,6 +27,7 @@ describe('SidebarTemplate', () => {
         expect(header.lastElementChild.id).toBe('close-sidebar');
         expect(actions.querySelector('#new-chat-sidebar-btn')).not.toBeNull();
         expect(actions.querySelector('#sidebar-search-toggle')).not.toBeNull();
+        expect(actions.querySelector('#sidebar-outline-toggle')).not.toBeNull();
         expect(actions.querySelector('#new-group-sidebar-btn')).not.toBeNull();
 
         const searchPanel = actions.querySelector('.search-container');
