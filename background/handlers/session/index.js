@@ -10,7 +10,8 @@ function getDesktopAskTabId(sender) {
         sender?.id !== chrome.runtime.id ||
         !sender?.url ||
         !isDesktopAskLocation(sender.url) ||
-        !Number.isInteger(sender.tab?.id)
+        !Number.isInteger(sender.tab?.id) ||
+        sender.tab.id <= 0
     ) {
         return null;
     }

@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bindAppEvents } from './events.js';
 import { LIVE_ARTIFACT_FOLLOWUP_EVENT } from '../core/live_artifacts.js';
+import { sendToBackground } from '../../shared/messaging/index.js';
 
 vi.mock('../../shared/messaging/index.js', () => ({
     sendToBackground: vi.fn(),
@@ -23,6 +24,8 @@ function installFooterDom() {
                 <button id="tools-more-btn" aria-expanded="false"></button>
                 <div id="tools-more-menu" hidden>
                     <button id="quote-btn"></button>
+                    <button id="notebooklm-btn"></button>
+                    <button id="desktop-ask-btn"></button>
                     <button id="screen-capture-btn"></button>
                 </div>
             </div>
@@ -67,6 +70,20 @@ describe('app events', () => {
     afterEach(() => {
         vi.runOnlyPendingTimers();
         vi.useRealTimers();
+    });
+
+    it('uses the existing More menu for NotebookLM and the desktop window', () => {
+        const app = { isGenerating: false, handleModelChange: vi.fn() };
+        const ui = { inputFn: document.getElementById('prompt'), updateStatus: vi.fn() };
+
+        bindAppEvents(app, ui);
+        document.getElementById('notebooklm-btn').click();
+        expect(window.parent.postMessage).toHaveBeenCalledWith(
+            { action: 'OPEN_EXTERNAL_URL', payload: { url: 'https://notebooklm.google.com/' } },
+            '*'
+        );
+        document.getElementById('desktop-ask-btn').click();
+        expect(sendToBackground).toHaveBeenCalledWith({ action: 'OPEN_DESKTOP_ASK' });
     });
 
     it('requests the independent screen-capture mode from the parent bridge', () => {

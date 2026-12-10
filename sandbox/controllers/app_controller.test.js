@@ -99,6 +99,25 @@ describe('AppController session restore behavior', () => {
         vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
     });
 
+    it('keeps the desktop draft when another window updates shared conversation history', async () => {
+        const { app, ui, sessionManager } = createAppHarness();
+        await app.handleIncomingMessage({ data: { action: 'SET_DESKTOP_ASK_MODE' } });
+        await app.handleIncomingMessage(restoreEvent([realSession()]));
+        expect(sessionManager.currentSessionId).toBeNull();
+        ui.resetInput.mockClear();
+        ui.inputFn.value = 'Unsent selection';
+
+        await app.handleIncomingMessage(restoreEvent([realSession({ title: 'Updated chat' })]));
+        expect(ui.inputFn.value).toBe('Unsent selection');
+        expect(ui.resetInput).not.toHaveBeenCalled();
+        expect(sessionManager.currentSessionId).toBeNull();
+
+        app.togglePageContext();
+        app.toggleBrowserControl(true);
+        expect(app.pageContextActive).toBe(false);
+        expect(app.browserControlActive).toBe(false);
+    });
+
     it('restores a valid remembered-tab bound session', async () => {
         const { app, sessionManager, ui } = createAppHarness();
         app.currentTabId = 123;

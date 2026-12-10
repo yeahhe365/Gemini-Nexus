@@ -86,7 +86,9 @@ const PROMPT_MESSAGE_ACTIONS = new Set([
 
 export function isMessageForCurrentTab(state, message) {
     if (Number.isInteger(message?.desktopTabId)) {
-        return state.isDesktopPage === true && message.desktopTabId === getMessageTargetTabId(state);
+        return (
+            state.isDesktopPage === true && message.desktopTabId === getMessageTargetTabId(state)
+        );
     }
     if (state.isDesktopPage && PROMPT_MESSAGE_ACTIONS.has(message?.action)) return false;
     if (!message || !Object.prototype.hasOwnProperty.call(message, 'tabId')) {

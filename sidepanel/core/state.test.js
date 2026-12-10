@@ -134,6 +134,38 @@ describe('StateManager tab ownership', () => {
         ).toBe(false);
     });
 
+    it('starts desktop ask as a fresh draft without consuming pending side panel actions', () => {
+        window.history.replaceState(null, '', '/sidepanel/index.html?standalone=1&desktop=1');
+        const frame = createFrame();
+        const listeners = setupChromeWithLocalData({
+            geminiSidebarBehavior: 'restore',
+            geminiSidebarExpanded: true,
+            pendingSessionId: 'normal-session',
+            pendingMode: 'browser_control',
+        });
+        const manager = new StateManager(frame);
+
+        manager.init();
+        manager.markUiReady();
+        expect(manager.isDesktopPage).toBe(true);
+        expect(manager.getCurrentTabId()).toBeNull();
+        expect(frame.postMessage).toHaveBeenCalledWith({ action: 'SET_DESKTOP_ASK_MODE' });
+        expect(frame.postMessage).toHaveBeenCalledWith({
+            action: 'RESTORE_SIDEBAR_BEHAVIOR',
+            payload: 'new',
+        });
+        expect(frame.postMessage).toHaveBeenCalledWith({
+            action: 'RESTORE_SIDEBAR_EXPANDED',
+            payload: false,
+        });
+        expect(frame.postMessage).toHaveBeenCalledWith({ action: 'FOCUS_DESKTOP_ASK_INPUT' });
+        expect(chrome.storage.local.remove).not.toHaveBeenCalled();
+
+        frame.postMessage.mockClear();
+        listeners.storageChanged({ geminiSidePanelSessionBindings: { newValue: {} } }, 'session');
+        expect(frame.postMessage).not.toHaveBeenCalled();
+    });
+
     it('keeps a tab-scoped side panel bound to its owner tab when active tab changes', () => {
         window.history.replaceState(null, '', '/sidepanel/index.html?tabId=11');
         const listeners = setupChrome(22);

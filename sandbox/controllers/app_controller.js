@@ -63,6 +63,7 @@ export class AppController {
     }
 
     togglePageContext() {
+        if (this.isDesktopAsk) return;
         this.pageContextActive = !this.pageContextActive;
         this.ui.chat.togglePageContext(this.pageContextActive);
 
@@ -474,6 +475,12 @@ export class AppController {
                 return;
             }
             if (payload.action === 'BACKGROUND_REQUEST_ERROR') {
+                if (payload.requestAction === 'OPEN_DESKTOP_ASK') {
+                    if (!this.isGenerating) {
+                        this.ui.updateStatus(payload.error || 'Could not open desktop ask.');
+                    }
+                    return;
+                }
                 // SEND_PROMPT sets isGenerating before the parent forwards the
                 // message. Clear loading if sendMessage failed mid-flight.
                 this.prompt.forceClearGenerating({

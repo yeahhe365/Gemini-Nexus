@@ -260,7 +260,11 @@ export class StateManager {
         this.frame.reveal();
 
         const restoreData = this.isDesktopPage
-            ? { ...this.localStorageData, geminiSidebarBehavior: 'new', geminiSidebarExpanded: false }
+            ? {
+                  ...this.localStorageData,
+                  geminiSidebarBehavior: 'new',
+                  geminiSidebarExpanded: false,
+              }
             : this.localStorageData;
         const restoreMessages = createInitialRestoreMessages(restoreData, {
             theme:

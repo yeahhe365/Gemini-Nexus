@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { forwardToBackground } from './background_forwarding.js';
+import { forwardToBackground, isMessageForCurrentTab } from './background_forwarding.js';
 
 describe('request preview forwarding', () => {
     let bridge;
@@ -43,5 +43,23 @@ describe('request preview forwarding', () => {
         expect(bridge.postBackgroundMessage).not.toHaveBeenCalledWith(
             expect.objectContaining({ action: 'BACKGROUND_REQUEST_ERROR' })
         );
+    });
+});
+
+describe('desktop prompt routing', () => {
+    it('delivers desktop updates only to their owning popup and preserves shared history updates', () => {
+        const desktop = { isDesktopPage: true, getMessageTargetTabId: () => 42 };
+        const otherDesktop = { isDesktopPage: true, getMessageTargetTabId: () => 43 };
+        const sidepanel = { getMessageTargetTabId: () => 42 };
+        const scoped = { action: 'GEMINI_REPLY', desktopTabId: 42 };
+        const ordinary = { action: 'GEMINI_REPLY' };
+        const shared = { action: 'SESSIONS_UPDATED' };
+
+        expect(isMessageForCurrentTab(desktop, scoped)).toBe(true);
+        expect(isMessageForCurrentTab(otherDesktop, scoped)).toBe(false);
+        expect(isMessageForCurrentTab(sidepanel, scoped)).toBe(false);
+        expect(isMessageForCurrentTab(desktop, ordinary)).toBe(false);
+        expect(isMessageForCurrentTab(sidepanel, ordinary)).toBe(true);
+        expect(isMessageForCurrentTab(desktop, shared)).toBe(true);
     });
 });
