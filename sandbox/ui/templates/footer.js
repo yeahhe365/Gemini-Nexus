@@ -84,7 +84,7 @@ export const FooterTemplate = `
                 </div>
 
                 <div class="composer-actions-right">
-                    <button id="send" type="button" data-i18n-title="sendMessageTooltip" title="Send message (Enter)" class="is-empty" aria-disabled="true">
+                    <button id="send" type="button" data-i18n-title="sendMessageTooltip" title="Send message (Ctrl+Enter / Cmd+Enter)" class="is-empty" aria-disabled="true">
                         ${TemplateIcons.SEND}
                     </button>
                 </div>

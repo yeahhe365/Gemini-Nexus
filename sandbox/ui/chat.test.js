@@ -163,6 +163,103 @@ describe('ChatController streaming scroll following', () => {
         expect(historyDiv.scrollTo).not.toHaveBeenCalled();
     });
 
+    it('locks bottom following after even a slight upward wheel gesture', () => {
+        const { controller, historyDiv } = createController();
+        setScrollMetrics(historyDiv, {
+            scrollHeight: 1000,
+            clientHeight: 400,
+            scrollTop: 600,
+        });
+        controller.handleHistoryScroll();
+        historyDiv.scrollTo.mockClear();
+
+        historyDiv.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+        historyDiv.scrollTop = 599;
+        controller.handleHistoryScroll();
+        // A duplicate scroll event near the bottom must not unlock the user pause.
+        controller.handleHistoryScroll();
+
+        setScrollMetrics(historyDiv, {
+            scrollHeight: 1300,
+            clientHeight: 400,
+            scrollTop: 599,
+        });
+        controller.followStreamingContent();
+
+        expect(controller.userPausedBottomFollowing).toBe(true);
+        expect(controller.shouldFollowBottom).toBe(false);
+        expect(historyDiv.scrollTo).not.toHaveBeenCalled();
+    });
+
+    it('resumes following only after the user returns to the actual bottom', () => {
+        const { controller, historyDiv } = createController();
+        setScrollMetrics(historyDiv, {
+            scrollHeight: 1000,
+            clientHeight: 400,
+            scrollTop: 600,
+        });
+        controller.handleHistoryScroll();
+
+        historyDiv.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+        historyDiv.scrollTop = 599;
+        controller.handleHistoryScroll();
+        expect(controller.userPausedBottomFollowing).toBe(true);
+
+        historyDiv.scrollTop = 600;
+        controller.handleHistoryScroll();
+
+        expect(controller.userPausedBottomFollowing).toBe(false);
+        expect(controller.shouldFollowBottom).toBe(true);
+    });
+
+    it('keeps a manually paused near-bottom state across a session refresh', () => {
+        const { controller, historyDiv } = createController();
+        setScrollMetrics(historyDiv, {
+            scrollHeight: 1000,
+            clientHeight: 400,
+            scrollTop: 600,
+        });
+        controller.handleHistoryScroll();
+        historyDiv.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+        historyDiv.scrollTop = 599;
+        controller.handleHistoryScroll();
+        const state = controller.getScrollState();
+        controller.clear();
+        controller.restoreScrollState(state);
+        vi.advanceTimersByTime(50);
+        historyDiv.scrollTo.mockClear();
+        controller.followStreamingContent();
+
+        expect(controller.userPausedBottomFollowing).toBe(true);
+        expect(controller.shouldFollowBottom).toBe(false);
+        expect(historyDiv.scrollTop).toBe(599);
+        expect(historyDiv.scrollTo).not.toHaveBeenCalled();
+    });
+
+    it('cancels a queued automatic scroll when the user scrolls upward', () => {
+        const { controller, historyDiv } = createController();
+        setScrollMetrics(historyDiv, {
+            scrollHeight: 1000,
+            clientHeight: 400,
+            scrollTop: 600,
+        });
+        controller.handleHistoryScroll();
+        let queued;
+        window.requestAnimationFrame.mockImplementation((callback) => {
+            queued = callback;
+            return 42;
+        });
+        const cancel = vi.spyOn(window, 'cancelAnimationFrame');
+        controller.followStreamingContent();
+        historyDiv.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+
+        expect(cancel).toHaveBeenCalledWith(42);
+        expect(controller.scrollFrame).toBeNull();
+        queued();
+        expect(historyDiv.scrollTo).not.toHaveBeenCalled();
+        cancel.mockRestore();
+    });
+
     it('releases artifact resources when clearing history', () => {
         const { controller, historyDiv } = createController();
         const artifact = document.createElement('div');

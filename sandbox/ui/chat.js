@@ -4,6 +4,10 @@ import { cleanupLiveArtifacts } from '../render/artifacts.js';
 import { TemplateIcons } from './templates/icons.js';
 import '../../shared/ui/copy_feedback.js';
 
+const BOTTOM_FOLLOW_THRESHOLD_PX = 120;
+const BOTTOM_RESUME_THRESHOLD_PX = 2;
+const UPWARD_SCROLL_EPSILON_PX = 0.5;
+
 export class ChatController {
     constructor(elements) {
         this.historyDiv = elements.historyDiv;
@@ -15,6 +19,9 @@ export class ChatController {
         this.imagePreview = elements.imagePreview || document.getElementById('image-preview');
         this.footerEl = document.querySelector('.footer');
         this.shouldFollowBottom = true;
+        this.userPausedBottomFollowing = false;
+        this.lastHistoryScrollTop = this.historyDiv?.scrollTop || 0;
+        this.lastTouchY = null;
         this.scrollFrame = null;
         this.resizeObserver = null;
         this.footerResizeObserver = null;
@@ -119,6 +126,52 @@ export class ChatController {
             this.historyDiv.addEventListener('scroll', () => this.handleHistoryScroll(), {
                 passive: true,
             });
+            this.historyDiv.addEventListener(
+                'wheel',
+                (event) => {
+                    if (event.deltaY < 0) this.pauseBottomFollowingFromUser();
+                },
+                { passive: true }
+            );
+            this.historyDiv.addEventListener(
+                'touchstart',
+                (event) => {
+                    this.lastTouchY = event.touches[0]?.clientY ?? null;
+                },
+                { passive: true }
+            );
+            this.historyDiv.addEventListener(
+                'touchmove',
+                (event) => {
+                    const currentY = event.touches[0]?.clientY ?? null;
+                    if (
+                        currentY !== null &&
+                        this.lastTouchY !== null &&
+                        currentY > this.lastTouchY
+                    ) {
+                        this.pauseBottomFollowingFromUser();
+                    }
+                    this.lastTouchY = currentY;
+                },
+                { passive: true }
+            );
+            this.historyDiv.addEventListener(
+                'touchend',
+                () => {
+                    this.lastTouchY = null;
+                },
+                { passive: true }
+            );
+            this.historyDiv.addEventListener('keydown', (event) => {
+                if (
+                    event.key === 'ArrowUp' ||
+                    event.key === 'PageUp' ||
+                    event.key === 'Home' ||
+                    (event.key === ' ' && event.shiftKey)
+                ) {
+                    this.pauseBottomFollowingFromUser();
+                }
+            });
             this.initScrollObservers();
         }
     }
@@ -153,11 +206,15 @@ export class ChatController {
         // alone would orphan them.
         if (this.historyDiv) {
             cleanupLiveArtifacts(this.historyDiv);
+            this.cancelScheduledBottomScroll();
             this.historyDiv.innerHTML = '';
+            this.userPausedBottomFollowing = false;
+            this.shouldFollowBottom = true;
+            this.lastHistoryScrollTop = this.historyDiv.scrollTop;
         }
     }
 
-    isNearBottom(threshold = 120) {
+    isNearBottom(threshold = BOTTOM_FOLLOW_THRESHOLD_PX) {
         if (!this.historyDiv) return null;
 
         const distanceFromBottom =
@@ -174,14 +231,58 @@ export class ChatController {
             scrollHeight: this.historyDiv.scrollHeight,
             clientHeight: this.historyDiv.clientHeight,
             isNearBottom: this.isNearBottom(),
+            userPausedBottomFollowing: this.userPausedBottomFollowing,
         };
     }
 
     handleHistoryScroll() {
-        const isNearBottom = this.isNearBottom();
-        if (isNearBottom !== null) {
-            this.shouldFollowBottom = isNearBottom;
+        if (!this.historyDiv) return;
+
+        const currentScrollTop = this.historyDiv.scrollTop;
+        const movedUp = currentScrollTop < this.lastHistoryScrollTop - UPWARD_SCROLL_EPSILON_PX;
+        const movedDown = currentScrollTop > this.lastHistoryScrollTop + UPWARD_SCROLL_EPSILON_PX;
+        this.lastHistoryScrollTop = currentScrollTop;
+
+        if (movedUp) {
+            this.userPausedBottomFollowing = true;
+            this.pauseBottomFollowing();
+            return;
         }
+
+        if (this.userPausedBottomFollowing) {
+            if (movedDown && this.isNearBottom(BOTTOM_RESUME_THRESHOLD_PX)) {
+                this.userPausedBottomFollowing = false;
+                this.shouldFollowBottom = true;
+            } else {
+                this.pauseBottomFollowing();
+            }
+            return;
+        }
+
+        if (this.isNearBottom()) {
+            this.shouldFollowBottom = true;
+            return;
+        }
+        this.pauseBottomFollowing();
+    }
+
+    cancelScheduledBottomScroll() {
+        if (this.scrollFrame === null) return;
+        window.cancelAnimationFrame(this.scrollFrame);
+        this.scrollFrame = null;
+    }
+
+    pauseBottomFollowing() {
+        this.shouldFollowBottom = false;
+        this.cancelScheduledBottomScroll();
+    }
+
+    pauseBottomFollowingFromUser() {
+        if (this.historyDiv) {
+            this.lastHistoryScrollTop = this.historyDiv.scrollTop;
+        }
+        this.userPausedBottomFollowing = true;
+        this.pauseBottomFollowing();
     }
 
     initScrollObservers() {
@@ -218,11 +319,12 @@ export class ChatController {
 
     scheduleBottomScroll(behavior = 'instant') {
         if (!this.historyDiv) return;
+        if (!this.shouldFollowBottom) return;
         if (this.scrollFrame !== null) return;
 
         this.scrollFrame = window.requestAnimationFrame(() => {
             this.scrollFrame = null;
-            if (!this.historyDiv) return;
+            if (!this.historyDiv || !this.shouldFollowBottom) return;
             this.historyDiv.scrollTo({
                 top: this.historyDiv.scrollHeight,
                 behavior,
@@ -238,19 +340,28 @@ export class ChatController {
     restoreScrollState(state) {
         if (!this.historyDiv || !state) return;
 
+        // Prevent observer-driven scrolling during a history rebuild.
+        if (state.userPausedBottomFollowing || !state.isNearBottom) {
+            this.userPausedBottomFollowing = true;
+            this.pauseBottomFollowing();
+        }
         setTimeout(() => {
-            if (state.isNearBottom) {
+            if (state.isNearBottom && !state.userPausedBottomFollowing) {
+                this.userPausedBottomFollowing = false;
+                this.lastHistoryScrollTop = this.historyDiv.scrollTop;
                 this.shouldFollowBottom = true;
                 this.scheduleBottomScroll('instant');
                 return;
             }
 
-            this.shouldFollowBottom = false;
+            this.userPausedBottomFollowing = true;
+            this.pauseBottomFollowing();
             const maxScrollTop = Math.max(
                 0,
                 this.historyDiv.scrollHeight - this.historyDiv.clientHeight
             );
             this.historyDiv.scrollTop = Math.min(state.scrollTop, maxScrollTop);
+            this.lastHistoryScrollTop = this.historyDiv.scrollTop;
         }, 50);
     }
 
@@ -258,6 +369,8 @@ export class ChatController {
         if (this.historyDiv) {
             setTimeout(() => {
                 if (options.mode === 'bottom') {
+                    this.userPausedBottomFollowing = false;
+                    this.lastHistoryScrollTop = this.historyDiv.scrollTop;
                     this.shouldFollowBottom = true;
                     this.scheduleBottomScroll('instant');
                     return;
@@ -275,6 +388,21 @@ export class ChatController {
                 }
             }, 50);
         }
+    }
+
+    scrollToSessionMessage(messageIndex) {
+        if (!this.historyDiv || !Number.isInteger(messageIndex)) return false;
+        const target = this.historyDiv.querySelector(
+            `.msg[data-session-message-index="${messageIndex}"]`
+        );
+        if (!target) return false;
+
+        this.pauseBottomFollowingFromUser();
+        this.historyDiv.scrollTo({
+            top: Math.max(0, target.offsetTop - 20),
+            behavior: 'smooth',
+        });
+        return true;
     }
 
     resetInput() {
@@ -347,7 +475,7 @@ export class ChatController {
 
             if (this.sendBtn) {
                 this.sendBtn.innerHTML = TemplateIcons.SEND;
-                this.sendBtn.title = t('sendMessage');
+                this.sendBtn.title = t('sendMessageTooltip');
                 this.sendBtn.classList.remove('generating');
             }
             this.syncSendEnabled();

@@ -206,10 +206,15 @@ export function bindInputEvents(app, ui, setResizeRef) {
                 return;
             }
 
-            if (keyEvent.key === 'Enter' && !keyEvent.shiftKey) {
+            const isSendShortcut =
+                keyEvent.key === 'Enter' &&
+                (keyEvent.ctrlKey || keyEvent.metaKey) &&
+                !keyEvent.altKey;
+
+            if (isSendShortcut) {
                 keyEvent.preventDefault();
-                // Generation in progress: Stop is the send button, but Enter must
-                // not cancel — users often press Enter while drafting the next turn.
+                // The send button becomes a stop button while generating. The
+                // keyboard send shortcut must never inherit that cancel action.
                 if (app.isGenerating) {
                     return;
                 }
@@ -217,15 +222,9 @@ export function bindInputEvents(app, ui, setResizeRef) {
                 return;
             }
 
-            // Shift+Enter inserts a newline so users can write multi-line
-            // prompts. The input is a <textarea> (footer template), which
-            // supports newlines natively; we just must NOT preventDefault on
-            // Shift+Enter (the earlier guard only handled plain Enter, so
-            // Shift+Enter already fell through to the browser's default — but
-            // only because there was no conflicting handler. Make the intent
-            // explicit so future handlers can't accidentally swallow it.
-            if (keyEvent.key === 'Enter' && keyEvent.shiftKey) {
-                // Let the browser insert the newline natively.
+            if (keyEvent.key === 'Enter') {
+                // Plain Enter, including Shift+Enter, remains native textarea
+                // input so users can compose multi-line prompts.
                 return;
             }
         };
