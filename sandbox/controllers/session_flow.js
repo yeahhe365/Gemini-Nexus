@@ -40,6 +40,9 @@ export class SessionFlowController {
     switchToSession(sessionId, options = {}) {
         const previousSessionId = this.sessionManager.currentSessionId;
         const isSameSession = previousSessionId === sessionId;
+        const restoreScrollState =
+            options.restoreScrollState ||
+            (isSameSession ? this.ui.getChatScrollState?.() : null);
 
         this.app.messageHandler.resetStream();
         this.sessionManager.setCurrentId(sessionId);
@@ -109,8 +112,8 @@ export class SessionFlowController {
             finishRestore();
         }
         this.app.messageHandler.restoreStreamForSession(sessionId);
-        if (options.restoreScrollState && this.ui.restoreChatScrollState) {
-            this.ui.restoreChatScrollState(options.restoreScrollState);
+        if (restoreScrollState && this.ui.restoreChatScrollState) {
+            this.ui.restoreChatScrollState(restoreScrollState);
         } else {
             this.ui.scrollToBottom(options.scrollOptions);
         }
@@ -135,7 +138,9 @@ export class SessionFlowController {
         }
 
         this.refreshHistoryUI();
-        this.ui.resetInput();
+        // A same-session refresh (e.g. completed response or Markdown becoming ready)
+        // must not discard the next message that the user is already composing.
+        if (!isSameSession) this.ui.resetInput();
     }
 
     refreshHistoryUI() {

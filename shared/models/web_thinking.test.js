@@ -28,9 +28,13 @@ describe('web thinking helpers', () => {
         expect(normalizeWebThinkingLevelForModel('8c46e95b1a07cecc', 'minimal')).toBe('minimal');
     });
 
-    it('toggles between model-specific fast mode and high mode', () => {
+    it('cycles the supported thinking levels for each model', () => {
         expect(getNextWebThinkingLevel('56fdd199312815e2', 'high')).toBe('low');
-        expect(getNextWebThinkingLevel('56fdd199312815e2', 'low')).toBe('high');
+        expect(getNextWebThinkingLevel('56fdd199312815e2', 'low')).toBe('medium');
+        expect(getNextWebThinkingLevel('56fdd199312815e2', 'medium')).toBe('high');
+        expect(getNextWebThinkingLevel('argon', 'low')).toBe('medium');
+        expect(getNextWebThinkingLevel('argon', 'medium')).toBe('high');
+        expect(getNextWebThinkingLevel('gemini-4-carbon', 'medium')).toBe('high');
         expect(getNextWebThinkingLevel('argon', 'high')).toBe('low');
         expect(getNextWebThinkingLevel('e6fa609c3fa255c0', 'high')).toBe('low');
         expect(getNextWebThinkingLevel('8c46e95b1a07cecc', 'high')).toBe('minimal');

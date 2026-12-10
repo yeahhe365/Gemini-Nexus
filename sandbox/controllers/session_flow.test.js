@@ -203,6 +203,21 @@ describe('SessionFlowController', () => {
         );
     });
 
+    it('preserves the input draft and scroll position when refreshing the same session', () => {
+        const { controller, sessionManager, ui } = createSessionFlowHarness();
+        sessionManager.setSessions([realSession({ messages: [{ role: 'user', text: 'Hello' }] })]);
+        sessionManager.setCurrentId('session-1');
+        const scrollState = { scrollTop: 599, isNearBottom: true, userPausedBottomFollowing: true };
+        ui.getChatScrollState = vi.fn(() => scrollState);
+        ui.restoreChatScrollState = vi.fn();
+
+        controller.switchToSession('session-1');
+
+        expect(ui.resetInput).not.toHaveBeenCalled();
+        expect(ui.restoreChatScrollState).toHaveBeenCalledWith(scrollState);
+        expect(ui.scrollToBottom).not.toHaveBeenCalled();
+    });
+
     it('RESET_CONTEXT when switching to a different session with no stored context', () => {
         const { controller, sessionManager } = createSessionFlowHarness();
         sessionManager.setSessions([

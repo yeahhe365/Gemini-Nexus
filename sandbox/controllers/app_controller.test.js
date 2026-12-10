@@ -275,7 +275,7 @@ describe('AppController session restore behavior', () => {
         );
     });
 
-    it('toggles Gemini Web thinking between high and the model fast level', () => {
+    it('cycles Gemini Web thinking from high to low, medium and back to high', () => {
         const { app, ui } = createAppHarness();
         ui.modelSelect.value = '56fdd199312815e2';
         ui.settings.connectionData = { provider: 'web', webThinkingLevel: 'high' };
@@ -288,6 +288,17 @@ describe('AppController session restore behavior', () => {
             {
                 action: 'SAVE_WEB_THINKING_LEVEL',
                 payload: 'low',
+            },
+            '*'
+        );
+
+        app.handleWebThinkingToggle();
+
+        expect(ui.settings.connectionData.webThinkingLevel).toBe('medium');
+        expect(window.parent.postMessage).toHaveBeenCalledWith(
+            {
+                action: 'SAVE_WEB_THINKING_LEVEL',
+                payload: 'medium',
             },
             '*'
         );

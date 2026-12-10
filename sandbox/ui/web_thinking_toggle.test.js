@@ -26,6 +26,20 @@ describe('web thinking toggle UI', () => {
         expect(button.dataset.fastThinkingLevel).toBe('low');
         expect(button.getAttribute('aria-pressed')).toBe('true');
         expect(button.title).toBe('Thinking: Low (Fast Mode)');
+        expect(button.textContent).toBe('Low');
+    });
+
+    it('shows the actual medium state rather than labeling it high', () => {
+        syncWebThinkingToggle(
+            button,
+            { provider: 'web', webThinkingLevel: 'medium' },
+            '56fdd199312815e2'
+        );
+
+        expect(button.dataset.thinkingLevel).toBe('medium');
+        expect(button.title).toBe('Thinking: Medium');
+        expect(button.textContent).toBe('Mid');
+        expect(button.classList.contains('is-fast')).toBe(false);
     });
 
     it('shows the fast active state for Gemini Web Flash models', () => {
