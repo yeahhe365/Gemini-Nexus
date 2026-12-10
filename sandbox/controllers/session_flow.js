@@ -39,7 +39,8 @@ export class SessionFlowController {
 
     switchToSession(sessionId, options = {}) {
         const previousSessionId = this.sessionManager.currentSessionId;
-        const isSameSession = previousSessionId === sessionId && options.forceSessionSwitch !== true;
+        const isSameSession =
+            previousSessionId === sessionId && options.forceSessionSwitch !== true;
         const restoreScrollState =
             options.restoreScrollState || (isSameSession ? this.ui.getChatScrollState?.() : null);
 
