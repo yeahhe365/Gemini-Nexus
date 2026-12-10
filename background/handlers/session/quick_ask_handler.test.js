@@ -23,6 +23,27 @@ describe('QuickAskHandler', () => {
         };
     });
 
+    it('keeps overlapping requests tracked until every run in that tab has settled', () => {
+        const handler = new QuickAskHandler({}, {});
+        const firstTab = { tab: { id: 42 } };
+        const otherTab = { tab: { id: 43 } };
+
+        handler.trackActiveTab(firstTab);
+        handler.trackActiveTab(firstTab);
+        handler.trackActiveTab(otherTab);
+        handler.clearActiveTab(firstTab);
+
+        expect(handler.isActiveTab(42)).toBe(true);
+        expect(handler.isActiveTab(43)).toBe(true);
+
+        handler.clearActiveTab(firstTab);
+        expect(handler.isActiveTab(42)).toBe(false);
+        expect(handler.isActiveTab(43)).toBe(true);
+
+        handler.clearActiveTab(otherTab);
+        expect(handler.isActiveTab(43)).toBe(false);
+    });
+
     it('streams text updates and final session id for quick ask requests', async () => {
         saveToHistory.mockResolvedValue({ id: 'saved-session' });
         const sessionManager = {

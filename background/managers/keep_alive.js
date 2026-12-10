@@ -21,6 +21,7 @@ class KeepAliveManager {
         this.lastRotation = 0;
         this.isRotating = false;
         this.consecutiveErrors = 0;
+        this.activeStreamCount = 0;
         this.boundOnAlarm = this._onAlarm.bind(this);
         // Optional async () => void. When set (from background/index.js), 401/403
         // clears both in-memory AuthManager state and storage. Without it we
@@ -64,6 +65,8 @@ class KeepAliveManager {
     // tokens for >30s. Must be balanced by endStreamHeartbeat() when the stream
     // resolves or aborts, otherwise the alarm keeps firing indefinitely.
     beginStreamHeartbeat() {
+        this.activeStreamCount += 1;
+        if (this.activeStreamCount !== 1) return;
         try {
             chrome.alarms.create(STREAM_HEARTBEAT_ALARM, {
                 periodInMinutes: STREAM_HEARTBEAT_PERIOD_MIN,
@@ -75,6 +78,9 @@ class KeepAliveManager {
     }
 
     endStreamHeartbeat() {
+        if (this.activeStreamCount === 0) return;
+        this.activeStreamCount -= 1;
+        if (this.activeStreamCount > 0) return;
         try {
             chrome.alarms.clear(STREAM_HEARTBEAT_ALARM);
         } catch {

@@ -83,6 +83,25 @@ describe('PromptHandler concurrency', () => {
             })
         );
 
+        const firstOnUpdate = sessionManager.handleSendPrompt.mock.calls[0][1];
+        const secondOnUpdate = sessionManager.handleSendPrompt.mock.calls[1][1];
+        firstOnUpdate('late first fragment', 'late thought');
+        secondOnUpdate('active fragment', 'active thought');
+
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(
+            expect.objectContaining({
+                action: 'GEMINI_STREAM_UPDATE',
+                text: 'late first fragment',
+            })
+        );
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+            expect.objectContaining({
+                action: 'GEMINI_STREAM_UPDATE',
+                sessionId: 'session-2',
+                text: 'active fragment',
+            })
+        );
+
         first.resolve({
             action: 'GEMINI_REPLY',
             sessionId: 'session-1',

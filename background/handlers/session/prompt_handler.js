@@ -129,6 +129,7 @@ export class PromptHandler {
 
         (async () => {
             const onUpdate = (partialText, partialThoughts) => {
+                if (this.isRunCancelled(run)) return;
                 // Catch errors if receiver (UI) is closed/unavailable.
                 // Tag with source='sidepanel' + a per-run requestId so the
                 // broadcast cannot be mistaken for a toolbar quick-ask stream
