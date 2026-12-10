@@ -251,6 +251,9 @@ function createContextStatusSender(request, settings) {
         chrome.runtime
             .sendMessage({
                 action: 'GEMINI_CONTEXT_STATUS',
+                ...(Number.isInteger(request.desktopTabId)
+                    ? { desktopTabId: request.desktopTabId }
+                    : {}),
                 sessionId: request.sessionId || null,
                 state,
                 mode: settings.contextMode || DEFAULT_CONTEXT_MODE,

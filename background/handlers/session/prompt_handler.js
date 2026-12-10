@@ -68,8 +68,10 @@ function getBrowserControlTaskTitle(text) {
 }
 
 export class PromptHandler {
-    constructor(sessionManager, controlManager, mcpManager) {
+    constructor(sessionManager, controlManager, mcpManager, options = {}) {
         this.sessionManager = sessionManager;
+        this.abortKey = options.abortKey || 'prompt';
+        this.desktopTabId = options.desktopTabId ?? null;
         this.controlManager = controlManager;
         this.builder = new PromptBuilder(controlManager, mcpManager);
         this.toolExecutor = new ToolExecutor(controlManager, mcpManager);
@@ -78,6 +80,12 @@ export class PromptHandler {
 
     cancel() {
         this.cancelActiveRun();
+    }
+
+    emit(message) {
+        return sendRuntimeMessage(
+            this.desktopTabId === null ? message : { ...message, desktopTabId: this.desktopTabId }
+        );
     }
 
     createCancellationReply(request) {
@@ -97,11 +105,11 @@ export class PromptHandler {
         // Only abort the prompt bucket, not quick-ask tabs
         if (this.sessionManager?.cancelCurrentRequest) {
             try {
-                this.sessionManager.cancelCurrentRequest('prompt');
+                this.sessionManager.cancelCurrentRequest(this.abortKey);
             } catch {}
         }
         if (notify) {
-            sendRuntimeMessage(this.createCancellationReply(run.request));
+            this.emit(this.createCancellationReply(run.request));
         }
         return true;
     }
@@ -138,16 +146,14 @@ export class PromptHandler {
                 // only rejects messages whose source is explicitly non-toolbar;
                 // an undefined source previously fell through and leaked
                 // sidepanel tokens into every open toolbar ask window).
-                chrome.runtime
-                    .sendMessage({
-                        action: 'GEMINI_STREAM_UPDATE',
-                        source: 'sidepanel',
-                        requestId: run.id,
-                        sessionId: request.sessionId || null,
-                        text: partialText,
-                        thoughts: partialThoughts,
-                    })
-                    .catch(() => {});
+                this.emit({
+                    action: 'GEMINI_STREAM_UPDATE',
+                    source: 'sidepanel',
+                    requestId: run.id,
+                    sessionId: request.sessionId || null,
+                    text: partialText,
+                    thoughts: partialThoughts,
+                });
             };
 
             try {
@@ -231,6 +237,9 @@ export class PromptHandler {
                     const result = await this.sessionManager.handleSendPrompt(
                         {
                             ...request,
+                            ...(this.desktopTabId !== null
+                                ? { desktopTabId: this.desktopTabId }
+                                : {}),
                             officialUserParts: mutableOfficialParts,
                             officialFunctionResponseBatchId: mutableBatchId,
                             text: currentPromptText,
@@ -239,7 +248,7 @@ export class PromptHandler {
                             files: currentFiles,
                         },
                         onUpdate,
-                        'prompt'
+                        this.abortKey
                     );
 
                     if (this.isRunCancelled(run)) break;
@@ -247,7 +256,7 @@ export class PromptHandler {
                     if (!result || result.status !== 'success') {
                         // If error, notify UI and break loop
                         if (result) {
-                            chrome.runtime.sendMessage(result).catch(() => {});
+                            this.emit(result);
                             // Persist error rows so reload/history export matches what
                             // the user saw (UI already saved the optimistic user message).
                             await this.persistTerminalError(request, result);
@@ -311,7 +320,7 @@ export class PromptHandler {
                             toolResult: nextToolResult,
                             loopCount,
                             pendingNativeCalls,
-                            sendRuntimeMessage,
+                            sendRuntimeMessage: (message) => this.emit(message),
                         });
                         if (persistedHistoryText !== null) {
                             currentHistoryText = persistedHistoryText;
@@ -345,15 +354,13 @@ export class PromptHandler {
                         if (request.sessionId) {
                             await appendAiMessageIfDisplayable(request.sessionId, intermediate);
                         }
-                        chrome.runtime
-                            .sendMessage({
-                                action: 'AGENT_INTERMEDIATE_MESSAGE',
-                                sessionId: request.sessionId || null,
-                                text: intermediate.text || '',
-                                thoughts: intermediate.thoughts || null,
-                                suppressCopy: true,
-                            })
-                            .catch(() => {});
+                        this.emit({
+                            action: 'AGENT_INTERMEDIATE_MESSAGE',
+                            sessionId: request.sessionId || null,
+                            text: intermediate.text || '',
+                            thoughts: intermediate.thoughts || null,
+                            suppressCopy: true,
+                        });
 
                         currentPromptText = buildNarrationNudgePrompt(continuationLanguage);
                         currentHistoryText = intermediate.text || result?.text || '';
@@ -372,7 +379,7 @@ export class PromptHandler {
                             await appendAiMessage(request.sessionId, result);
                         }
 
-                        chrome.runtime.sendMessage(result).catch(() => {});
+                        this.emit(result);
                         keepLooping = false;
                     }
                 }
@@ -399,7 +406,7 @@ export class PromptHandler {
                         errorKind,
                         retryable,
                     };
-                    chrome.runtime.sendMessage(errorResult).catch(() => {});
+                    this.emit(errorResult);
                     await this.persistTerminalError(request, errorResult);
                 }
             } finally {
