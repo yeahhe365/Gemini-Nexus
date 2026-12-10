@@ -466,6 +466,7 @@ export class ChatController {
             if (this.sendBtn) {
                 this.sendBtn.innerHTML = TemplateIcons.STOP;
                 this.sendBtn.title = t('stopGenerating');
+                this.sendBtn.setAttribute('aria-label', t('stopGenerating'));
                 this.sendBtn.classList.add('generating');
                 this.sendBtn.disabled = false;
             }
@@ -476,6 +477,7 @@ export class ChatController {
             if (this.sendBtn) {
                 this.sendBtn.innerHTML = TemplateIcons.SEND;
                 this.sendBtn.title = t('sendMessageTooltip');
+                this.sendBtn.setAttribute('aria-label', t('sendMessage'));
                 this.sendBtn.classList.remove('generating');
             }
             this.syncSendEnabled();

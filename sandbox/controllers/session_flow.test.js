@@ -357,6 +357,22 @@ describe('SessionFlowController', () => {
         expect(app.boundSessionId).toBe('session-1');
     });
 
+    it('clears the deleted conversation draft when moving to the next session', () => {
+        const { app, controller, sessionManager, ui } = createSessionFlowHarness();
+        sessionManager.setSessions([
+            realSession({ id: 'session-1', messages: [{ role: 'user', text: 'Old' }] }),
+            realSession({ id: 'session-2', messages: [{ role: 'user', text: 'Next' }] }),
+        ]);
+        sessionManager.setCurrentId('session-1');
+        app.boundSessionId = 'session-1';
+
+        controller.handleDeleteSession('session-1');
+
+        expect(sessionManager.currentSessionId).toBe('session-2');
+        expect(ui.resetInput).toHaveBeenCalled();
+        expect(sendToBackground).toHaveBeenCalledWith({ action: 'RESET_CONTEXT' });
+    });
+
     it('deleting the last current session saves empty history and returns to draft', () => {
         const { app, controller, sessionManager, ui } = createSessionFlowHarness();
         sessionManager.setSessions([realSession()]);

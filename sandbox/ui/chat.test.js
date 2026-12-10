@@ -99,9 +99,11 @@ describe('ChatController send enablement', () => {
         controller.setLoading(true);
         expect(sendBtn.disabled).toBe(false);
         expect(sendBtn.classList.contains('generating')).toBe(true);
+        expect(sendBtn.getAttribute('aria-label')).toBe('stopGenerating');
 
         controller.setLoading(false);
         expect(sendBtn.classList.contains('generating')).toBe(false);
+        expect(sendBtn.getAttribute('aria-label')).toBe('sendMessage');
         expect(sendBtn.disabled).toBe(false);
         expect(sendBtn.classList.contains('is-empty')).toBe(false);
 
