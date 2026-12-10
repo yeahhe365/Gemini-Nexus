@@ -67,9 +67,11 @@ export class RequestPreviewController {
             return;
         }
         const { text, ...metadata } = payload.preview;
-        this.content.value = [JSON.stringify(metadata, null, 2), t('requestPreviewPrompt'), text].join(
-            '\n\n'
-        );
+        this.content.value = [
+            JSON.stringify(metadata, null, 2),
+            t('requestPreviewPrompt'),
+            text,
+        ].join('\n\n');
         this.status.textContent = metadata.attachments?.some((attachment) => !attachment.supported)
             ? t('requestPreviewUnsupportedAttachments')
             : '';

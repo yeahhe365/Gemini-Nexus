@@ -67,7 +67,11 @@ describe('RequestPreviewController', () => {
         controller.open({ text: 'second' });
         const second = controller.requestId;
 
-        controller.handleResult({ requestId: first, status: 'success', preview: { text: 'stale' } });
+        controller.handleResult({
+            requestId: first,
+            status: 'success',
+            preview: { text: 'stale' },
+        });
         expect(controller.content.value).toBe('');
         controller.close();
         controller.handleResult({

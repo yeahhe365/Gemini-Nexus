@@ -22,14 +22,16 @@ export const translations = {
         captureMenu: 'Capture',
         toolsMore: 'More',
         requestPreviewTitle: 'Request preview',
-        requestPreviewNote: 'Current Web request snapshot. Authentication and upload IDs are omitted. Sending later rebuilds the request.',
+        requestPreviewNote:
+            'Current Web request snapshot. Authentication and upload IDs are omitted. Sending later rebuilds the request.',
         requestPreviewContent: 'Request content',
         requestPreviewLoading: 'Preparing preview…',
         requestPreviewPrompt: 'Model input:',
         requestPreviewDynamicTools: 'Turn off browser control and MCP tools to preview a request.',
         requestPreviewWebOnly: 'Request preview currently supports the Gemini Web provider.',
         requestPreviewUnavailable: 'Request preview could not be prepared.',
-        requestPreviewUnsupportedAttachments: 'The Web provider cannot currently send the non-image attachments listed below.',
+        requestPreviewUnsupportedAttachments:
+            'The Web provider cannot currently send the non-image attachments listed below.',
         requestPreviewCopied: 'Preview copied.',
         requestPreviewCopyFailed: 'Could not copy the preview.',
         toolsMoreTooltip: 'More tools',
@@ -361,7 +363,8 @@ export const translations = {
         captureMenu: '截图',
         toolsMore: '更多',
         requestPreviewTitle: '请求预览',
-        requestPreviewNote: '当前 Web 请求快照，不包含登录凭据和上传标识。正式发送时会重新构建请求。',
+        requestPreviewNote:
+            '当前 Web 请求快照，不包含登录凭据和上传标识。正式发送时会重新构建请求。',
         requestPreviewContent: '请求内容',
         requestPreviewLoading: '正在生成预览…',
         requestPreviewPrompt: '模型输入：',
