@@ -52,6 +52,14 @@ export const FooterTemplate = `
                                     ${TemplateIcons.QUOTE}
                                     <span data-i18n="quote">Quote</span>
                                 </button>
+                                <button id="desktop-ask-btn" class="tools-menu-item" type="button" role="menuitem" data-i18n-title="desktopAsk" title="Desktop Ask">
+                                    ${TemplateIcons.BROWSER_TAB}
+                                    <span data-i18n="desktopAsk">Desktop Ask</span>
+                                </button>
+                                <button id="notebooklm-btn" class="tools-menu-item" type="button" role="menuitem" data-i18n-title="openNotebookLM" title="Open NotebookLM">
+                                    ${TemplateIcons.EXTERNAL_OPEN}
+                                    <span data-i18n="openNotebookLM">Open NotebookLM</span>
+                                </button>
                                 <button id="request-preview-btn" class="tools-menu-item" type="button" role="menuitem" data-i18n-title="requestPreviewTitle" title="Request preview">
                                     ${TemplateIcons.CODE}
                                     <span data-i18n="requestPreviewTitle">Request preview</span>

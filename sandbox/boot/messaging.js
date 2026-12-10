@@ -76,6 +76,11 @@ export class AppMessageBridge {
     }
 
     dispatch(action, payload, event) {
+        if (action === 'FOCUS_DESKTOP_ASK_INPUT') {
+            this.ui.inputFn?.focus();
+            window.parent.postMessage({ action: 'DESKTOP_ASK_READY' }, '*');
+            return;
+        }
         if (action === 'RESTORE_SHORTCUTS') {
             this.ui.updateShortcuts(payload);
             return;

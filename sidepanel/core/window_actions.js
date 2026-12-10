@@ -1,4 +1,5 @@
 import { downloadFile, downloadText } from './downloads.js';
+import { DESKTOP_ASK_TITLE } from '../../shared/desktop_ask.js';
 import { getRuntimeLastError } from '../../shared/logging/runtime_error.js';
 import {
     HISTORY_STORAGE_KEYS,
@@ -38,6 +39,9 @@ const WINDOW_MESSAGE_HANDLERS = {
     UI_READY(payload, bridge) {
         bridge.state.markUiReady();
         publishHostContext(bridge.frame, () => bridge.isRunningInTab());
+    },
+    DESKTOP_ASK_READY(payload, bridge) {
+        if (bridge.state.isDesktopPage) document.title = DESKTOP_ASK_TITLE;
     },
     OPEN_FULL_PAGE(payload, bridge) {
         bridge.openFullPage();
@@ -158,7 +162,7 @@ const WINDOW_MESSAGE_HANDLERS = {
         bridge.state.save('geminiSidebarBehavior', normalizeSidebarBehaviorSetting(payload));
     },
     SAVE_SIDEBAR_EXPANDED(payload, bridge) {
-        bridge.saveSidebarExpanded(payload);
+        if (!bridge.state.isDesktopPage) bridge.saveSidebarExpanded(payload);
     },
     SAVE_SIDE_PANEL_SCOPE(payload, bridge) {
         bridge.state.save('geminiSidePanelScope', normalizeSidePanelScopeSetting(payload));

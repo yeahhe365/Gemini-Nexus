@@ -1,4 +1,5 @@
 import { CONNECTION_STORAGE_KEYS } from '../../shared/settings/connection.js';
+import { isDesktopAskLocation } from '../../shared/desktop_ask.js';
 import { getRuntimeLastErrorMessage } from '../../shared/logging/runtime_error.js';
 import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../../shared/settings/selection_tools.js';
 import {
@@ -97,6 +98,7 @@ export class StateManager {
         this.sessionStorageData = null;
         this.ownerTabId = getOwnerTabIdFromLocation();
         this.isStandalonePage = isStandalonePageFromLocation();
+        this.isDesktopPage = isDesktopAskLocation(window.location);
         this.hostTabId = null;
         this.currentTabId = this.ownerTabId ?? (this.isStandalonePage ? null : undefined);
         this.uiIsReady = false;
@@ -180,7 +182,7 @@ export class StateManager {
                     geminiSidePanelSessionBindings:
                         changes.geminiSidePanelSessionBindings.newValue || {},
                 };
-                this.postCurrentTabContext();
+                if (!this.isDesktopPage) this.postCurrentTabContext();
                 return;
             }
 
@@ -257,7 +259,10 @@ export class StateManager {
         this.hasInitialized = true;
         this.frame.reveal();
 
-        const restoreMessages = createInitialRestoreMessages(this.localStorageData, {
+        const restoreData = this.isDesktopPage
+            ? { ...this.localStorageData, geminiSidebarBehavior: 'new', geminiSidebarExpanded: false }
+            : this.localStorageData;
+        const restoreMessages = createInitialRestoreMessages(restoreData, {
             theme:
                 this.localStorageData.geminiTheme ||
                 localStorage.getItem('geminiTheme') ||
@@ -270,6 +275,9 @@ export class StateManager {
         });
         cacheSidebarExpandedPreference(this.localStorageData.geminiSidebarExpanded);
 
+        if (this.isDesktopPage) {
+            this.frame.postMessage({ action: 'SET_DESKTOP_ASK_MODE' });
+        }
         restoreMessages.beforeTabContext.forEach((message) => this.frame.postMessage(message));
         this.postCurrentTabContext();
         restoreMessages.afterTabContext.forEach((message) => this.frame.postMessage(message));
@@ -277,10 +285,11 @@ export class StateManager {
         this.replayPendingSidePanelActions();
 
         restoreMessages.afterPendingActions.forEach((message) => this.frame.postMessage(message));
+        if (this.isDesktopPage) this.frame.postMessage({ action: 'FOCUS_DESKTOP_ASK_INPUT' });
     }
 
     replayPendingSidePanelActions() {
-        if (!this.localStorageData) return;
+        if (this.isDesktopPage || !this.localStorageData) return;
 
         if (this.localStorageData.pendingSessionId) {
             this.frame.postMessage({

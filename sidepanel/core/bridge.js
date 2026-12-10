@@ -276,6 +276,13 @@ export class MessageBridge {
     handleRuntimeMessage(message) {
         if (!isMessageForCurrentTab(this.state, message)) return;
 
+        if (message.action === 'FOCUS_DESKTOP_ASK') {
+            if (this.state.isDesktopPage) {
+                this.frame.postMessage({ action: 'FOCUS_DESKTOP_ASK_INPUT' });
+            }
+            return;
+        }
+
         if (message.action === 'SESSIONS_UPDATED') {
             this.state.updateSessions(message.sessions);
             this.frame.postMessage({

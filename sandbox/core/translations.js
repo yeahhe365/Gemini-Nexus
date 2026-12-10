@@ -21,6 +21,8 @@ export const translations = {
         screenCapture: 'Screen capture',
         captureMenu: 'Capture',
         toolsMore: 'More',
+        desktopAsk: 'Desktop Ask',
+        openNotebookLM: 'Open NotebookLM',
         requestPreviewTitle: 'Request preview',
         requestPreviewNote:
             'Current Web request snapshot. Authentication and upload IDs are omitted. Sending later rebuilds the request.',
@@ -362,6 +364,8 @@ export const translations = {
         screenCapture: '屏幕截图',
         captureMenu: '截图',
         toolsMore: '更多',
+        desktopAsk: '桌面问答',
+        openNotebookLM: '打开 NotebookLM',
         requestPreviewTitle: '请求预览',
         requestPreviewNote:
             '当前 Web 请求快照，不包含登录凭据和上传标识。正式发送时会重新构建请求。',

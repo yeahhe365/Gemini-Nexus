@@ -34,6 +34,7 @@ export class AppController {
         this.currentTabTitle = '';
         this.boundSessionId = null;
         this.hostIsTab = false;
+        this.isDesktopAsk = false;
         this.sessionsRestored = false;
 
         // Sidebar Restore Behavior: 'auto', 'restore', 'new'
@@ -110,6 +111,7 @@ export class AppController {
     }
 
     toggleBrowserControl(forceState = null) {
+        if (this.isDesktopAsk) return;
         if (forceState !== null) {
             if (this.browserControlActive === forceState) return;
             this.setBrowserControlActiveState(forceState);
@@ -326,6 +328,13 @@ export class AppController {
         const { action, payload } = event.data || {};
         if (!action) return;
 
+        if (action === 'SET_DESKTOP_ASK_MODE') {
+            this.isDesktopAsk = true;
+            const controlButton = document.getElementById('browser-control-btn');
+            if (controlButton) controlButton.hidden = true;
+            return;
+        }
+
         if (action === 'RESTORE_SIDEBAR_BEHAVIOR') {
             this.sidebarRestoreBehavior = payload;
             this.ui.settings.updateSidebarBehavior(payload);
@@ -354,7 +363,11 @@ export class AppController {
                 this.pageContextActive = false;
                 this.ui.chat?.togglePageContext?.(false);
             }
-            if (this.sessionsRestored && this.sidePanelScope === DEFAULT_SIDE_PANEL_SCOPE) {
+            if (
+                !this.isDesktopAsk &&
+                this.sessionsRestored &&
+                this.sidePanelScope === DEFAULT_SIDE_PANEL_SCOPE
+            ) {
                 this.restoreRememberedTabSession();
             }
             return;
@@ -369,6 +382,7 @@ export class AppController {
 
         if (action === 'RESTORE_SESSIONS') {
             const restoredSessions = Array.isArray(payload) ? payload : [];
+            const wasRestored = this.sessionsRestored;
             const previousCurrentId = this.sessionManager.currentSessionId;
             const previousCurrentSession = this.sessionManager.getCurrentSession();
             const previousMessageCount = this.getMessageCount(previousCurrentSession);
@@ -391,6 +405,12 @@ export class AppController {
 
             // If we are initializing (no current session yet), apply the behavior logic
             if (!currentId || !currentSessionExists) {
+                // Other windows can update history while the desktop draft is being typed.
+                if (this.isDesktopAsk && wasRestored && !previousCurrentId) return;
+                if (this.isDesktopAsk) {
+                    this.handleNewChat();
+                    return;
+                }
                 const sorted = this.sessionManager.getSortedSessions();
 
                 let shouldRestore = false;

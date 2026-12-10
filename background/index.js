@@ -11,6 +11,7 @@ import { setupMessageListener } from './messages.js';
 import { keepAliveManager } from './managers/keep_alive.js';
 import { setupContentScriptInjection } from './content_injection.js';
 import { setupPageShortcutCommands } from './page_shortcut_commands.js';
+import { openDesktopAsk } from './desktop_ask.js';
 import {
     showQuickAskForTab,
     startAreaOcrForTab as startAreaOcrForTabWithManager,
@@ -165,6 +166,13 @@ async function toggleBrowserControlForTab(tab) {
 }
 
 chrome.commands?.onCommand?.addListener((command, tab) => {
+    if (command === 'desktop-ask') {
+        openDesktopAsk().catch((error) => {
+            console.error('Could not open desktop ask:', error);
+        });
+        return;
+    }
+
     if (command === 'quick-ask') {
         showQuickAskForTab(tab).catch((error) => {
             console.error('Could not open quick ask from command:', error);
@@ -187,6 +195,7 @@ chrome.commands?.onCommand?.addListener((command, tab) => {
 });
 
 setupPageShortcutCommands({
+    openDesktopAsk,
     showQuickAskForTab,
     startAreaOcrForTab,
     startAreaSnipForTab,
