@@ -4,6 +4,7 @@ import {
     ChatTemplate,
     FooterTemplate,
     ViewerTemplate,
+    RequestPreviewTemplate,
     TabSelectorTemplate,
     SettingsModalTemplate,
 } from './templates/index.js';
@@ -15,6 +16,7 @@ export function renderLayout() {
         ChatTemplate +
         FooterTemplate +
         ViewerTemplate +
+        RequestPreviewTemplate +
         TabSelectorTemplate +
         SettingsModalTemplate;
     const app = document.getElementById('app');

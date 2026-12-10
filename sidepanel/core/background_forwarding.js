@@ -52,6 +52,14 @@ function attachCurrentTabContext(state, payload) {
 }
 
 function postBackgroundRequestError(bridge, payload, error) {
+    if (payload?.action === 'PREVIEW_PROMPT') {
+        bridge.postBackgroundMessage({
+            action: 'PROMPT_PREVIEW_RESULT',
+            requestId: payload.requestId,
+            status: 'error',
+        });
+        return;
+    }
     bridge.postBackgroundMessage({
         action: 'BACKGROUND_REQUEST_ERROR',
         requestAction: payload?.action || null,
@@ -93,6 +101,14 @@ export function forwardToBackground(bridge, payload) {
         .then((response) => {
             if (response && scopedPayload.action === 'TOGGLE_BROWSER_CONTROL') {
                 postBrowserControlToggleResult(bridge, scopedPayload, response);
+                return;
+            }
+            if (scopedPayload.action === 'PREVIEW_PROMPT') {
+                if (response?.action === 'PROMPT_PREVIEW_RESULT') {
+                    bridge.postBackgroundMessage(response);
+                } else {
+                    postBackgroundRequestError(bridge, scopedPayload);
+                }
                 return;
             }
             if (response?.status === 'error') {

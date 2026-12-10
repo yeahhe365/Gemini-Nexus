@@ -52,6 +52,10 @@ export const FooterTemplate = `
                                     ${TemplateIcons.QUOTE}
                                     <span data-i18n="quote">Quote</span>
                                 </button>
+                                <button id="request-preview-btn" class="tools-menu-item" type="button" role="menuitem" data-i18n-title="requestPreviewTitle" title="Request preview">
+                                    ${TemplateIcons.CODE}
+                                    <span data-i18n="requestPreviewTitle">Request preview</span>
+                                </button>
                                 <button id="screen-capture-btn" class="tools-menu-item" role="menuitem" data-i18n-title="screenCaptureTooltip" title="Capture another screen or app window">
                                     ${TemplateIcons.SCREEN_CAPTURE}
                                     <span data-i18n="screenCapture">Screen</span>

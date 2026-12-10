@@ -124,6 +124,14 @@ export function bindToolButtonEvents(app, ui) {
         });
     }
 
+    const previewBtn = document.getElementById('request-preview-btn');
+    if (previewBtn) {
+        previewBtn.addEventListener('click', () => {
+            closeMenu('tools-more-menu', 'tools-more-btn');
+            app.handleRequestPreview();
+        });
+    }
+
     const quoteBtn = document.getElementById('quote-btn');
     if (quoteBtn) {
         quoteBtn.addEventListener('click', () => {

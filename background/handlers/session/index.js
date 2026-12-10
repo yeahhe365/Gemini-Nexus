@@ -1,4 +1,5 @@
 import { PromptHandler } from './prompt_handler.js';
+import { PromptPreviewHandler } from './prompt_preview_handler.js';
 import { QuickAskHandler } from './quick_ask_handler.js';
 import { ContextHandler } from './context_handler.js';
 import { TtsHandler } from './tts_handler.js';
@@ -7,6 +8,7 @@ export class SessionMessageHandler {
     constructor(sessionManager, imageHandler, controlManager, mcpManager) {
         this.sessionManager = sessionManager;
         this.promptHandler = new PromptHandler(sessionManager, controlManager, mcpManager);
+        this.promptPreviewHandler = new PromptPreviewHandler(controlManager, mcpManager);
         this.quickAskHandler = new QuickAskHandler(sessionManager, imageHandler);
         this.contextHandler = new ContextHandler(sessionManager);
         this.ttsHandler = new TtsHandler(sessionManager);
@@ -15,6 +17,10 @@ export class SessionMessageHandler {
     handle(request, sender, sendResponse) {
         if (request.action === 'SEND_PROMPT') {
             return this.promptHandler.handle(request, sendResponse);
+        }
+
+        if (request.action === 'PREVIEW_PROMPT') {
+            return this.promptPreviewHandler.handle(request, sender, sendResponse);
         }
 
         if (request.action === 'QUICK_ASK') {

@@ -53,7 +53,7 @@ jobs:
         run: |
           npm run format
           git diff --stat
-          git diff -- sandbox content shared css
+          git diff -- sandbox content shared css background sidepanel
 
       - name: Build extension bundle
         run: npm run package:extension

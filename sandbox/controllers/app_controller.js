@@ -1,6 +1,7 @@
 import { MessageHandler } from './message_handler.js';
 import { SessionFlowController } from './session_flow.js';
 import { PromptController } from './prompt.js';
+import { RequestPreviewController } from '../ui/request_preview.js';
 import { t } from '../core/i18n.js';
 import { saveSessionsToStorage, sendToBackground } from '../../shared/messaging/index.js';
 import {
@@ -42,6 +43,7 @@ export class AppController {
 
         this.sessionFlow = new SessionFlowController(sessionManager, uiController, this);
         this.prompt = new PromptController(sessionManager, uiController, imageManager, this);
+        this.requestPreview = new RequestPreviewController();
 
         document.addEventListener('gemini-provider-changed', () => {
             if (!this.isGenerating) this.rerender();
@@ -258,6 +260,15 @@ export class AppController {
         this.prompt.send();
     }
 
+    handleRequestPreview() {
+        const payload = this.prompt.buildRequestPayload(
+            this.ui.inputFn.value.trim(),
+            this.imageManager.getFiles(),
+            this.sessionManager.currentSessionId
+        );
+        this.requestPreview.open(payload, this.ui.inputFn);
+    }
+
     saveCurrentTabSessionBinding(sessionId) {
         if (!Number.isInteger(this.currentTabId) || this.currentTabId <= 0) return;
         window.parent.postMessage(
@@ -436,6 +447,10 @@ export class AppController {
                         if (!this.isGenerating) this.ui.updateStatus('');
                     }, 3000);
                 }
+                return;
+            }
+            if (payload.action === 'PROMPT_PREVIEW_RESULT') {
+                this.requestPreview.handleResult(payload);
                 return;
             }
             if (payload.action === 'BACKGROUND_REQUEST_ERROR') {
