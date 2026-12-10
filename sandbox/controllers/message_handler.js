@@ -43,6 +43,12 @@ export class MessageHandler {
             case 'PROVIDER_MODELS_RESULT':
                 this.handleProviderModelsResult(request);
                 return;
+            case 'GEMINI_WEB_ACCOUNT_SELECTED':
+                this.handleWebAccountSelected(request);
+                return;
+            case 'GEMINI_WEB_ACCOUNTS_RESULT':
+                this.handleWebAccountsResult(request);
+                return;
             case 'GEMINI_STREAM_UPDATE':
                 this.handleStreamUpdate(request);
                 return;
@@ -94,6 +100,14 @@ export class MessageHandler {
         if (typeof this.ui?.settings?.updateProviderModelsResult === 'function') {
             this.ui.settings.updateProviderModelsResult(request);
         }
+    }
+
+    handleWebAccountSelected(request) {
+        this.ui?.settings?.updateWebAccountSelection?.(request);
+    }
+
+    handleWebAccountsResult(request) {
+        this.ui?.settings?.updateWebAccountsResult?.(request);
     }
 
     handleScreenCaptureError(request) {

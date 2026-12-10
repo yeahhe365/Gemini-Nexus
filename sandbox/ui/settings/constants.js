@@ -21,6 +21,8 @@ export const DOM_IDS = {
     PROVIDER_SELECT: 'provider-select',
     API_KEY_CONTAINER: 'api-key-container',
     WEB_FIELDS: 'web-fields',
+    WEB_ACCOUNT_SELECT: 'web-account-select',
+    WEB_REFRESH_ACCOUNTS: 'web-refresh-accounts',
     WEB_TEMPORARY_CHAT: 'web-temporary-chat-enabled',
     OFFICIAL_FIELDS: 'official-fields',
     OFFICIAL_BASE_URL: 'official-base-url',

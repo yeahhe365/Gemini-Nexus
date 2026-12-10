@@ -1,4 +1,4 @@
-import { fetchRequestParams } from '../../services/auth.js';
+import { fetchGoogleAccounts, fetchRequestParams } from '../../services/auth.js';
 import { debugLog } from '../../shared/logging/debug.js';
 
 function hasUploadTokenFields(context) {
@@ -6,6 +6,16 @@ function hasUploadTokenFields(context) {
         Object.prototype.hasOwnProperty.call(context, 'uploadPushId') &&
         Object.prototype.hasOwnProperty.call(context, 'uploadClientPctx')
     );
+}
+
+function normalizeAccountIndices(accountIndices) {
+    const values = Array.isArray(accountIndices)
+        ? accountIndices
+        : String(accountIndices || '')
+              .split(',')
+              .map((accountIndex) => accountIndex.trim());
+    const normalized = values.filter((accountIndex) => /^\d+$/.test(accountIndex));
+    return normalized.length > 0 ? normalized : ['0'];
 }
 
 function createAuthContext(context = {}) {
@@ -42,14 +52,22 @@ export class AuthManager {
                 this.currentContext = stored.geminiContext;
             }
 
-            if (stored.geminiAccountIndices) {
-                this.accountIndices = stored.geminiAccountIndices
-                    .split(',')
-                    .map((accountIndex) => accountIndex.trim())
-                    .filter((accountIndex) => accountIndex !== '');
-            }
+            this.accountIndices = normalizeAccountIndices(stored.geminiAccountIndices);
             if (typeof stored.geminiAccountPointer === 'number') {
                 this.currentAccountPointer = stored.geminiAccountPointer;
+            }
+            if (
+                this.currentAccountPointer < 0 ||
+                this.currentAccountPointer >= this.accountIndices.length
+            ) {
+                this.currentAccountPointer = 0;
+            }
+            if (
+                this.currentContext &&
+                String(this.currentContext.authUser) !==
+                    this.accountIndices[this.currentAccountPointer]
+            ) {
+                this.currentContext = null;
             }
 
             this.isInitialized = true;
@@ -65,12 +83,7 @@ export class AuthManager {
         // Refresh list from storage in case it changed
         try {
             const stored = await chrome.storage.local.get(['geminiAccountIndices']);
-            if (stored.geminiAccountIndices) {
-                this.accountIndices = stored.geminiAccountIndices
-                    .split(',')
-                    .map((accountIndex) => accountIndex.trim())
-                    .filter((accountIndex) => accountIndex !== '');
-            }
+            this.accountIndices = normalizeAccountIndices(stored.geminiAccountIndices);
         } catch (error) {
             console.warn(
                 '[Gemini Nexus] Failed to refresh account indices before rotation:',
@@ -92,23 +105,72 @@ export class AuthManager {
         return this.accountIndices[this.currentAccountPointer];
     }
 
+    async listAccounts() {
+        const accounts = await fetchGoogleAccounts();
+
+        return Promise.all(
+            accounts.map(async (account) => {
+                try {
+                    const requestParams = await fetchRequestParams(account.index);
+                    return {
+                        ...account,
+                        geminiAvailable: String(requestParams.authUserIndex) === account.index,
+                    };
+                } catch {
+                    return { ...account, geminiAvailable: false };
+                }
+            })
+        );
+    }
+
+    async selectAccount(accountIndex, accountIndices) {
+        await this.ensureInitialized();
+
+        this.accountIndices = normalizeAccountIndices(accountIndices || this.accountIndices);
+        const requestedIndex = String(accountIndex ?? this.accountIndices[0]);
+        const pointer = this.accountIndices.indexOf(requestedIndex);
+        if (pointer === -1) {
+            throw new Error(`Gemini Web account index is not configured: ${requestedIndex}`);
+        }
+
+        this.currentAccountPointer = pointer;
+        this.currentContext = null;
+
+        try {
+            await chrome.storage.local.set({
+                geminiAccountIndices: this.accountIndices.join(','),
+                geminiAccountPointer: this.currentAccountPointer,
+            });
+            await chrome.storage.local.remove(['geminiContext']);
+        } catch (error) {
+            console.warn('[Gemini Nexus] Failed to select Gemini Web account:', error);
+        }
+
+        return {
+            accountIndex: requestedIndex,
+            accountPointer: this.currentAccountPointer,
+        };
+    }
+
     /**
      * Gets credentials for the current account pointer.
      * If context is null, it fetches fresh tokens.
      */
     async getOrFetchContext() {
+        const targetIndex = this.accountIndices[this.currentAccountPointer] || '0';
         if (
             this.currentContext?.atValue &&
             this.currentContext?.blValue &&
             this.currentContext?.fSid &&
             this.currentContext?.locale &&
+            String(this.currentContext.authUser) === targetIndex &&
             hasUploadTokenFields(this.currentContext)
         ) {
             this.currentContext = createAuthContext(this.currentContext);
             return this.currentContext;
         }
 
-        const targetIndex = this.accountIndices[this.currentAccountPointer] || '0';
+        this.currentContext = null;
         try {
             const params = await fetchRequestParams(targetIndex);
             this.currentContext = createAuthContext({

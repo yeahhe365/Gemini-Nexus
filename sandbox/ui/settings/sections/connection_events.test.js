@@ -32,6 +32,16 @@ function createSectionHarness() {
     return { mcpTestConnection, section, server };
 }
 
+function createAccountRefreshHarness() {
+    const webRefreshAccounts = document.createElement('button');
+    const section = {
+        elements: { webRefreshAccounts },
+        setWebAccountRefreshPending: vi.fn(),
+    };
+
+    return { webRefreshAccounts, section };
+}
+
 function createModelRefreshHarness() {
     const providerSelect = document.createElement('select');
     providerSelect.innerHTML = '<option value="openrouter">OpenRouter</option>';
@@ -76,6 +86,16 @@ describe('bindConnectionSectionEvents', () => {
             url: 'http://localhost/sse',
             headers: { Authorization: 'Bearer local' },
         });
+    });
+
+    it('requests browser Google accounts when refreshing the Gemini Web picker', () => {
+        const { webRefreshAccounts, section } = createAccountRefreshHarness();
+
+        bindConnectionSectionEvents(section);
+        webRefreshAccounts.click();
+
+        expect(section.setWebAccountRefreshPending).toHaveBeenCalledWith(true);
+        expect(sendToBackground).toHaveBeenCalledWith({ action: 'LIST_GEMINI_WEB_ACCOUNTS' });
     });
 
     it('requests OpenRouter models through the dedicated provider model-list action', () => {

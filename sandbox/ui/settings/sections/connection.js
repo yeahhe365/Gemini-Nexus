@@ -24,6 +24,7 @@ import {
 import { setProviderModelList, setProviderModelListStatus } from './provider_model_list.js';
 import { queryConnectionElements } from './connection_elements.js';
 import { renderMcpToolsUI } from './mcp_tools_view.js';
+import { setWebAccounts } from './web_account_picker.js';
 import { t } from '../../../core/i18n.js';
 import { createPrefixedId } from '../../../../shared/utils/index.js';
 import { getSettingsElement } from '../dom.js';
@@ -96,6 +97,7 @@ export class ConnectionSection {
         if (thinkingLevelSelect)
             thinkingLevelSelect.value = data?.thinkingLevel || DEFAULT_THINKING_LEVEL;
         if (webTemporaryChat) webTemporaryChat.checked = data?.webTemporaryChat === true;
+        this.setWebAccounts(data?.webAccountIndices, data?.webAccountPointer, data?.webAccounts);
         if (officialWebSearchEnabled)
             officialWebSearchEnabled.checked = data?.officialWebSearch === true;
 
@@ -163,6 +165,7 @@ export class ConnectionSection {
             apiKeyInput,
             officialModel,
             thinkingLevelSelect,
+            webAccountSelect,
             webTemporaryChat,
             officialWebSearchEnabled,
             openaiBaseUrl,
@@ -192,6 +195,7 @@ export class ConnectionSection {
             officialModel: officialModel ? officialModel.value.trim() : DEFAULT_OFFICIAL_MODELS,
             thinkingLevel: thinkingLevelSelect ? thinkingLevelSelect.value : DEFAULT_THINKING_LEVEL,
             webTemporaryChat: webTemporaryChat ? webTemporaryChat.checked === true : false,
+            webAccountIndex: webAccountSelect ? webAccountSelect.value : '0',
             officialWebSearch: officialWebSearchEnabled
                 ? officialWebSearchEnabled.checked === true
                 : false,
@@ -216,6 +220,21 @@ export class ConnectionSection {
                 : DEFAULT_MCP_TRANSPORT,
             mcpServerUrl: firstEnabled ? firstEnabled.url || '' : '',
         };
+    }
+
+    setWebAccounts(accountIndices, accountPointer = 0, discoveredAccounts = []) {
+        setWebAccounts(this, accountIndices, accountPointer, discoveredAccounts);
+    }
+
+    setWebAccountIndex(accountIndex) {
+        const { webAccountSelect } = this.elements;
+        if (!webAccountSelect) return;
+        webAccountSelect.value = String(accountIndex || '0');
+    }
+
+    setWebAccountRefreshPending(pending) {
+        const { webRefreshAccounts } = this.elements;
+        if (webRefreshAccounts) webRefreshAccounts.disabled = pending === true;
     }
 
     updateVisibility(provider) {

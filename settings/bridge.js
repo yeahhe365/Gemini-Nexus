@@ -131,6 +131,11 @@ export class StandaloneSettingsBridge {
             localStorageData.geminiSidePanelScope || DEFAULT_SIDE_PANEL_SCOPE
         );
         this.controller.updateAccountIndices(localStorageData.geminiAccountIndices || '0');
+        this.controller.updateWebAccountSelection?.({
+            accountPointer: Number.isInteger(localStorageData.geminiAccountPointer)
+                ? localStorageData.geminiAccountPointer
+                : 0,
+        });
         this.controller.updateContextSettings({
             mode: localStorageData.geminiContextMode || DEFAULT_CONTEXT_MODE,
             recentTurns: localStorageData.geminiContextRecentTurns || DEFAULT_CONTEXT_RECENT_TURNS,
@@ -321,6 +326,10 @@ export class StandaloneSettingsBridge {
             this.controller.updateMcpToolsResult(response);
         } else if (response.action === 'PROVIDER_MODELS_RESULT') {
             this.controller.updateProviderModelsResult(response);
+        } else if (response.action === 'GEMINI_WEB_ACCOUNT_SELECTED') {
+            this.controller.updateWebAccountSelection(response);
+        } else if (response.action === 'GEMINI_WEB_ACCOUNTS_RESULT') {
+            this.controller.updateWebAccountsResult?.(response);
         } else if (response.logs) {
             this.controller.saveLogFile(response.logs);
         }

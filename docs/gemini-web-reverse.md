@@ -45,6 +45,25 @@ Not claimed as complete:
 
 The page currently exposes `cfb2h` values like `boq_assistant-bard-web-server_20260521.02_p1`.
 
+## Browser Account Discovery
+
+The Gemini Web account picker obtains account identity metadata from the browser session at
+`https://accounts.google.com/ListAccounts?json=standard&laf=b64bin`, using included cookies.
+Current Chromium returns a Base64-encoded `ListAccountsResponse` protobuf rather than JSON;
+`services/auth.js` parses its account order, display name, display email, photo URL, session
+flags, and obfuscated Gaia ID. A legacy `json=standard` array response remains a compatibility
+fallback.
+
+The raw response order is the only available mapping to Gemini's `/u/<index>/` selector, so
+records must never be sorted, deduplicated, or filtered before assigning the numeric index.
+The numeric selector is session-relative: account additions, removals, sign-outs, and Google-side
+reordering can change it. Refresh the picker after those changes. Account identities are kept only
+in the running settings UI and are never saved to exportable extension settings.
+
+Each refresh also requests the Gemini page tokens for every discovered account. This marks
+accounts without usable Gemini Web page tokens as unavailable while retaining their raw index so
+that the remaining accounts do not shift.
+
 ## StreamGenerate
 
 The live `BardChatUi` script registers:
@@ -69,15 +88,15 @@ The Web provider sends these side-channel headers:
 
 Current field observations from `BardChatUi`:
 
-| Zero-based index | Meaning                                                           |
-| :--------------- | :---------------------------------------------------------------- |
-| `4`              | Selected model hash                                               |
-| `7`              | Temporary-chat flag                                               |
+| Zero-based index | Meaning                                                            |
+| :--------------- | :----------------------------------------------------------------- |
+| `4`              | Selected model hash                                                |
+| `7`              | Temporary-chat flag                                                |
 | `8`              | Client capabilities; 4 Hydrogen currently uses `[4,5,6,8,4,5,6,8]` |
-| `11`             | Legacy model/mode value retained by Nexus                         |
-| `14`             | Native mode category                                              |
-| `15`             | Native thinking level                                             |
-| `16`             | Request UUID                                                      |
+| `11`             | Legacy model/mode value retained by Nexus                          |
+| `14`             | Native mode category                                               |
+| `15`             | Native thinking level                                              |
+| `16`             | Request UUID                                                       |
 
 The native Gemini Web thinking enum is:
 

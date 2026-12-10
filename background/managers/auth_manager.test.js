@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchRequestParams } from '../../services/auth.js';
+import { fetchGoogleAccounts, fetchRequestParams } from '../../services/auth.js';
 import { AuthManager } from './auth_manager.js';
 
 vi.mock('../../services/auth.js', () => ({
+    fetchGoogleAccounts: vi.fn(),
     fetchRequestParams: vi.fn(),
 }));
 
@@ -192,6 +193,89 @@ describe('AuthManager', () => {
         } finally {
             warnSpy.mockRestore();
         }
+    });
+
+    it('lists browser Google accounts with their Gemini availability', async () => {
+        fetchGoogleAccounts.mockResolvedValue([
+            { index: '0', email: 'first@example.com', displayName: 'First', avatarUrl: null },
+            { index: '1', email: 'second@example.com', displayName: 'Second', avatarUrl: null },
+        ]);
+        fetchRequestParams.mockImplementation(async (accountIndex) => {
+            if (accountIndex === '1') throw new Error('Gemini not available');
+            return { authUserIndex: accountIndex };
+        });
+
+        await expect(new AuthManager().listAccounts()).resolves.toEqual([
+            {
+                index: '0',
+                email: 'first@example.com',
+                displayName: 'First',
+                avatarUrl: null,
+                geminiAvailable: true,
+            },
+            {
+                index: '1',
+                email: 'second@example.com',
+                displayName: 'Second',
+                avatarUrl: null,
+                geminiAvailable: false,
+            },
+        ]);
+    });
+
+    it('selects a configured account and clears the cached Web context', async () => {
+        const manager = new AuthManager();
+        manager.isInitialized = true;
+        manager.accountIndices = ['0', '2'];
+        manager.currentContext = {
+            atValue: 'at-token',
+            blValue: 'bl-token',
+            fSid: 'fsid-token',
+            locale: 'zh-CN',
+            authUser: '0',
+            uploadPushId: 'feeds/upload-dynamic',
+            uploadClientPctx: 'client-pctx-token',
+        };
+
+        await expect(manager.selectAccount('2', '0,2')).resolves.toEqual({
+            accountIndex: '2',
+            accountPointer: 1,
+        });
+
+        expect(manager.currentContext).toBeNull();
+        expect(chrome.storage.local.set).toHaveBeenCalledWith({
+            geminiAccountIndices: '0,2',
+            geminiAccountPointer: 1,
+        });
+        expect(chrome.storage.local.remove).toHaveBeenCalledWith(['geminiContext']);
+    });
+
+    it('refreshes a cached Web context for a different selected account', async () => {
+        fetchRequestParams.mockResolvedValue({
+            atValue: 'fresh-at',
+            blValue: 'fresh-bl',
+            fSid: 'fresh-fsid',
+            locale: 'zh-CN',
+            authUserIndex: '1',
+            uploadPushId: 'feeds/upload-dynamic',
+            uploadClientPctx: 'client-pctx-token',
+        });
+        const manager = new AuthManager();
+        manager.accountIndices = ['0', '1'];
+        manager.currentAccountPointer = 1;
+        manager.currentContext = {
+            atValue: 'cached-at',
+            blValue: 'cached-bl',
+            fSid: 'cached-fsid',
+            locale: 'zh-CN',
+            authUser: '0',
+            uploadPushId: 'feeds/upload-dynamic',
+            uploadClientPctx: 'client-pctx-token',
+        };
+
+        await manager.getOrFetchContext();
+
+        expect(fetchRequestParams).toHaveBeenCalledWith('1');
     });
 
     it('keeps Web auth context reset in memory when storage cleanup fails', async () => {

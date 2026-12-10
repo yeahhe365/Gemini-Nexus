@@ -51,6 +51,7 @@ import {
     buildConnectionSettingsForSave,
     buildContextSettingsForSave,
     buildGeneralSettingsForSave,
+    normalizeAccountIndices,
     normalizeRecentTurns,
 } from './settings_save.js';
 
@@ -67,6 +68,8 @@ export class SettingsController {
         this.imageToolsEnabled = true;
         this.generatedImageWatermarkRemovalEnabled = true;
         this.accountIndices = '0';
+        this.webAccountPointer = 0;
+        this.webAccounts = [];
         this.sidebarBehavior = 'auto';
         this.sidePanelScope = DEFAULT_SIDE_PANEL_SCOPE;
         this.contextSettings = {
@@ -114,6 +117,13 @@ export class SettingsController {
             onImageToolsChange: (value) => {
                 this.imageToolsEnabled = value === 'on' || value === true;
                 saveImageToolsToStorage(this.imageToolsEnabled);
+            },
+            onAccountIndicesChange: (value) => {
+                this.view.connection?.setWebAccounts(
+                    normalizeAccountIndices(value),
+                    this.webAccountPointer,
+                    this.webAccounts
+                );
             },
             onGeneratedImageWatermarkRemovalChange: (value) => {
                 this.generatedImageWatermarkRemovalEnabled = value === 'on' || value === true;
@@ -171,8 +181,14 @@ export class SettingsController {
         this.view.setSidebarBehavior(this.sidebarBehavior);
         this.view.setSidePanelScope(this.sidePanelScope);
         this.view.setContextSettings(this.contextSettings);
-        this.view.setConnectionSettings(this.connectionData);
+        this.view.setConnectionSettings({
+            ...this.connectionData,
+            webAccountIndices: this.accountIndices,
+            webAccountPointer: this.webAccountPointer,
+            webAccounts: this.webAccounts,
+        });
 
+        this.refreshWebAccounts();
         this.refreshGithubMetadata();
     }
 
@@ -221,6 +237,19 @@ export class SettingsController {
         );
         saveConnectionSettingsToStorage(this.connectionData);
 
+        const configuredAccountIndices = this.accountIndices.split(',');
+        const selectedAccountIndex = configuredAccountIndices.includes(
+            formData.connection?.webAccountIndex
+        )
+            ? formData.connection.webAccountIndex
+            : configuredAccountIndices[0];
+        this.view.connection?.setWebAccountIndex(selectedAccountIndex);
+        sendToBackground({
+            action: 'SELECT_GEMINI_WEB_ACCOUNT',
+            accountIndex: selectedAccountIndex,
+            accountIndices: this.accountIndices,
+        });
+
         if (this.callbacks.onSettingsChanged) {
             this.callbacks.onSettingsChanged(this.connectionData, {
                 providerChanged: previousProvider !== this.connectionData.provider,
@@ -231,6 +260,11 @@ export class SettingsController {
     resetSettings() {
         this.view.setShortcuts(this.defaultShortcuts);
         this.view.setAccountIndices('0');
+    }
+
+    refreshWebAccounts() {
+        this.view.connection?.setWebAccountRefreshPending(true);
+        sendToBackground({ action: 'LIST_GEMINI_WEB_ACCOUNTS' });
     }
 
     downloadLogs() {
@@ -460,6 +494,52 @@ export class SettingsController {
     updateAccountIndices(indicesString) {
         this.accountIndices = indicesString || '0';
         this.view.setAccountIndices(this.accountIndices);
+        this.view.connection?.setWebAccounts(
+            this.accountIndices,
+            this.webAccountPointer,
+            this.webAccounts
+        );
+    }
+
+    updateWebAccountsResult(result) {
+        if (!this.view?.connection) return;
+
+        this.view.connection.setWebAccountRefreshPending(false);
+        if (!result || result.ok !== true) return;
+
+        this.webAccounts = Array.isArray(result.accounts) ? result.accounts : [];
+        const previouslySelectedIndex = this.accountIndices.split(',')[this.webAccountPointer];
+        const discoveredIndices = this.webAccounts
+            .map((account) => String(account?.index || ''))
+            .filter((accountIndex) => /^\d+$/.test(accountIndex));
+        if (discoveredIndices.length > 0) {
+            this.accountIndices = discoveredIndices.join(',');
+            this.webAccountPointer = Math.max(
+                discoveredIndices.indexOf(previouslySelectedIndex),
+                0
+            );
+            this.view.setAccountIndices(this.accountIndices);
+            saveAccountIndicesToStorage(this.accountIndices);
+        }
+        this.view.connection.setWebAccounts(
+            this.accountIndices,
+            this.webAccountPointer,
+            this.webAccounts
+        );
+    }
+
+    updateWebAccountSelection({ accountIndex, accountPointer } = {}) {
+        if (Number.isInteger(accountPointer)) this.webAccountPointer = accountPointer;
+        if (!this.view?.connection) return;
+        if (typeof accountIndex === 'string') {
+            this.view.connection.setWebAccountIndex(accountIndex);
+            return;
+        }
+        this.view.connection.setWebAccounts(
+            this.accountIndices,
+            this.webAccountPointer,
+            this.webAccounts
+        );
     }
 
     async refreshGithubMetadata() {

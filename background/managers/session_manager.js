@@ -32,6 +32,14 @@ export class GeminiSessionManager {
         await this.auth.ensureInitialized();
     }
 
+    async listWebAccounts() {
+        return this.auth.listAccounts();
+    }
+
+    async selectWebAccount(accountIndex, accountIndices) {
+        return this.auth.selectAccount(accountIndex, accountIndices);
+    }
+
     getRequestKey(sessionId) {
         return sessionId || '__default__';
     }

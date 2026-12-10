@@ -57,6 +57,35 @@ export class SessionMessageHandler {
             return this.contextHandler.handleResetContext(request, sendResponse);
         }
 
+        if (request.action === 'LIST_GEMINI_WEB_ACCOUNTS') {
+            this.sessionManager
+                .listWebAccounts()
+                .then((accounts) => {
+                    sendResponse({ action: 'GEMINI_WEB_ACCOUNTS_RESULT', ok: true, accounts });
+                })
+                .catch((error) => {
+                    sendResponse({
+                        action: 'GEMINI_WEB_ACCOUNTS_RESULT',
+                        ok: false,
+                        accounts: [],
+                        error: error.message || String(error),
+                    });
+                });
+            return true;
+        }
+
+        if (request.action === 'SELECT_GEMINI_WEB_ACCOUNT') {
+            this.sessionManager
+                .selectWebAccount(request.accountIndex, request.accountIndices)
+                .then((selection) => {
+                    sendResponse({ action: 'GEMINI_WEB_ACCOUNT_SELECTED', ...selection });
+                })
+                .catch((error) => {
+                    sendResponse({ status: 'error', error: error.message || String(error) });
+                });
+            return true;
+        }
+
         return false;
     }
 }

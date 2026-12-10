@@ -19,6 +19,13 @@ export const ConnectionSettingsTemplate = `
             </select>
 
             <div id="web-fields" class="settings-stack settings-section-offset">
+                <div class="setting-field">
+                    <span data-i18n="webAccount">Gemini Web Account</span>
+                    <div class="settings-action-row">
+                        <select id="web-account-select" class="settings-input settings-select settings-flex-fill"></select>
+                        <button id="web-refresh-accounts" class="btn-secondary settings-small-button" type="button" data-i18n="refreshAccounts">Refresh</button>
+                    </div>
+                </div>
                 <div class="setting-panel-row">
                     <div class="setting-panel-header">
                         <h5 data-i18n="webTemporaryChat">Temporary chat</h5>

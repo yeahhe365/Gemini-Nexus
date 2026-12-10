@@ -6,6 +6,8 @@ export function queryConnectionElements(getElement = getSettingsElement) {
         providerSelect: getElement(DOM_IDS.PROVIDER_SELECT),
         apiKeyContainer: getElement(DOM_IDS.API_KEY_CONTAINER),
         webFields: getElement(DOM_IDS.WEB_FIELDS),
+        webAccountSelect: getElement(DOM_IDS.WEB_ACCOUNT_SELECT),
+        webRefreshAccounts: getElement(DOM_IDS.WEB_REFRESH_ACCOUNTS),
         webTemporaryChat: getElement(DOM_IDS.WEB_TEMPORARY_CHAT),
 
         officialFields: getElement(DOM_IDS.OFFICIAL_FIELDS),

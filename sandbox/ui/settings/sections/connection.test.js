@@ -55,6 +55,41 @@ describe('ConnectionSection MCP tool cache', () => {
     });
 });
 
+describe('ConnectionSection Gemini Web accounts', () => {
+    it('labels discovered accounts with their browser identity', () => {
+        const section = Object.create(ConnectionSection.prototype);
+        const webAccountSelect = document.createElement('select');
+        section.elements = { webAccountSelect };
+
+        section.setWebAccounts('0,1', 1, [
+            { index: '0', displayName: 'First User', email: 'first@example.com' },
+            { index: '1', email: 'second@example.com', geminiAvailable: false },
+        ]);
+
+        expect(webAccountSelect.options[0].textContent).toBe('First User — first@example.com');
+        expect(webAccountSelect.options[1].textContent).toBe(
+            'second@example.com — second@example.com (Gemini unavailable)'
+        );
+        expect(webAccountSelect.value).toBe('1');
+    });
+
+    it('renders configured account indices and selects the persisted pointer', () => {
+        const section = Object.create(ConnectionSection.prototype);
+        const webAccountSelect = document.createElement('select');
+        section.elements = { webAccountSelect };
+
+        section.setWebAccounts('0,2,7', 1);
+
+        expect([...webAccountSelect.options].map((option) => option.value)).toEqual([
+            '0',
+            '2',
+            '7',
+        ]);
+        expect(webAccountSelect.value).toBe('2');
+        expect(webAccountSelect.options[1].textContent).toBe('Account 2');
+    });
+});
+
 describe('ConnectionSection provider visibility', () => {
     it('toggles provider panels with hidden attributes', () => {
         const section = Object.create(ConnectionSection.prototype);

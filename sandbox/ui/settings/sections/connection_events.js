@@ -35,6 +35,14 @@ export function bindConnectionSectionEvents(section) {
         });
     }
 
+    const { webRefreshAccounts } = section.elements;
+    if (webRefreshAccounts) {
+        webRefreshAccounts.addEventListener('click', () => {
+            section.setWebAccountRefreshPending(true);
+            sendToBackground({ action: 'LIST_GEMINI_WEB_ACCOUNTS' });
+        });
+    }
+
     const { mcpEnabled } = section.elements;
     if (mcpEnabled) {
         mcpEnabled.addEventListener('change', (event) => {
