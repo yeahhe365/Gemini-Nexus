@@ -62,8 +62,12 @@ export class GeminiSessionManager {
         // leave the UI stuck on a loading spinner forever.
         keepAliveManager.beginStreamHeartbeat();
 
+        let webAccountIndex = request.webAccountIndex || null;
         try {
             const settings = await getConnectionSettings({ provider: request.provider });
+            if (settings.provider === 'web') {
+                webAccountIndex = settings.webAccountIndex || this.auth.getCurrentIndex();
+            }
 
             let files = [];
             if (request.files && Array.isArray(request.files)) {
@@ -112,17 +116,11 @@ export class GeminiSessionManager {
             const isZh = chrome.i18n.getUILanguage().startsWith('zh');
 
             if (isUnavailableWebAuthError(errorMessage)) {
-                this.auth.forceContextRefresh();
-                try {
-                    await chrome.storage.local.remove(['geminiContext']);
-                } catch (storageError) {
-                    console.warn(
-                        '[Gemini Nexus] Failed to clear stale Web auth context:',
-                        storageError
-                    );
-                }
+                const currentIndex = webAccountIndex || this.auth.getCurrentIndex();
+                this.auth.forceContextRefresh(currentIndex);
+                await this.auth.clearContext(currentIndex);
 
-                const currentIndex = this.auth.getCurrentIndex();
+
                 const authLink = createGeminiAuthLink(currentIndex);
                 if (isZh) {
                     errorMessage = `账号 (Index: ${currentIndex}) 未登录、会话已过期或 Gemini Web 请求参数不可用。请前往 ${authLink} 登录或刷新 Gemini 页面。`;

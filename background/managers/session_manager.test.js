@@ -112,6 +112,7 @@ describe('GeminiSessionManager cancellation', () => {
         manager.ensureInitialized = vi.fn(async () => {});
         manager.auth = {
             forceContextRefresh: vi.fn(),
+            clearContext: vi.fn(async () => {}),
             getCurrentIndex: vi.fn(() => '0'),
         };
         manager.dispatcher = {
@@ -125,8 +126,8 @@ describe('GeminiSessionManager cancellation', () => {
             vi.fn()
         );
 
-        expect(manager.auth.forceContextRefresh).toHaveBeenCalledTimes(1);
-        expect(chrome.storage.local.remove).toHaveBeenCalledWith(['geminiContext']);
+        expect(manager.auth.forceContextRefresh).toHaveBeenCalledWith('0');
+        expect(manager.auth.clearContext).toHaveBeenCalledWith('0');
         expect(result).toEqual(
             expect.objectContaining({
                 action: 'GEMINI_REPLY',
@@ -150,6 +151,7 @@ describe('GeminiSessionManager cancellation', () => {
         manager.ensureInitialized = vi.fn(async () => {});
         manager.auth = {
             forceContextRefresh: vi.fn(),
+            clearContext: vi.fn(async () => {}),
             getCurrentIndex: vi.fn(() => '1'),
         };
         manager.dispatcher = {
@@ -164,8 +166,8 @@ describe('GeminiSessionManager cancellation', () => {
                 vi.fn()
             );
 
-            expect(manager.auth.forceContextRefresh).toHaveBeenCalledTimes(1);
-            expect(chrome.storage.local.remove).toHaveBeenCalledWith(['geminiContext']);
+            expect(manager.auth.forceContextRefresh).toHaveBeenCalledWith('1');
+            expect(manager.auth.clearContext).toHaveBeenCalledWith('1');
             expect(warnSpy).toHaveBeenCalledWith(
                 '[Gemini Nexus] Failed to clear stale Web auth context:',
                 storageError

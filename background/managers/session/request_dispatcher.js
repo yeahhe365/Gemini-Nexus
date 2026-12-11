@@ -490,6 +490,7 @@ export class RequestDispatcher {
             throw new Error('History editing is not supported for Gemini Web Client.');
         }
 
+        const accountIndex = String(settings.webAccountIndex || this.auth.getCurrentIndex?.() || '0');
         const history = await resolveRequestHistory(request, files);
 
         const { fullText, webOptions } = prepareWebRequest(request, settings, history);
@@ -499,7 +500,7 @@ export class RequestDispatcher {
             attemptCount++;
 
             try {
-                const context = await this.auth.getOrFetchContext();
+                const context = await this.auth.getOrFetchContext(accountIndex);
                 const requestContext = stripNativeContextIds(context);
 
                 const webMessageArgs = [
@@ -527,7 +528,7 @@ export class RequestDispatcher {
                 }
 
                 // Success! Update auth state
-                await this.auth.updateContext(response.newContext);
+                await this.auth.updateContext(response.newContext, accountIndex);
 
                 return createSuccessReply(
                     request,
@@ -549,8 +550,7 @@ export class RequestDispatcher {
                     message.includes('No valid response found') ||
                     message.includes('Network Error') ||
                     message.includes('Failed to fetch') ||
-                    message.includes('Check network') ||
-                    message.includes('429');
+                    message.includes('Check network');
 
                 if (
                     (isLoginError || isNetworkGlitch) &&
@@ -561,10 +561,7 @@ export class RequestDispatcher {
                         `[Gemini Nexus] ${type} error (${error.message}), retrying... (Attempt ${attemptCount}/${WEB_AUTH_RETRY_MAX_ATTEMPTS})`
                     );
 
-                    if (this.auth.accountIndices.length > 1) {
-                        await this.auth.rotateAccount();
-                    }
-                    this.auth.forceContextRefresh();
+                    this.auth.forceContextRefresh(accountIndex);
 
                     const baseDelay = Math.pow(2, attemptCount) * 1000;
                     const jitter = Math.random() * 1000;

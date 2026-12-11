@@ -5,6 +5,7 @@ import {
     createConnectionStorageUpdate,
     createDefaultMcpServer,
     getConnectionProvider,
+    getWebAccountIndex,
     getDefaultMcpUrlForTransport,
     getSelectedModelForProvider,
 } from './connection.js';
@@ -17,6 +18,7 @@ describe('connection settings helpers', () => {
             selectedModel: '56fdd199312815e2',
             webThinkingLevel: 'minimal',
             webTemporaryChat: false,
+            webAccountIndex: '0',
             openaiSelectedModel: '',
             officialBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
             apiKey: '',
@@ -122,6 +124,9 @@ describe('connection settings helpers', () => {
     it('normalizes provider and selected model fallback values', () => {
         expect(getConnectionProvider({ geminiUseOfficialApi: true })).toBe('official');
         expect(getConnectionProvider({})).toBe('web');
+        expect(getWebAccountIndex({ geminiAccountIndices: '2, 0, 1' })).toBe('2');
+        expect(getWebAccountIndex({ geminiAccountIndices: 'invalid, 3' })).toBe('3');
+        expect(getWebAccountIndex({ geminiAccountIndices: '' })).toBe('0');
         expect(getSelectedModelForProvider({}, 'openai')).toBe('openai_custom');
         expect(getSelectedModelForProvider({}, 'deepseek')).toBe('deepseek-v4-pro');
         expect(getSelectedModelForProvider({}, 'web')).toBe('56fdd199312815e2');
@@ -132,6 +137,7 @@ describe('connection settings helpers', () => {
         expect(CONNECTION_STORAGE_KEYS).toContain('geminiModel');
         expect(CONNECTION_STORAGE_KEYS).toContain('geminiWebThinkingLevel');
         expect(CONNECTION_STORAGE_KEYS).toContain('geminiWebTemporaryChat');
+        expect(CONNECTION_STORAGE_KEYS).toContain('geminiAccountIndices');
         expect(CONNECTION_STORAGE_KEYS).toContain('geminiOpenaiSelectedModel');
         expect(CONNECTION_STORAGE_KEYS).toContain('geminiDeepseekApiKey');
         expect(CONNECTION_STORAGE_KEYS).toContain('geminiOpenrouterProviderRouting');

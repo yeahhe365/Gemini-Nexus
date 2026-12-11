@@ -27,6 +27,7 @@ export const CONNECTION_STORAGE_KEYS = [
     'geminiModel',
     'geminiWebThinkingLevel',
     'geminiWebTemporaryChat',
+    'geminiAccountIndices',
     'geminiOfficialBaseUrl',
     'geminiApiKey',
     'geminiOfficialModel',
@@ -64,6 +65,14 @@ export function getOpenAIWebSearchStorageKeys({ includeLegacyFallbacks = false }
     return includeLegacyFallbacks
         ? { ...GEMINI_OPENAI_WEB_SEARCH_KEYS, ...LEGACY_OPENAI_WEB_SEARCH_KEYS }
         : GEMINI_OPENAI_WEB_SEARCH_KEYS;
+}
+
+export function getWebAccountIndex(storageData = {}) {
+    const firstIndex = String(storageData.geminiAccountIndices || '0')
+        .split(',')
+        .map((value) => value.trim())
+        .find((value) => /^\\d+$/.test(value));
+    return firstIndex || '0';
 }
 
 export function getConnectionProvider(storageData = {}) {
@@ -104,6 +113,7 @@ export function createConnectionSettingsPayload(storageData = {}, options = {}) 
         selectedModel,
         webThinkingLevel: normalizeWebThinkingLevel(storageData.geminiWebThinkingLevel),
         webTemporaryChat: storageData.geminiWebTemporaryChat === true,
+        webAccountIndex: getWebAccountIndex(storageData),
         openaiSelectedModel: storageData.geminiOpenaiSelectedModel || '',
         officialBaseUrl: storageData.geminiOfficialBaseUrl || DEFAULT_OFFICIAL_BASE_URL,
         apiKey: storageData.geminiApiKey || '',
