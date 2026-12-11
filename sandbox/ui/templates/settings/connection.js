@@ -26,6 +26,12 @@ export const ConnectionSettingsTemplate = `
                     </div>
                     <input type="checkbox" id="web-temporary-chat-enabled" class="setting-toggle" />
                 </div>
+                <div class="setting-field">
+                    <div class="settings-action-row">
+                        <button id="web-capabilities-refresh" class="btn-secondary settings-small-button" type="button" data-i18n="webCapabilitiesRefresh">Refresh models and Skills</button>
+                    </div>
+                    <div id="web-capabilities-status" class="settings-muted-text" role="status" aria-live="polite" hidden></div>
+                </div>
             </div>
 
             <div id="api-key-container" class="settings-stack settings-section-offset" hidden>

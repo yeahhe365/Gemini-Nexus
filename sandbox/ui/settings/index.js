@@ -463,6 +463,34 @@ export class SettingsController {
         );
     }
 
+    updateWebCapabilitiesRefreshResult(result) {
+        if (
+            !this.view ||
+            !this.view.connection ||
+            typeof this.view.connection.setWebCapabilitiesStatus !== 'function'
+        ) {
+            return;
+        }
+        if (!result || result.ok !== true) {
+            const errorMessage = result && result.error ? result.error : t('webCapabilitiesFailed');
+            this.view.connection.setWebCapabilitiesStatus(
+                formatT('webCapabilitiesFailedWithError', { error: errorMessage }),
+                true
+            );
+            return;
+        }
+        const status = result.skillsWarning
+            ? formatT('webCapabilitiesPartial', {
+                  models: result.modelCount || 0,
+                  skills: result.skillCount || 0,
+              })
+            : formatT('webCapabilitiesUpdated', {
+                  models: result.modelCount || 0,
+                  skills: result.skillCount || 0,
+              });
+        this.view.connection.setWebCapabilitiesStatus(status);
+    }
+
     updateProviderModelsResult(result) {
         if (
             !this.view ||

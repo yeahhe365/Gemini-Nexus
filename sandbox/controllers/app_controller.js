@@ -470,6 +470,10 @@ export class AppController {
                 }
                 return;
             }
+            if (payload.action === 'WEB_CAPABILITIES_REFRESH_RESULT') {
+                this.ui.settings.updateWebCapabilitiesRefreshResult(payload);
+                return;
+            }
             if (payload.action === 'PROMPT_PREVIEW_RESULT') {
                 this.requestPreview.handleResult(payload);
                 return;

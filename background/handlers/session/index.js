@@ -3,6 +3,7 @@ import { PromptPreviewHandler } from './prompt_preview_handler.js';
 import { QuickAskHandler } from './quick_ask_handler.js';
 import { ContextHandler } from './context_handler.js';
 import { TtsHandler } from './tts_handler.js';
+import { WebCapabilitiesHandler } from './web_capabilities_handler.js';
 import { isDesktopAskLocation } from '../../../shared/config/desktop_ask.js';
 
 function getDesktopAskTabId(sender) {
@@ -31,10 +32,15 @@ export class SessionMessageHandler {
         this.quickAskHandler = new QuickAskHandler(sessionManager, imageHandler);
         this.contextHandler = new ContextHandler(sessionManager);
         this.ttsHandler = new TtsHandler(sessionManager);
+        this.webCapabilitiesHandler = new WebCapabilitiesHandler(sessionManager.auth);
     }
 
     handle(request, sender, sendResponse) {
         const desktopTabId = getDesktopAskTabId(sender);
+        if (request.action === 'REFRESH_WEB_CAPABILITIES') {
+            return this.webCapabilitiesHandler.handle(request, sender, sendResponse);
+        }
+
         if (request.action === 'SEND_PROMPT') {
             const promptRequest = { ...request };
             delete promptRequest.desktopTabId;
