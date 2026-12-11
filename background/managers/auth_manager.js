@@ -63,8 +63,13 @@ export class AuthManager {
 
     set currentContext(context) {
         const accountIndex = normalizeAccountIndex(context?.authUser ?? this.getCurrentIndex());
-        if (context) this.contextsByAccount.set(accountIndex, createAuthContext(context, accountIndex));
-        else this.contextsByAccount.delete(accountIndex);
+        if (context) {
+            this.contextsByAccount.set(accountIndex, createAuthContext(context, accountIndex));
+            this.legacyContextAccountIndex = accountIndex;
+        } else {
+            this.contextsByAccount.delete(accountIndex);
+            if (this.legacyContextAccountIndex === accountIndex) this.legacyContextAccountIndex = null;
+        }
     }
 
     async ensureInitialized() {

@@ -117,7 +117,15 @@ export class GeminiSessionManager {
 
             if (isUnavailableWebAuthError(errorMessage)) {
                 const currentIndex = webAccountIndex || this.auth.getCurrentIndex();
-                await this.auth.clearContext(currentIndex);
+                this.auth.forceContextRefresh(currentIndex);
+                try {
+                    await this.auth.clearContext(currentIndex);
+                } catch (storageError) {
+                    console.warn(
+                        '[Gemini Nexus] Failed to clear stale Web auth context:',
+                        storageError
+                    );
+                }
 
                 const authLink = createGeminiAuthLink(currentIndex);
                 if (isZh) {

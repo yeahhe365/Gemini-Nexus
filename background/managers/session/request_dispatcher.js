@@ -490,7 +490,7 @@ export class RequestDispatcher {
             throw new Error('History editing is not supported for Gemini Web Client.');
         }
 
-        const accountIndex = String(settings.webAccountIndex || this.auth.getCurrentIndex?.() || '0');
+        const accountIndex = settings.webAccountIndex ?? this.auth.getCurrentIndex?.();
         const history = await resolveRequestHistory(request, files);
 
         const { fullText, webOptions } = prepareWebRequest(request, settings, history);
@@ -500,7 +500,10 @@ export class RequestDispatcher {
             attemptCount++;
 
             try {
-                const context = await this.auth.getOrFetchContext(accountIndex);
+                const context =
+                    accountIndex === undefined
+                        ? await this.auth.getOrFetchContext()
+                        : await this.auth.getOrFetchContext(accountIndex);
                 const requestContext = stripNativeContextIds(context);
 
                 const webMessageArgs = [
@@ -528,7 +531,8 @@ export class RequestDispatcher {
                 }
 
                 // Success! Update auth state
-                await this.auth.updateContext(response.newContext, accountIndex);
+                if (accountIndex === undefined) await this.auth.updateContext(response.newContext);
+                else await this.auth.updateContext(response.newContext, accountIndex);
 
                 return createSuccessReply(
                     request,
@@ -561,7 +565,10 @@ export class RequestDispatcher {
                         `[Gemini Nexus] ${type} error (${error.message}), retrying... (Attempt ${attemptCount}/${WEB_AUTH_RETRY_MAX_ATTEMPTS})`
                     );
 
-                    await this.auth.clearContext(accountIndex);
+                    if (isLoginError) {
+                        if (accountIndex === undefined) await this.auth.clearContext();
+                        else await this.auth.clearContext(accountIndex);
+                    }
 
                     const baseDelay = Math.pow(2, attemptCount) * 1000;
                     const jitter = Math.random() * 1000;

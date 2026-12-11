@@ -151,7 +151,9 @@ describe('GeminiSessionManager cancellation', () => {
         manager.ensureInitialized = vi.fn(async () => {});
         manager.auth = {
             forceContextRefresh: vi.fn(),
-            clearContext: vi.fn(async () => {}),
+            clearContext: vi.fn(async () => {
+                throw storageError;
+            }),
             getCurrentIndex: vi.fn(() => '1'),
         };
         manager.dispatcher = {
