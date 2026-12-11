@@ -39,6 +39,8 @@
         '4-carbon': 'argon',
     });
 
+    const DYNAMIC_WEB_MODEL_CONFIGS = new Map();
+
     const WEB_MODEL_HEADER_CONFIGS = Object.freeze({
         // Gemini 4 Hydrogen: everyday help slot and the default Web model.
         '56fdd199312815e2': Object.freeze({
@@ -74,30 +76,80 @@
         return LEGACY_WEB_MODEL_ALIASES[normalized] || normalized;
     }
 
-    function createWebModelOptions() {
-        return WEB_MODEL_OPTIONS.map((option) => ({ ...option }));
+    function normalizeDynamicModelOptions(models) {
+        if (!Array.isArray(models)) return [];
+        return models
+            .filter(
+                (model) =>
+                    model &&
+                    model.supported === true &&
+                    /^[0-9a-f]{16}$/i.test(String(model.value || '')) &&
+                    [1, 3, 6, 8].includes(model.mode)
+            )
+            .map((model) => ({
+                value: String(model.value),
+                label: String(model.label || model.value),
+                ...(model.description ? { description: String(model.description) } : {}),
+            }));
     }
 
-    function createWebModelOptionMarkup() {
-        return WEB_MODEL_OPTIONS.map(
-            (option) => `<option value="${option.value}">${option.label}</option>`
-        ).join('');
+    function registerDynamicWebModels(models) {
+        DYNAMIC_WEB_MODEL_CONFIGS.clear();
+        if (!Array.isArray(models)) return [];
+        for (const model of models) {
+            if (
+                !model ||
+                model.supported !== true ||
+                !/^[0-9a-f]{16}$/i.test(String(model.value || '')) ||
+                ![1, 3, 6, 8].includes(model.mode)
+            ) {
+                continue;
+            }
+            const hash = String(model.value);
+            DYNAMIC_WEB_MODEL_CONFIGS.set(
+                hash,
+                Object.freeze({
+                    hash,
+                    mode: model.mode,
+                    ...(model.legacyMode ? { legacyMode: model.legacyMode } : {}),
+                    ...(Array.isArray(model.capabilities)
+                        ? { capabilities: Object.freeze([...model.capabilities]) }
+                        : {}),
+                    fastThinkingLevel: model.fastThinkingLevel === 'minimal' ? 'minimal' : 'low',
+                })
+            );
+        }
+        return normalizeDynamicModelOptions(models);
+    }
+
+    function createWebModelOptions(dynamicModels = []) {
+        const dynamicOptions = normalizeDynamicModelOptions(dynamicModels);
+        return dynamicOptions.length > 0
+            ? dynamicOptions
+            : WEB_MODEL_OPTIONS.map((option) => ({ ...option }));
+    }
+
+    function createWebModelOptionMarkup(dynamicModels = []) {
+        return createWebModelOptions(dynamicModels)
+            .map((option) => `<option value="${option.value}">${option.label}</option>`)
+            .join('');
     }
 
     function getWebModelHeaderConfig(model) {
         const normalized = normalizeWebModel(model);
-        const config = WEB_MODEL_HEADER_CONFIGS[normalized];
+        const config = WEB_MODEL_HEADER_CONFIGS[normalized] || DYNAMIC_WEB_MODEL_CONFIGS.get(normalized);
         return config ? { ...config } : null;
     }
 
     function getSupportedWebModelValues() {
-        return Object.keys(WEB_MODEL_HEADER_CONFIGS);
+        return [...new Set([...Object.keys(WEB_MODEL_HEADER_CONFIGS), ...DYNAMIC_WEB_MODEL_CONFIGS.keys()])];
     }
 
     globalThis.GeminiNexusWebModelCatalog = Object.freeze({
         DEFAULT_WEB_MODEL,
         createWebModelOptions,
         createWebModelOptionMarkup,
+        registerDynamicWebModels,
         getSupportedWebModelValues,
         getWebModelHeaderConfig,
         normalizeWebModel,

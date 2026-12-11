@@ -10,6 +10,7 @@ import {
     DEFAULT_OPENAI_MODEL,
 } from '../../../shared/config/constants.js';
 import { prepareWebRequest } from './web_request.js';
+import { registerDynamicWebModels } from '../../../shared/models/web_models.js';
 import {
     getAttachmentDataUrls,
     getImageAttachmentDataUrls,
@@ -493,6 +494,7 @@ export class RequestDispatcher {
         const accountIndex = settings.webAccountIndex ?? this.auth.getCurrentIndex?.();
         const history = await resolveRequestHistory(request, files);
 
+        registerDynamicWebModels(settings.webModels);
         const { fullText, webOptions } = prepareWebRequest(request, settings, history);
         const hasWebOptions = Object.keys(webOptions).length > 0;
 

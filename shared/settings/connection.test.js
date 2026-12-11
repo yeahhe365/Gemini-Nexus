@@ -19,6 +19,9 @@ describe('connection settings helpers', () => {
             webThinkingLevel: 'minimal',
             webTemporaryChat: false,
             webAccountIndex: '0',
+            webModels: [],
+            webSkills: [],
+            webCapabilitiesUpdatedAt: null,
             openaiSelectedModel: '',
             officialBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
             apiKey: '',
@@ -138,6 +141,8 @@ describe('connection settings helpers', () => {
         expect(CONNECTION_STORAGE_KEYS).toContain('geminiWebThinkingLevel');
         expect(CONNECTION_STORAGE_KEYS).toContain('geminiWebTemporaryChat');
         expect(CONNECTION_STORAGE_KEYS).toContain('geminiAccountIndices');
+        expect(CONNECTION_STORAGE_KEYS).toContain('geminiWebModelCatalogByAccount');
+        expect(CONNECTION_STORAGE_KEYS).toContain('geminiWebSkillsByAccount');
         expect(CONNECTION_STORAGE_KEYS).toContain('geminiOpenaiSelectedModel');
         expect(CONNECTION_STORAGE_KEYS).toContain('geminiDeepseekApiKey');
         expect(CONNECTION_STORAGE_KEYS).toContain('geminiOpenrouterProviderRouting');

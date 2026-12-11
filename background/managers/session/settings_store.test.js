@@ -74,6 +74,8 @@ describe('getConnectionSettings', () => {
         storedSettings = { geminiProvider: 'web', geminiAccountIndices: '2, 0, 1' };
         const settings = await getConnectionSettings();
         expect(settings.webAccountIndex).toBe('2');
+        expect(settings.webModels).toEqual([]);
+        expect(settings.webSkills).toEqual([]);
         expect(chrome.storage.local.set).not.toHaveBeenCalled();
     });
 
