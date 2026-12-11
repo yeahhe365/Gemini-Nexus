@@ -178,9 +178,7 @@ describe('sendAnthropicMessage', () => {
             },
         };
 
-        global.fetch
-            .mockResolvedValueOnce(errorResponse)
-            .mockResolvedValueOnce(successResponse);
+        global.fetch.mockResolvedValueOnce(errorResponse).mockResolvedValueOnce(successResponse);
 
         await sendAnthropicMessage(
             'Hello',

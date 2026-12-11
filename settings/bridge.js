@@ -101,7 +101,10 @@ export class StandaloneSettingsBridge {
     async restoreInitialState() {
         let localStorageData;
         try {
-            localStorageData = await getLocalStorageData(SETTINGS_STORAGE_KEYS);
+            localStorageData = await getLocalStorageData([
+                ...SETTINGS_STORAGE_KEYS,
+                'geminiWebAccountsCache',
+            ]);
         } catch (error) {
             console.warn('Unable to restore settings from extension storage:', error);
             localStorageData = {};
@@ -136,6 +139,14 @@ export class StandaloneSettingsBridge {
                 ? localStorageData.geminiAccountPointer
                 : 0,
         });
+        if (
+            Array.isArray(localStorageData.geminiWebAccountsCache) &&
+            localStorageData.geminiWebAccountsCache.length > 0
+        ) {
+            this.controller.updateCachedWebAccounts?.(localStorageData.geminiWebAccountsCache);
+        } else {
+            this.controller.refreshWebAccounts?.();
+        }
         this.controller.updateContextSettings({
             mode: localStorageData.geminiContextMode || DEFAULT_CONTEXT_MODE,
             recentTurns: localStorageData.geminiContextRecentTurns || DEFAULT_CONTEXT_RECENT_TURNS,

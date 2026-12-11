@@ -100,6 +100,14 @@ export class AppMessageBridge {
             this.ui.settings.updateAccountIndices(payload);
             return;
         }
+        if (action === 'RESTORE_ACCOUNT_POINTER') {
+            this.ui.settings.updateWebAccountSelection({ accountPointer: payload });
+            return;
+        }
+        if (action === 'RESTORE_WEB_ACCOUNTS_CACHE') {
+            this.ui.settings.updateCachedWebAccounts(payload);
+            return;
+        }
         if (action === 'RESTORE_SIDEBAR_EXPANDED') {
             if (typeof this.ui.sidebar?.restoreSidebarExpanded === 'function') {
                 this.ui.sidebar.restoreSidebarExpanded(payload);

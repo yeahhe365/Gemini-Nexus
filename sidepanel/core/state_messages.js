@@ -86,6 +86,18 @@ export function createInitialRestoreMessages(localStorageData, { theme, language
                 payload: localStorageData.geminiAccountIndices || '0',
             },
             {
+                action: 'RESTORE_ACCOUNT_POINTER',
+                payload: Number.isInteger(localStorageData.geminiAccountPointer)
+                    ? localStorageData.geminiAccountPointer
+                    : 0,
+            },
+            {
+                action: 'RESTORE_WEB_ACCOUNTS_CACHE',
+                payload: Array.isArray(localStorageData.geminiWebAccountsCache)
+                    ? localStorageData.geminiWebAccountsCache
+                    : [],
+            },
+            {
                 action: 'RESTORE_APP_VERSION',
                 payload: appVersion,
             },
@@ -203,6 +215,24 @@ export function createLocalStorageRestoreMessages(localStorageData, changedKeys)
         messages.push({
             action: 'RESTORE_ACCOUNT_INDICES',
             payload: localStorageData.geminiAccountIndices || '0',
+        });
+    }
+
+    if (hasChanged('geminiAccountPointer')) {
+        messages.push({
+            action: 'RESTORE_ACCOUNT_POINTER',
+            payload: Number.isInteger(localStorageData.geminiAccountPointer)
+                ? localStorageData.geminiAccountPointer
+                : 0,
+        });
+    }
+
+    if (hasChanged('geminiWebAccountsCache')) {
+        messages.push({
+            action: 'RESTORE_WEB_ACCOUNTS_CACHE',
+            payload: Array.isArray(localStorageData.geminiWebAccountsCache)
+                ? localStorageData.geminiWebAccountsCache
+                : [],
         });
     }
 

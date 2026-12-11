@@ -63,8 +63,54 @@ describe('SettingsController', () => {
 
         controller.saveSettings(formData);
 
+        const { sendToBackground } = await import('../../../shared/messaging/index.js');
+
         expect(saveAccountIndicesToStorage).toHaveBeenCalledWith('0,2');
+        expect(sendToBackground).toHaveBeenCalledWith({
+            action: 'SELECT_GEMINI_WEB_ACCOUNT',
+            accountIndex: '0',
+            accountIndices: '0,2',
+        });
         expect(document.getElementById('account-indices-input').value).toBe('0,2');
+    });
+
+    it('updates the Gemini Web account selector while editing account indices', () => {
+        new SettingsController();
+        const indicesInput = document.getElementById('account-indices-input');
+        const accountSelect = document.getElementById('web-account-select');
+
+        indicesInput.value = '0, 2';
+        indicesInput.dispatchEvent(new Event('input'));
+
+        expect([...accountSelect.options].map((option) => option.value)).toEqual(['0', '2']);
+    });
+
+    it('uses cached web accounts on open without triggering an automatic refresh', async () => {
+        const { sendToBackground } = await import('../../../shared/messaging/index.js');
+        const controller = new SettingsController();
+        controller.updateAccountIndices('0,1');
+        controller.updateWebAccountSelection({ accountPointer: 1 });
+        controller.updateCachedWebAccounts([
+            {
+                index: '0',
+                email: 'first@example.com',
+                displayName: 'First User',
+                geminiAvailable: true,
+            },
+            {
+                index: '1',
+                email: 'second@example.com',
+                displayName: 'Second User',
+                geminiAvailable: true,
+            },
+        ]);
+
+        controller.open();
+
+        expect(sendToBackground).not.toHaveBeenCalledWith({ action: 'LIST_GEMINI_WEB_ACCOUNTS' });
+        const accountSelect = document.getElementById('web-account-select');
+        expect(accountSelect.value).toBe('1');
+        expect(accountSelect.options[1].textContent).toBe('Second User — second@example.com');
     });
 
     it('keeps settings open and shows saved feedback after saving', async () => {

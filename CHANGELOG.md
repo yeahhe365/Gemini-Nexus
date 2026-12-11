@@ -1,5 +1,11 @@
 # Changelog
 
+## v9.0.13 - 2026-12-11
+
+- 修复 Firefox 与 Chrome 中 Google 多账号列表发现失败仅显示 `Account 0` 的问题（通过已打开 Google 标签页 `POST ListAccounts` 与 `/u/<index>/app` 顺序探测兜底），并支持缓存上次账号列表，避免每次打开设置都强制刷新。
+- 修正多账号 `authUserIndex` 优先按响应 URL `/u/<index>/` 解析，防止切换账号后令牌与账号错位。
+- 修复生成中按住或连按 `Enter` 误触取消、非主动 `AbortError` 未重试以及无 `sessionId` 取消误杀侧边栏对话的问题，并引入请求级 `requestId` 隔离，防止重试时旧请求取消通知误打断新请求。
+
 ## v9.0.12 - 2026-12-10
 
 - Gemini Web 设置现在会自动发现当前浏览器会话中的 Google 账号，并在账号选择器中显示名称和邮箱；可手动刷新，并标示尚不可用于 Gemini Web 的账号。

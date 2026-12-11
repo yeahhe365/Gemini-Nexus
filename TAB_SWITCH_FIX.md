@@ -23,12 +23,14 @@ Chrome扩展的side panel在tab切换时会触发`pagehide`事件，原有代码
 创建了一个专门的可见性管理器来处理页面可见性变化：
 
 **核心功能：**
+
 - 监听`visibilitychange`事件，区分tab切换和真正的页面关闭
 - 监听`pagehide`事件，通过`event.persisted`判断是否进入bfcache（tab切换）
 - 监听`pageshow`事件，处理从bfcache恢复的情况
 - 只在页面真正关闭时才发送`SIDE_PANEL_CLOSED`消息
 
 **关键逻辑：**
+
 ```javascript
 window.addEventListener('pagehide', (event) => {
     // persisted=true 表示进入bfcache（tab切换）
@@ -84,7 +86,7 @@ this.isVisible = true;
 handleVisibilityChange(payload) {
     const visible = payload?.visible === true;
     this.isVisible = visible;
-    
+
     if (visible) {
         console.log('[Gemini Nexus] Sandbox became visible, resuming');
     } else {
@@ -113,16 +115,16 @@ Chrome的bfcache机制会在tab切换时将页面放入缓存，而不是完全�
 ### 状态恢复流程
 
 1. 用户切换到其他tab
-   - `visibilitychange` → `document.hidden = true`
-   - VisibilityManager通知sandbox隐藏
-   - 对话继续在后台运行
+    - `visibilitychange` → `document.hidden = true`
+    - VisibilityManager通知sandbox隐藏
+    - 对话继续在后台运行
 
 2. 用户切换回原tab
-   - `pageshow` (如果从bfcache恢复)
-   - `visibilitychange` → `document.hidden = false`
-   - VisibilityManager调用`frame.ensureVisible()`
-   - 通知sandbox恢复可见状态
-   - UI重新显示，对话内容完整保留
+    - `pageshow` (如果从bfcache恢复)
+    - `visibilitychange` → `document.hidden = false`
+    - VisibilityManager调用`frame.ensureVisible()`
+    - 通知sandbox恢复可见状态
+    - UI重新显示，对话内容完整保留
 
 ## 测试建议
 
@@ -143,9 +145,11 @@ Chrome的bfcache机制会在tab切换时将页面放入缓存，而不是完全�
 ## 文件修改清单
 
 新增文件：
+
 - `sidepanel/core/visibility_manager.js`
 
 修改文件：
+
 - `sidepanel/index.js`
 - `sidepanel/core/frame.js`
 - `sandbox/boot/messaging.js`

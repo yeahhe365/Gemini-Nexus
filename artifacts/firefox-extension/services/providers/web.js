@@ -235,7 +235,10 @@ export async function sendWebMessage(
             }
         }
     } catch (error) {
-        if (error.name === 'AbortError') throw error;
+        if (error.name === 'AbortError') {
+            if (signal?.aborted) throw error;
+            throw new Error('Network Error: Gemini Web stream aborted unexpectedly');
+        }
         if (error.message.includes('未登录')) throw error;
         console.error('Stream reading error:', error);
     }

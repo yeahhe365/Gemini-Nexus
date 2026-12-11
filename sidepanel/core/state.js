@@ -128,6 +128,8 @@ export class StateManager {
                 'geminiImageToolsEnabled',
                 'geminiGeneratedImageWatermarkRemovalEnabled',
                 'geminiAccountIndices',
+                'geminiAccountPointer',
+                'geminiWebAccountsCache',
                 ...CONNECTION_STORAGE_KEYS,
                 'geminiContextMode',
                 'geminiContextRecentTurns',

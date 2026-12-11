@@ -20,6 +20,7 @@ export const SETTINGS_STORAGE_KEYS = [
     'geminiSidebarBehavior',
     'geminiSidePanelScope',
     'geminiAccountIndices',
+    'geminiAccountPointer',
     'geminiContextMode',
     'geminiContextRecentTurns',
     'geminiSidebarExpanded',

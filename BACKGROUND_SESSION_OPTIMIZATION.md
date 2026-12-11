@@ -26,6 +26,7 @@
 **位置**: `sandbox/controllers/session_flow.js:40-52`
 
 **改进内容**:
+
 ```javascript
 switchToSession(sessionId, options = {}) {
     // Don't reset stream if switching away from a generating session
@@ -45,6 +46,7 @@ switchToSession(sessionId, options = {}) {
 ```
 
 **逻辑说明**:
+
 - 检测是否从正在生成的会话切换出去
 - 如果是，则**不**清除流状态，让请求继续执行
 - 如果不是（切换到生成中的会话或普通切换），正常清除流状态
@@ -54,6 +56,7 @@ switchToSession(sessionId, options = {}) {
 **位置**: `sandbox/controllers/session_flow.js:29-38`
 
 **改进内容**:
+
 ```javascript
 enterDraft() {
     // Don't reset stream if leaving a generating session
@@ -70,6 +73,7 @@ enterDraft() {
 ```
 
 **逻辑说明**:
+
 - 用户点击"新建对话"时，如果当前有会话正在生成，不取消它
 - 让后台请求继续执行并保存到原会话中
 
@@ -78,6 +82,7 @@ enterDraft() {
 **位置**: `sandbox/controllers/message_handler.js:196-238`
 
 **改进内容**:
+
 ```javascript
 handleGeminiReply(request) {
     if (!this.isGeneratingSessionMessage(request)) return;
@@ -110,17 +115,18 @@ handleGeminiReply(request) {
     // Current session: render the reply normally
     const session = this.sessionManager.getCurrentSession();
     renderGeminiReply(this, session, request);
-    
+
     // ... 错误恢复逻辑
 }
 ```
 
 **逻辑说明**:
+
 - 区分当前会话完成和后台会话完成
 - 后台会话完成时：
-  - 更新会话的上下文（context）
-  - 不渲染到当前 UI（因为用户在另一个会话）
-  - 结果已经通过 `prompt_handler.js` 保存到 `history_manager` 中
+    - 更新会话的上下文（context）
+    - 不渲染到当前 UI（因为用户在另一个会话）
+    - 结果已经通过 `prompt_handler.js` 保存到 `history_manager` 中
 - 当前会话完成时：正常渲染回复
 
 ### 用户体验改进
@@ -136,6 +142,7 @@ handleGeminiReply(request) {
 #### 2. 工作流改进
 
 **之前的工作流**:
+
 1. 用户发送问题 A
 2. 等待回复...
 3. 回复完成后才能切换到其他会话
@@ -143,6 +150,7 @@ handleGeminiReply(request) {
 5. 再次等待...
 
 **优化后的工作流**:
+
 1. 用户在会话 A 发送问题
 2. 立即切换到会话 B，A 在后台继续
 3. 在会话 B 发送另一个问题

@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchGoogleAccounts, fetchRequestParams } from '../../services/auth.js';
+import {
+    fetchGoogleAccounts,
+    fetchRequestParams,
+    probeGeminiAccounts,
+} from '../../services/auth.js';
 import { AuthManager } from './auth_manager.js';
 
 vi.mock('../../services/auth.js', () => ({
     fetchGoogleAccounts: vi.fn(),
     fetchRequestParams: vi.fn(),
+    probeGeminiAccounts: vi.fn(),
 }));
 
 describe('AuthManager', () => {
@@ -219,6 +224,45 @@ describe('AuthManager', () => {
                 displayName: 'Second',
                 avatarUrl: null,
                 geminiAvailable: false,
+            },
+        ]);
+    });
+
+    it('falls back to probing Gemini accounts when ListAccounts fails', async () => {
+        fetchGoogleAccounts.mockRejectedValue(
+            new Error('Google account list request failed (403)')
+        );
+        probeGeminiAccounts.mockResolvedValue([
+            {
+                index: '0',
+                email: 'first@example.com',
+                displayName: null,
+                avatarUrl: null,
+                geminiAvailable: true,
+            },
+            {
+                index: '1',
+                email: 'second@example.com',
+                displayName: null,
+                avatarUrl: null,
+                geminiAvailable: true,
+            },
+        ]);
+
+        await expect(new AuthManager().listAccounts()).resolves.toEqual([
+            {
+                index: '0',
+                email: 'first@example.com',
+                displayName: null,
+                avatarUrl: null,
+                geminiAvailable: true,
+            },
+            {
+                index: '1',
+                email: 'second@example.com',
+                displayName: null,
+                avatarUrl: null,
+                geminiAvailable: true,
             },
         ]);
     });

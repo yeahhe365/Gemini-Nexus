@@ -218,7 +218,9 @@ describe('PromptController.send', () => {
             expect.objectContaining({
                 action: 'SEND_PROMPT',
                 text: '请继续完善 Artifact',
+                requestId: expect.stringMatching(/^req_/),
             })
         );
+        expect(controller.getActiveRequestId(session.id)).toMatch(/^req_/);
     });
 });

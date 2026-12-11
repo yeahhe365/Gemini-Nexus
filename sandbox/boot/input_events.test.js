@@ -209,6 +209,22 @@ describe('input events', () => {
         expect(app.handleSendMessage).toHaveBeenCalledTimes(1);
     });
 
+    it('does not cancel generation when pressing Enter or holding Enter while generating', () => {
+        const { app, inputFn } = bindHarness({ isGenerating: true });
+        inputFn.focus();
+
+        const enterEvent = createKeyboardEvent('Enter');
+        inputFn.dispatchEvent(enterEvent);
+
+        const repeatEvent = createKeyboardEvent('Enter', { repeat: true });
+        inputFn.dispatchEvent(repeatEvent);
+
+        expect(enterEvent.defaultPrevented).toBe(true);
+        expect(repeatEvent.defaultPrevented).toBe(true);
+        expect(app.handleCancel).not.toHaveBeenCalled();
+        expect(app.handleSendMessage).not.toHaveBeenCalled();
+    });
+
     it('cancels generation with Escape from the chat input', () => {
         const { app, inputFn } = bindHarness({ isGenerating: true });
         inputFn.focus();

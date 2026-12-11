@@ -152,12 +152,20 @@ export class MessageHandler {
         return request?.sessionId || null;
     }
 
+    isStaleRequestMessage(request) {
+        const sessionId = this.getRequestSessionId(request);
+        const activeRequestId = this.app?.prompt?.getActiveRequestId?.(sessionId);
+        if (!activeRequestId) return false;
+        return (request?.requestId || null) !== activeRequestId;
+    }
+
     clearStreamState(sessionId = null) {
         this.streamState.clear(sessionId);
     }
 
     handleStreamUpdate(request) {
         const sessionId = this.getRequestSessionId(request);
+        if (this.isStaleRequestMessage(request)) return;
         if (!this.isGeneratingSessionMessage(request)) return;
 
         // Prevent race condition: Ignore stream updates arriving shortly after user cancelled
@@ -185,6 +193,7 @@ export class MessageHandler {
     }
 
     handleContextStatus(request) {
+        if (this.isStaleRequestMessage(request)) return;
         if (!this.isGeneratingSessionMessage(request)) return;
         const state = this.streamState.cache({
             ...request,
@@ -221,6 +230,8 @@ export class MessageHandler {
 
     handleGeminiReply(request) {
         const sessionId = this.getRequestSessionId(request);
+        if (this.isStaleRequestMessage(request)) return;
+        this.app?.prompt?.clearActiveRequestId?.(sessionId, request?.requestId || null);
         const wasGenerating = this.isGeneratingSessionMessage(request);
         if (wasGenerating) {
             if (typeof this.app.finishSessionGeneration === 'function') {

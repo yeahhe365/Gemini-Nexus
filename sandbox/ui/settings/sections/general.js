@@ -46,6 +46,7 @@ export class GeneralSection {
             generatedImageWatermarkToggle,
             customSelectionToolAdd,
             customSelectionToolsList,
+            accountIndicesInput,
             sidebarRadios,
             sidePanelScopeRadios,
             contextRecentTurnsInput,
@@ -86,6 +87,11 @@ export class GeneralSection {
                         row.remove();
                     }
                 }
+            });
+        }
+        if (accountIndicesInput) {
+            accountIndicesInput.addEventListener('input', (event) => {
+                this.fire('onAccountIndicesChange', event.target.value);
             });
         }
         if (sidebarRadios) {

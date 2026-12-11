@@ -7,14 +7,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Install dependencies: `npm install`
 - Start Vite dev server: `npm run dev`
 - Build Vite UI output into `dist/`: `npm run build`
-  - Important: if the user will load `dist/` as an unpacked extension, run `./copy-to-dist.bat <<< ""` immediately after every build. The Vite build alone does not copy all extension runtime files.
+    - Important: if the user will load `dist/` as an unpacked extension, run `./copy-to-dist.bat <<< ""` immediately after every build. The Vite build alone does not copy all extension runtime files.
 - Build a complete unpacked extension artifact: `npm run package:extension`
-  - Load `artifacts/chrome-extension` in Chrome for release/manual install flows.
-  - `npm run build` alone only builds Vite-managed pages and is not a complete extension directory.
+    - Load `artifacts/chrome-extension` in Chrome for release/manual install flows.
+    - `npm run build` alone only builds Vite-managed pages and is not a complete extension directory.
 - Development helper after `npm run build`: `./copy-to-dist.bat <<< ""`
-  - Copies required extension files into `dist/`: `manifest.json`, `background/`, `content/`, `shared/`, `services/`, `assets/`, and `vendor/`.
-  - Run this whenever source changes need to be tested from `dist/` in Chrome.
-  - The batch file pauses for a keypress; feed a newline when running from bash.
+    - Copies required extension files into `dist/`: `manifest.json`, `background/`, `content/`, `shared/`, `services/`, `assets/`, and `vendor/`.
+    - Run this whenever source changes need to be tested from `dist/` in Chrome.
+    - The batch file pauses for a keypress; feed a newline when running from bash.
 - Run all tests: `npm test`
 - Run one test file: `npm test -- sandbox/controllers/message_handler.test.js`
 - Run tests by name: `npm test -- sandbox/controllers/message_handler.test.js -t "renders a final reply"`
@@ -63,10 +63,10 @@ Session state is `sessionId`-keyed. Avoid reintroducing single global active-run
 ## Provider Notes
 
 - Provider adapters live in `services/providers/`:
-  - Gemini Web reverse provider: `web.js`
-  - Gemini official API: `official.js`
-  - OpenAI-compatible and dedicated OpenAI-like providers: `openai_compatible.js`
-  - Anthropic native Messages API: `anthropic.js`
+    - Gemini Web reverse provider: `web.js`
+    - Gemini official API: `official.js`
+    - OpenAI-compatible and dedicated OpenAI-like providers: `openai_compatible.js`
+    - Anthropic native Messages API: `anthropic.js`
 - Provider/model settings are normalized through `shared/settings/` and `shared/models/`.
 - Gemini Web behavior is reverse engineered and can drift. Consult `docs/gemini-web-reverse.md` and run `npm run check:gemini-web` when changing Web-provider auth, upload, RPC, model hash, or temporary-chat code.
 

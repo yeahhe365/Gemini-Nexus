@@ -195,6 +195,55 @@ describe('MessageHandler.handleGeminiReply', () => {
 
         expect(appendMessage).not.toHaveBeenCalled();
     });
+
+    it('ignores stale cancelled replies and stream updates when a newer requestId is active', () => {
+        const clearActiveRequestId = vi.fn();
+        const { app, handler } = createMessageHandlerHarness();
+        app.finishSessionGeneration = vi.fn(() => {
+            app.isGenerating = false;
+            app.generatingSessionId = null;
+        });
+        app.prompt.getActiveRequestId = vi.fn(() => 'req-new');
+        app.prompt.clearActiveRequestId = clearActiveRequestId;
+
+        handler.handleStreamUpdate({
+            action: 'GEMINI_STREAM_UPDATE',
+            sessionId: 'session-1',
+            requestId: 'req-old',
+            text: 'stale chunk',
+        });
+        handler.handleGeminiReply({
+            action: 'GEMINI_REPLY',
+            sessionId: 'session-1',
+            requestId: 'req-old',
+            status: 'cancelled',
+            text: 'Request cancelled.',
+        });
+
+        expect(app.finishSessionGeneration).not.toHaveBeenCalled();
+        expect(appendMessage).not.toHaveBeenCalled();
+        expect(clearActiveRequestId).not.toHaveBeenCalled();
+
+        handler.handleGeminiReply({
+            action: 'GEMINI_REPLY',
+            sessionId: 'session-1',
+            requestId: 'req-new',
+            status: 'success',
+            text: 'Fresh retry reply',
+        });
+
+        expect(clearActiveRequestId).toHaveBeenCalledWith('session-1', 'req-new');
+        expect(app.finishSessionGeneration).toHaveBeenCalledWith('session-1');
+        expect(appendMessage).toHaveBeenCalledWith(
+            expect.anything(),
+            'Fresh retry reply',
+            'ai',
+            undefined,
+            undefined,
+            undefined,
+            expect.objectContaining({ isFinal: true })
+        );
+    });
 });
 
 describe('MessageHandler.handleStreamUpdate', () => {

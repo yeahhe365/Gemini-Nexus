@@ -1,6 +1,16 @@
 import { extractFromHTML } from '../shared/utils/index.js';
 
 const GOOGLE_ACCOUNTS_URL = 'https://accounts.google.com/ListAccounts?json=standard&laf=b64bin';
+const GOOGLE_ACCOUNTS_OGB_URL =
+    'https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&json=standard';
+const GOOGLE_ACCOUNT_TAB_PATTERNS = [
+    'https://gemini.google.com/*',
+    'https://accounts.google.com/*',
+    'https://www.google.com/*',
+    'https://mail.google.com/*',
+    'https://drive.google.com/*',
+];
+const MAX_PROBED_ACCOUNTS = 10;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function stripXssiPrefix(value) {
@@ -155,7 +165,9 @@ function parseJsonGoogleAccounts(value) {
             if (Array.isArray(record)) {
                 return normalizeAccountRecord(
                     {
+                        displayName: record[2],
                         email: record[3],
+                        avatarUrl: record[4],
                         gaiaId: record[10],
                         validSession: record[9] == null ? true : record[9] !== 0,
                         signedOut: record[14] == null ? false : record[14] !== 0,
@@ -185,9 +197,71 @@ export function parseGoogleAccountsResponse(value) {
     return binaryAccounts.length > 0 ? binaryAccounts : parseJsonGoogleAccounts(value);
 }
 
+function getTabPriority(url) {
+    if (typeof url !== 'string') return 99;
+    if (url.startsWith('https://gemini.google.com/')) return 0;
+    if (url.startsWith('https://accounts.google.com/')) return 1;
+    return 2;
+}
+
+async function fetchGoogleAccountsViaTab() {
+    if (
+        typeof chrome === 'undefined' ||
+        typeof chrome.tabs?.query !== 'function' ||
+        typeof chrome.scripting?.executeScript !== 'function'
+    ) {
+        return null;
+    }
+
+    let tabs;
+    try {
+        tabs = await chrome.tabs.query({ url: GOOGLE_ACCOUNT_TAB_PATTERNS });
+    } catch {
+        return null;
+    }
+
+    if (!Array.isArray(tabs) || tabs.length === 0) return null;
+
+    const candidates = tabs
+        .filter((tab) => Number.isInteger(tab?.id) && tab.id > 0 && !tab.discarded)
+        .sort((a, b) => getTabPriority(a.url) - getTabPriority(b.url));
+
+    for (const tab of candidates) {
+        try {
+            const results = await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                world: 'MAIN',
+                func: async (url) => {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        credentials: 'include',
+                    });
+                    if (!response.ok) return null;
+                    return response.text();
+                },
+                args: [GOOGLE_ACCOUNTS_OGB_URL],
+            });
+            const body = results?.[0]?.result;
+            if (typeof body !== 'string' || !body) continue;
+
+            const accounts = parseGoogleAccountsResponse(body);
+            if (accounts.length > 0) return accounts;
+        } catch {
+            // Try the next open Google tab if this one cannot be scripted.
+        }
+    }
+
+    return null;
+}
+
 export async function fetchGoogleAccounts() {
+    const tabAccounts = await fetchGoogleAccountsViaTab();
+    if (tabAccounts && tabAccounts.length > 0) {
+        return tabAccounts;
+    }
+
     const response = await fetch(GOOGLE_ACCOUNTS_URL, {
-        method: 'GET',
+        method: 'POST',
         credentials: 'include',
     });
     if (response.ok === false) {
@@ -199,6 +273,29 @@ export async function fetchGoogleAccounts() {
         throw new Error('No signed-in Google accounts were returned by the browser session.');
     }
     return accounts;
+}
+
+function resolveAuthUserIndex(userIndex, html, responseUrl) {
+    if (typeof responseUrl === 'string' && responseUrl) {
+        const urlMatch = responseUrl.match(/\/u\/(\d+)(?:\/|$)/);
+        if (urlMatch) {
+            return urlMatch[1];
+        }
+        if (
+            userIndex &&
+            userIndex !== '0' &&
+            /^https:\/\/gemini\.google\.com\/app(?:[/?#]|$)/.test(responseUrl)
+        ) {
+            return '0';
+        }
+    }
+
+    const authMatch = html.match(/data-index="(\d+)"/);
+    if (authMatch) {
+        return authMatch[1];
+    }
+
+    return userIndex;
 }
 
 // Get 'at' (SNlM0e), 'bl' (cfb2h), and user index values
@@ -219,14 +316,11 @@ export async function fetchRequestParams(userIndex = '0') {
     const fSid = extractFromHTML('FdrFJe', html);
     const uploadPushId = extractFromHTML('qKIAYe', html);
     const uploadClientPctx = extractFromHTML('Ylro7b', html);
+    const rawEmail = extractFromHTML('oPEP7c', html);
+    const email = rawEmail && EMAIL_PATTERN.test(rawEmail.trim()) ? rawEmail.trim() : null;
+    const gaiaId = extractFromHTML('S06Grb', html) || null;
     const locale = html.match(/<html[^>]*\slang="([^"]+)"/)?.[1] || 'en-US';
-
-    let authUserIndex = userIndex;
-
-    const authMatch = html.match(/data-index="(\d+)"/);
-    if (authMatch) {
-        authUserIndex = authMatch[1];
-    }
+    const authUserIndex = resolveAuthUserIndex(userIndex, html, response.url);
 
     const missingRequestTokens = [
         ['atValue', atValue],
@@ -248,7 +342,54 @@ export async function fetchRequestParams(userIndex = '0') {
         fSid,
         locale,
         authUserIndex,
+        email,
+        gaiaId,
         uploadPushId: uploadPushId || null,
         uploadClientPctx: uploadClientPctx || null,
     };
+}
+
+export async function probeGeminiAccounts(maxAccounts = MAX_PROBED_ACCOUNTS) {
+    const discovered = [];
+    const seenEmails = new Set();
+    const seenGaiaIds = new Set();
+
+    for (let index = 0; index < maxAccounts; index += 1) {
+        const accountIndex = String(index);
+        let params;
+        try {
+            params = await fetchRequestParams(accountIndex);
+        } catch {
+            break;
+        }
+
+        if (String(params.authUserIndex) !== accountIndex) {
+            break;
+        }
+
+        const normalizedEmail = params.email ? params.email.toLowerCase() : null;
+        if (normalizedEmail && seenEmails.has(normalizedEmail)) {
+            break;
+        }
+        if (params.gaiaId && seenGaiaIds.has(params.gaiaId)) {
+            break;
+        }
+
+        if (normalizedEmail) seenEmails.add(normalizedEmail);
+        if (params.gaiaId) seenGaiaIds.add(params.gaiaId);
+
+        discovered.push({
+            index: accountIndex,
+            gaiaId: params.gaiaId || null,
+            email: params.email || null,
+            displayName: null,
+            avatarUrl: null,
+            validSession: true,
+            signedOut: false,
+            verified: true,
+            geminiAvailable: true,
+        });
+    }
+
+    return discovered;
 }

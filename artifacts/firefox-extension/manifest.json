@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gemini Nexus",
-  "version": "9.0.12",
+  "version": "9.0.13",
   "permissions": [
     "storage",
     "contextMenus",

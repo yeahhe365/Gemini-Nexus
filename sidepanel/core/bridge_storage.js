@@ -114,7 +114,10 @@ export function saveSidePanelInputDraft(payload) {
     chrome.storage.session.get([INPUT_DRAFTS_KEY], (result) => {
         const readError = getRuntimeLastError();
         if (readError) {
-            console.warn('Unable to save side panel input draft after storage read failed:', readError);
+            console.warn(
+                'Unable to save side panel input draft after storage read failed:',
+                readError
+            );
             return;
         }
 

@@ -1,4 +1,8 @@
-import { fetchGoogleAccounts, fetchRequestParams } from '../../services/auth.js';
+import {
+    fetchGoogleAccounts,
+    fetchRequestParams,
+    probeGeminiAccounts,
+} from '../../services/auth.js';
 import { debugLog } from '../../shared/logging/debug.js';
 
 function hasUploadTokenFields(context) {
@@ -106,21 +110,42 @@ export class AuthManager {
     }
 
     async listAccounts() {
-        const accounts = await fetchGoogleAccounts();
+        let accounts;
+        let resolvedAccounts;
+        try {
+            accounts = await fetchGoogleAccounts();
+            resolvedAccounts = await Promise.all(
+                accounts.map(async (account) => {
+                    try {
+                        const requestParams = await fetchRequestParams(account.index);
+                        return {
+                            ...account,
+                            geminiAvailable: String(requestParams.authUserIndex) === account.index,
+                        };
+                    } catch {
+                        return { ...account, geminiAvailable: false };
+                    }
+                })
+            );
+        } catch (error) {
+            const probedAccounts = await probeGeminiAccounts();
+            if (probedAccounts.length > 0) {
+                resolvedAccounts = probedAccounts;
+            } else {
+                throw error;
+            }
+        }
 
-        return Promise.all(
-            accounts.map(async (account) => {
-                try {
-                    const requestParams = await fetchRequestParams(account.index);
-                    return {
-                        ...account,
-                        geminiAvailable: String(requestParams.authUserIndex) === account.index,
-                    };
-                } catch {
-                    return { ...account, geminiAvailable: false };
-                }
-            })
-        );
+        try {
+            await chrome.storage.local.set({ geminiWebAccountsCache: resolvedAccounts });
+        } catch (storageError) {
+            console.warn(
+                '[Gemini Nexus] Failed to cache discovered Gemini Web accounts:',
+                storageError
+            );
+        }
+
+        return resolvedAccounts;
     }
 
     async selectAccount(accountIndex, accountIndices) {

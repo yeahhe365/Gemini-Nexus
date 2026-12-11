@@ -184,7 +184,10 @@ export function bindInputEvents(app, ui, setResizeRef) {
 
             if (keyEvent.key === 'Enter' && !keyEvent.shiftKey) {
                 keyEvent.preventDefault();
-                sendBtn.click();
+                if (keyEvent.repeat || isCurrentSessionGenerating(app)) {
+                    return;
+                }
+                app.handleSendMessage();
             }
         };
 

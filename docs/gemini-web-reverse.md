@@ -47,12 +47,14 @@ The page currently exposes `cfb2h` values like `boq_assistant-bard-web-server_20
 
 ## Browser Account Discovery
 
-The Gemini Web account picker obtains account identity metadata from the browser session at
-`https://accounts.google.com/ListAccounts?json=standard&laf=b64bin`, using included cookies.
-Current Chromium returns a Base64-encoded `ListAccountsResponse` protobuf rather than JSON;
-`services/auth.js` parses its account order, display name, display email, photo URL, session
-flags, and obfuscated Gaia ID. A legacy `json=standard` array response remains a compatibility
-fallback.
+The Gemini Web account picker obtains account identity metadata from the browser session via
+`POST https://accounts.google.com/ListAccounts` using included cookies. Because `accounts.google.com`
+rejects `GET` requests (HTTP 400) and rejects extension `Origin` headers on `POST` (HTTP 403),
+`services/auth.js` executes `POST https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&json=standard`
+from an open Google tab (`world: 'MAIN'`) when available, and falls back to probing sequential
+`https://gemini.google.com/u/<index>/app` pages (extracting `oPEP7c` email and `S06Grb` Gaia ID)
+when no Google tab is open. `services/auth.js` supports both Base64-encoded `ListAccountsResponse`
+protobuf (`laf=b64bin`) and `json=standard` array responses.
 
 The raw response order is the only available mapping to Gemini's `/u/<index>/` selector, so
 records must never be sorted, deduplicated, or filtered before assigning the numeric index.

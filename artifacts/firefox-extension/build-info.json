@@ -1,7 +1,7 @@
 {
   "name": "gemini-nexus",
-  "version": "9.0.12",
+  "version": "9.0.13",
   "target": "firefox",
   "geckoId": "gemini-nexus-firefox@haso2007",
-  "builtAt": "2026-12-10T05:22:01.996Z"
+  "builtAt": "2026-12-11T01:33:32.328Z"
 }

@@ -58,6 +58,72 @@ describe('GeminiSessionManager cancellation', () => {
         );
     });
 
+    it('does not report an unexpected AbortError as cancelled when the signal was not aborted', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const manager = new GeminiSessionManager();
+        manager.dispatcher = {
+            dispatch: vi.fn(async () => {
+                throw createAbortError();
+            }),
+        };
+
+        try {
+            await expect(
+                manager.handleSendPrompt({ text: 'hi', sessionId: 'session-1' }, vi.fn())
+            ).resolves.toEqual(
+                expect.objectContaining({
+                    action: 'GEMINI_REPLY',
+                    sessionId: 'session-1',
+                    status: 'error',
+                })
+            );
+        } finally {
+            errorSpy.mockRestore();
+        }
+    });
+
+    it('does not let a sessionless request cancel an active sidebar session request', async () => {
+        const manager = new GeminiSessionManager();
+        let sidebarResolve;
+        manager.dispatcher = {
+            dispatch: vi.fn((request, settings, files, onUpdate, signal) => {
+                if (request.sessionId === 'session-1') {
+                    return new Promise((resolve, reject) => {
+                        sidebarResolve = resolve;
+                        signal.addEventListener('abort', () => reject(createAbortError()));
+                    });
+                }
+                return Promise.resolve({
+                    action: 'GEMINI_REPLY',
+                    sessionId: null,
+                    status: 'success',
+                    text: 'quick ask result',
+                });
+            }),
+        };
+
+        const sidebarPromise = manager.handleSendPrompt(
+            { text: 'hi', sessionId: 'session-1' },
+            vi.fn()
+        );
+        await vi.waitFor(() => expect(manager.dispatcher.dispatch).toHaveBeenCalledTimes(1));
+
+        await expect(manager.handleSendPrompt({ text: 'quick' }, vi.fn())).resolves.toEqual(
+            expect.objectContaining({ status: 'success', text: 'quick ask result' })
+        );
+
+        sidebarResolve({
+            action: 'GEMINI_REPLY',
+            sessionId: 'session-1',
+            status: 'success',
+            text: 'sidebar result',
+        });
+
+        await expect(sidebarPromise).resolves.toEqual(
+            expect.objectContaining({ status: 'success', text: 'sidebar result' })
+        );
+    });
+
     it('does not let an aborted request clear a newer request controller', async () => {
         const manager = new GeminiSessionManager();
         let secondResolve;

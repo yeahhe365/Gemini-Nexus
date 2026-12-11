@@ -36,17 +36,17 @@
 
 下面是 9.0.8 两个包的实际差别。
 
-| 项目 | Chrome | Firefox |
-| --- | --- | --- |
-| 背景页 | `background.service_worker` | `background.scripts` + `type: "module"` |
-| 侧栏 | `side_panel.default_path`，权限 `sidePanel` | `sidebar_action.default_panel`，没有 `sidePanel` 权限 |
-| 沙箱页 | `sandbox.pages`，外加 `content_security_policy.sandbox` | 删掉。Firefox 没有扩展 sandbox 页 |
-| 扩展 ID | `key`（Chrome 用来固定 ID） | 删掉 `key`。用 `browser_specific_settings.gecko.id` |
-| 权限 | 含 `sidePanel`、`debugger`、`tabGroups` | 这三项删掉，Firefox 不认 |
-| 内容脚本 | 可以有 `exclude_globs` | 删掉 `exclude_globs`，否则 manifest 无效 |
-| CSP | `extension_pages` 和 `sandbox` 两条 | 只留 `extension_pages` |
-| 最低版本 | 无 | `strict_min_version: 128.0`，因为用了 `world: "MAIN"` |
-| 数据收集声明 | 无 | `data_collection_permissions.required: ["none"]`。Firefox 140+ 的新提交需要它 |
+| 项目         | Chrome                                                  | Firefox                                                                       |
+| ------------ | ------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| 背景页       | `background.service_worker`                             | `background.scripts` + `type: "module"`                                       |
+| 侧栏         | `side_panel.default_path`，权限 `sidePanel`             | `sidebar_action.default_panel`，没有 `sidePanel` 权限                         |
+| 沙箱页       | `sandbox.pages`，外加 `content_security_policy.sandbox` | 删掉。Firefox 没有扩展 sandbox 页                                             |
+| 扩展 ID      | `key`（Chrome 用来固定 ID）                             | 删掉 `key`。用 `browser_specific_settings.gecko.id`                           |
+| 权限         | 含 `sidePanel`、`debugger`、`tabGroups`                 | 这三项删掉，Firefox 不认                                                      |
+| 内容脚本     | 可以有 `exclude_globs`                                  | 删掉 `exclude_globs`，否则 manifest 无效                                      |
+| CSP          | `extension_pages` 和 `sandbox` 两条                     | 只留 `extension_pages`                                                        |
+| 最低版本     | 无                                                      | `strict_min_version: 128.0`，因为用了 `world: "MAIN"`                         |
+| 数据收集声明 | 无                                                      | `data_collection_permissions.required: ["none"]`。Firefox 140+ 的新提交需要它 |
 
 Firefox 背景页不要写 `service_worker`。Firefox 还没有 MV3 service worker（bug 1573659）。`scripts` 加上 `type: "module"` 从 Firefox 112 起可用，页面会按事件页加载。
 
@@ -74,14 +74,14 @@ Chrome 的 `chrome.sidePanel` 在 Firefox 不存在。工具栏按钮也不会�
 
 Firefox 这组 API 和 Chrome 不一样，照搬参数会失败：
 
-| 调用 | Chrome | Firefox |
-| --- | --- | --- |
-| 打开 | `sidePanel.open({ tabId, windowId })` | `sidebarAction.open()`，不能带参数 |
-| 关闭 | `sidePanel.setOptions({ tabId, enabled: false })` | `sidebarAction.close()`，不能带参数 |
-| 切换 | 自己记开关状态再 open/close | `sidebarAction.toggle()`，不能带参数 |
-| 查是否打开 | 扩展自己记 | `sidebarAction.isOpen({ windowId })` |
-| 换页面 | `sidePanel.setOptions({ path, tabId })` | `sidebarAction.setPanel({ panel, tabId })` |
-| 用户手势 | 相对宽松，await 之后有时还能 open | `open` / `close` / `toggle` 带 `requireUserInput`。先 `await` 再调用，会报只能在用户操作里调用 |
+| 调用       | Chrome                                            | Firefox                                                                                        |
+| ---------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| 打开       | `sidePanel.open({ tabId, windowId })`             | `sidebarAction.open()`，不能带参数                                                             |
+| 关闭       | `sidePanel.setOptions({ tabId, enabled: false })` | `sidebarAction.close()`，不能带参数                                                            |
+| 切换       | 自己记开关状态再 open/close                       | `sidebarAction.toggle()`，不能带参数                                                           |
+| 查是否打开 | 扩展自己记                                        | `sidebarAction.isOpen({ windowId })`                                                           |
+| 换页面     | `sidePanel.setOptions({ path, tabId })`           | `sidebarAction.setPanel({ panel, tabId })`                                                     |
+| 用户手势   | 相对宽松，await 之后有时还能 open                 | `open` / `close` / `toggle` 带 `requireUserInput`。先 `await` 再调用，会报只能在用户操作里调用 |
 
 三个已经验证过的坑：
 
@@ -109,13 +109,13 @@ Chrome 可以把聊天 UI 放进 `sandbox` 页，sandbox CSP 允许 `'unsafe-inl
 
 ## 有意降级，不要假装还能用
 
-| Chrome 能力 | Firefox 里怎么做 |
-| --- | --- |
-| `chrome.debugger` 附着标签、走 CDP | 没有。浏览器控制改用 `chrome.scripting.executeScript` 做 DOM 快照和点击。文件选择框、原生 `alert` / `confirm` / `prompt` 做不到 |
-| `chrome.tabGroups` | 没有。调用前用可选链跳过，不要让它抛错中断控制流程 |
-| `sidePanel.setOptions({ enabled })` 按标签开关 | 没有等价物。打开和切换用 `sidebarAction`，按标签禁用是尽力而为 |
-| `chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })` | 空操作。Firefox 不会因此自动打开侧栏 |
-| `browser.action`（仅当产物仍是 MV2） | 没有。MV2 只有 `browser.browserAction`。用 `browser.action ?? browser.browserAction`，调用失败不能挡在 `sendResponse` 前面 |
+| Chrome 能力                                                           | Firefox 里怎么做                                                                                                                |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `chrome.debugger` 附着标签、走 CDP                                    | 没有。浏览器控制改用 `chrome.scripting.executeScript` 做 DOM 快照和点击。文件选择框、原生 `alert` / `confirm` / `prompt` 做不到 |
+| `chrome.tabGroups`                                                    | 没有。调用前用可选链跳过，不要让它抛错中断控制流程                                                                              |
+| `sidePanel.setOptions({ enabled })` 按标签开关                        | 没有等价物。打开和切换用 `sidebarAction`，按标签禁用是尽力而为                                                                  |
+| `chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })` | 空操作。Firefox 不会因此自动打开侧栏                                                                                            |
+| `browser.action`（仅当产物仍是 MV2）                                  | 没有。MV2 只有 `browser.browserAction`。用 `browser.action ?? browser.browserAction`，调用失败不能挡在 `sendResponse` 前面      |
 
 这些降级要写进用户可见的说明，不要等审核或用户试完才发现。
 
@@ -153,10 +153,10 @@ python -c "import zipfile; z=zipfile.ZipFile(r'artifacts/gemini-nexus-firefox-9.
 
 两个文件职责不同：
 
-| 文件 | 用途 |
-| --- | --- |
-| `artifacts/gemini-nexus-firefox-<version>.zip` | 附加组件文件，用来签名 |
-| `artifacts/gemini-nexus-firefox-<version>-source.zip` | 只有网站要源码时才传 |
+| 文件                                                  | 用途                   |
+| ----------------------------------------------------- | ---------------------- |
+| `artifacts/gemini-nexus-firefox-<version>.zip`        | 附加组件文件，用来签名 |
+| `artifacts/gemini-nexus-firefox-<version>-source.zip` | 只有网站要源码时才传   |
 
 源码包不要包含 `node_modules`、`dist`、`artifacts`。里面要有 `package.json`、`package-lock.json`，以及一份审核员能照着执行的构建说明。本扩展的说明是源码包根目录的 `AMO-BUILD.txt`。审核员执行：
 

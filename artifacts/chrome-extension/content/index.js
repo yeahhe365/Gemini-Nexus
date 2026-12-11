@@ -5955,7 +5955,10 @@ class ToolbarActions {
     handleCancel() {
         this.pendingImageChat = null;
         this.lastTranslationRequest = null;
-        this.sendRuntimeMessage({ action: 'CANCEL_PROMPT' }, { showError: false });
+        this.sendRuntimeMessage(
+            { action: 'CANCEL_PROMPT', sessionId: '__default__' },
+            { showError: false }
+        );
     }
 
     handleContinueChat(sessionId) {

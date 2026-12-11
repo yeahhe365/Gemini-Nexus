@@ -253,6 +253,7 @@ function createContextStatusSender(request, settings) {
             .sendMessage({
                 action: 'GEMINI_CONTEXT_STATUS',
                 sessionId: request.sessionId || null,
+                ...(request.requestId ? { requestId: request.requestId } : {}),
                 state,
                 mode: settings.contextMode || DEFAULT_CONTEXT_MODE,
                 recentTurns:
@@ -268,6 +269,7 @@ function createSuccessReply(request, response, overrides = {}) {
     return {
         action: 'GEMINI_REPLY',
         sessionId: request.sessionId || null,
+        ...(request.requestId ? { requestId: request.requestId } : {}),
         text: response.text,
         thoughts: response.thoughts,
         sources: response.sources || [],
@@ -582,7 +584,9 @@ export class RequestDispatcher {
 
                 const isLoginError = isRefreshableWebAuthError(message);
 
+                const isUnexpectedAbort = error.name === 'AbortError' && !signal?.aborted;
                 const isNetworkGlitch =
+                    isUnexpectedAbort ||
                     message.includes('No valid response found') ||
                     message.includes('Network Error') ||
                     message.includes('Failed to fetch') ||

@@ -20,6 +20,7 @@ export class SettingsView {
         this.general = new GeneralSection({
             onTextSelectionChange: (value) => this.fire('onTextSelectionChange', value),
             onImageToolsChange: (value) => this.fire('onImageToolsChange', value),
+            onAccountIndicesChange: (value) => this.fire('onAccountIndicesChange', value),
             onSidebarBehaviorChange: (value) => this.fire('onSidebarBehaviorChange', value),
             onSidePanelScopeChange: (value) => this.fire('onSidePanelScopeChange', value),
         });

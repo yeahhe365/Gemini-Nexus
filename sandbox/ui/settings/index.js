@@ -188,7 +188,9 @@ export class SettingsController {
             webAccounts: this.webAccounts,
         });
 
-        this.refreshWebAccounts();
+        if (!Array.isArray(this.webAccounts) || this.webAccounts.length === 0) {
+            this.refreshWebAccounts();
+        }
         this.refreshGithubMetadata();
     }
 
@@ -494,6 +496,16 @@ export class SettingsController {
     updateAccountIndices(indicesString) {
         this.accountIndices = indicesString || '0';
         this.view.setAccountIndices(this.accountIndices);
+        this.view.connection?.setWebAccounts(
+            this.accountIndices,
+            this.webAccountPointer,
+            this.webAccounts
+        );
+    }
+
+    updateCachedWebAccounts(accounts) {
+        if (!Array.isArray(accounts) || accounts.length === 0) return;
+        this.webAccounts = accounts;
         this.view.connection?.setWebAccounts(
             this.accountIndices,
             this.webAccountPointer,

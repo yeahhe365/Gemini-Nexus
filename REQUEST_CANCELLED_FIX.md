@@ -17,11 +17,12 @@
 **位置**: `sandbox/controllers/message_handler.js:196-230`
 
 **改进内容**:
+
 - 强制重置生成状态 (`isGenerating = false`)
 - 确保 UI 加载状态被清除 (`setLoading(false)`)
 - 对于取消或错误状态，添加延迟恢复机制：
-  - 3 秒后自动清除状态消息
-  - 双重检查并重置加载状态，确保 UI 完全可交互
+    - 3 秒后自动清除状态消息
+    - 双重检查并重置加载状态，确保 UI 完全可交互
 
 ```javascript
 // Recovery: If this was a cancellation or error, ensure UI is in a fully recoverable state
@@ -41,6 +42,7 @@ if (request.status === 'cancelled' || request.status === 'error') {
 **位置**: `sandbox/controllers/prompt.js:263-281`
 
 **改进内容**:
+
 - 在取消操作中添加自动清除机制
 - 3 秒后自动清除 "cancelled" 状态消息
 - 确保不会干扰新启动的请求

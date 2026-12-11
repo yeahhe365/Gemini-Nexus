@@ -53,6 +53,7 @@ export class PromptHandler {
         return {
             action: 'GEMINI_REPLY',
             sessionId: request?.sessionId || null,
+            ...(request?.requestId ? { requestId: request.requestId } : {}),
             text: REQUEST_CANCELLED_TEXT,
             status: 'cancelled',
         };
@@ -116,6 +117,7 @@ export class PromptHandler {
                     .sendMessage({
                         action: 'GEMINI_STREAM_UPDATE',
                         sessionId: request.sessionId || null,
+                        ...(request.requestId ? { requestId: request.requestId } : {}),
                         text: partialText,
                         thoughts: partialThoughts,
                     })
@@ -293,6 +295,7 @@ export class PromptHandler {
                         .sendMessage({
                             action: 'GEMINI_REPLY',
                             sessionId: request.sessionId || null,
+                            ...(request.requestId ? { requestId: request.requestId } : {}),
                             text: 'Error: ' + error.message,
                             status: 'error',
                         })

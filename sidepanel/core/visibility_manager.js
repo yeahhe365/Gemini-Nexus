@@ -58,7 +58,7 @@ export class VisibilityManager {
         // Notify the sandbox frame that we're visible again
         this.frame.postMessage({
             action: 'VISIBILITY_CHANGED',
-            payload: { visible: true }
+            payload: { visible: true },
         });
     }
 
@@ -68,7 +68,7 @@ export class VisibilityManager {
         // Notify the sandbox frame that we're hidden
         this.frame.postMessage({
             action: 'VISIBILITY_CHANGED',
-            payload: { visible: false }
+            payload: { visible: false },
         });
     }
 
@@ -76,10 +76,12 @@ export class VisibilityManager {
         const tabId = this.state.getMessageTargetTabId?.();
         if (!Number.isInteger(tabId) || tabId <= 0) return;
 
-        chrome.runtime.sendMessage({
-            action: 'SIDE_PANEL_CLOSED',
-            tabId
-        }).catch(() => {});
+        chrome.runtime
+            .sendMessage({
+                action: 'SIDE_PANEL_CLOSED',
+                tabId,
+            })
+            .catch(() => {});
     }
 
     handlePageRestore() {

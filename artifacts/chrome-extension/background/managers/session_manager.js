@@ -46,8 +46,8 @@ export class GeminiSessionManager {
 
     async handleSendPrompt(request, onUpdate) {
         const requestKey = this.getRequestKey(request.sessionId || null);
-        // Cancel only an existing request for the same session.
-        this.cancelCurrentRequest(request.sessionId || null);
+        // Cancel only an existing request for the same session key.
+        this.cancelRequestByKey(requestKey);
 
         const abortController = new AbortController();
         this.abortControllers.set(requestKey, abortController);
@@ -100,10 +100,11 @@ export class GeminiSessionManager {
             }
             return result;
         } catch (error) {
-            if (error.name === 'AbortError') {
+            if (error.name === 'AbortError' && signal.aborted) {
                 return {
                     action: 'GEMINI_REPLY',
                     sessionId: request.sessionId || null,
+                    ...(request.requestId ? { requestId: request.requestId } : {}),
                     text: REQUEST_CANCELLED_TEXT,
                     status: 'cancelled',
                 };
@@ -142,6 +143,7 @@ export class GeminiSessionManager {
             return {
                 action: 'GEMINI_REPLY',
                 sessionId: request.sessionId || null,
+                ...(request.requestId ? { requestId: request.requestId } : {}),
                 text: 'Error: ' + errorMessage,
                 status: 'error',
             };
@@ -152,14 +154,17 @@ export class GeminiSessionManager {
         }
     }
 
+    cancelRequestByKey(requestKey) {
+        const abortController = this.abortControllers.get(requestKey);
+        if (!abortController) return false;
+        abortController.abort();
+        this.abortControllers.delete(requestKey);
+        return true;
+    }
+
     cancelCurrentRequest(sessionId = null) {
         if (sessionId) {
-            const requestKey = this.getRequestKey(sessionId);
-            const abortController = this.abortControllers.get(requestKey);
-            if (!abortController) return false;
-            abortController.abort();
-            this.abortControllers.delete(requestKey);
-            return true;
+            return this.cancelRequestByKey(this.getRequestKey(sessionId));
         }
 
         if (this.abortControllers.size === 0) return false;

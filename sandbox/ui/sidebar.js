@@ -48,7 +48,11 @@ export class SidebarController {
         this.allGroups = [];
         this.currentSessionId = null;
         this.itemCallbacks = null;
-        this.renderState = { isGenerating: false, generatingSessionId: null, generatingSessionIds: [] };
+        this.renderState = {
+            isGenerating: false,
+            generatingSessionId: null,
+            generatingSessionIds: [],
+        };
         this.searchOpen = this.searchContainer ? !this.searchContainer.hidden : false;
         this.activeMenuId = null;
         this.activeMenuType = null;
@@ -474,7 +478,8 @@ export class SidebarController {
               : [];
         this.renderState = {
             isGenerating: nextRenderState?.isGenerating === true || generatingSessionIds.length > 0,
-            generatingSessionId: nextRenderState?.generatingSessionId || generatingSessionIds[0] || null,
+            generatingSessionId:
+                nextRenderState?.generatingSessionId || generatingSessionIds[0] || null,
             generatingSessionIds,
         };
 

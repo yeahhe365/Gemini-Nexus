@@ -6,6 +6,7 @@ import {
     normalizeUserAttachments,
 } from '../../shared/attachments/index.js';
 import { getLiveArtifactsSystemInstruction } from '../core/live_artifacts.js';
+import { createPrefixedId } from '../../shared/utils/index.js';
 
 export class PromptController {
     constructor(sessionManager, uiController, imageManager, appController) {
@@ -14,6 +15,26 @@ export class PromptController {
         this.imageManager = imageManager;
         this.app = appController;
         this.cancellationTimestamp = new Map();
+        this.activeRequestIds = new Map();
+    }
+
+    getActiveRequestId(sessionId = null) {
+        return this.activeRequestIds.get(sessionId || null) || null;
+    }
+
+    clearActiveRequestId(sessionId = null, requestId = null) {
+        const key = sessionId || null;
+        if (requestId && this.activeRequestIds.get(key) !== requestId) {
+            return;
+        }
+        this.activeRequestIds.delete(key);
+    }
+
+    dispatchPromptRequest(sessionId, payload) {
+        if (payload?.requestId) {
+            this.activeRequestIds.set(sessionId || null, payload.requestId);
+        }
+        sendToBackground(payload);
     }
 
     buildRequestPayload(text, files, sessionId, extra = {}) {
@@ -82,6 +103,7 @@ export class PromptController {
                     ? firstServer.enabledTools
                     : [],
             sessionId,
+            requestId: requestExtra.requestId || createPrefixedId('req'),
             ...(systemInstruction ? { systemInstruction } : {}),
             ...requestExtra,
         };
@@ -235,7 +257,7 @@ export class PromptController {
 
         this.setGeneratingState(true, currentId, { model: requestModel });
 
-        sendToBackground(this.buildRequestPayload(text, files, currentId));
+        this.dispatchPromptRequest(currentId, this.buildRequestPayload(text, files, currentId));
     }
 
     async send() {
@@ -331,7 +353,8 @@ export class PromptController {
         if (!session.model) this.sessionManager.setSessionModel(currentId, requestModel);
         this.setGeneratingState(true, currentId, { model: requestModel });
 
-        sendToBackground(
+        this.dispatchPromptRequest(
+            currentId,
             this.buildRequestPayload(nextText, files, currentId, {
                 historyOverride: editResult.previousMessages,
                 sessionSnapshot: editResult.session,
@@ -346,6 +369,7 @@ export class PromptController {
         if (!this.isSessionGenerating(currentId)) return;
 
         this.cancellationTimestamp.set(currentId, Date.now());
+        this.clearActiveRequestId(currentId);
 
         sendToBackground({ action: 'CANCEL_PROMPT', sessionId: currentId });
         this.app.messageHandler.clearActiveStream();
