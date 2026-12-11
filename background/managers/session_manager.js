@@ -117,9 +117,7 @@ export class GeminiSessionManager {
 
             if (isUnavailableWebAuthError(errorMessage)) {
                 const currentIndex = webAccountIndex || this.auth.getCurrentIndex();
-                this.auth.forceContextRefresh(currentIndex);
                 await this.auth.clearContext(currentIndex);
-
 
                 const authLink = createGeminiAuthLink(currentIndex);
                 if (isZh) {

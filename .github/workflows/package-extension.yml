@@ -19,6 +19,7 @@ on:
   push:
     branches:
       - 'custom/5.7.0-copilot'
+      - 'feature/prd-implementation'
     tags:
       - 'v*'
 

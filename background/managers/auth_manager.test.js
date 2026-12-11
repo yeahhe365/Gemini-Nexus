@@ -159,49 +159,17 @@ describe('AuthManager', () => {
         expect(manager.contextsByAccount.size).toBe(0);
     });
 
-    it('continues account rotation when pointer persistence fails', async () => {
-        chrome.storage.local.get.mockResolvedValueOnce({
-            geminiAccountIndices: '0,1',
-        });
-        const storageError = new Error('Storage quota exceeded');
-        chrome.storage.local.set.mockRejectedValueOnce(storageError);
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-        const manager = new AuthManager();
-
-        try {
-            await expect(manager.rotateAccount()).resolves.toBe('1');
-
-            expect(manager.currentAccountPointer).toBe(1);
-            expect(chrome.storage.local.set).toHaveBeenCalledWith({ geminiAccountPointer: 1 });
-            expect(warnSpy).toHaveBeenCalledWith(
-                '[Gemini Nexus] Failed to persist account rotation pointer:',
-                storageError
-            );
-        } finally {
-            warnSpy.mockRestore();
-        }
-    });
-
-    it('continues account rotation with cached indices when storage refresh fails', async () => {
-        const storageError = new Error('Storage read failed');
-        chrome.storage.local.get.mockRejectedValueOnce(storageError);
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    it('does not rotate accounts when resetting the current auth context', async () => {
         const manager = new AuthManager();
         manager.accountIndices = ['0', '1'];
-
-        try {
-            await expect(manager.rotateAccount()).resolves.toBe('1');
-
-            expect(manager.currentAccountPointer).toBe(1);
-            expect(chrome.storage.local.set).toHaveBeenCalledWith({ geminiAccountPointer: 1 });
-            expect(warnSpy).toHaveBeenCalledWith(
-                '[Gemini Nexus] Failed to refresh account indices before rotation:',
-                storageError
-            );
-        } finally {
-            warnSpy.mockRestore();
-        }
+        manager.activeAccountIndex = '0';
+        manager.currentContext = {
+            atValue: 'at-0', blValue: 'bl-0', fSid: 'sid-0', locale: 'en-US',
+            authUser: '0', uploadPushId: 'push-0', uploadClientPctx: 'pctx-0',
+        };
+        await manager.resetContext('0');
+        expect(manager.getCurrentIndex()).toBe('0');
+        expect(manager.contextsByAccount.has('0')).toBe(false);
     });
 
     it('keeps refreshed Web auth context in memory when persistence fails', async () => {

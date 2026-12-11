@@ -50,6 +50,8 @@ export class AuthManager {
         this.accountIndices = ['0'];
         this.currentAccountPointer = 0;
         this.isInitialized = false;
+        this.activeAccountIndex = null;
+        this.legacyContextAccountIndex = null;
         this.storageWriteQueue = Promise.resolve();
     }
 
@@ -92,6 +94,7 @@ export class AuthManager {
                 const legacyIndex = normalizeAccountIndex(
                     stored.geminiContext.authUser ?? this.getCurrentIndex()
                 );
+                this.legacyContextAccountIndex = legacyIndex;
                 if (!this.contextsByAccount.has(legacyIndex)) {
                     this.contextsByAccount.set(
                         legacyIndex,
@@ -112,12 +115,13 @@ export class AuthManager {
     }
 
     getCurrentIndex() {
-        return this.accountIndices[0] || '0';
+        return this.activeAccountIndex || this.accountIndices[0] || '0';
     }
 
-    async getOrFetchContext(accountIndex = this.getCurrentIndex()) {
+    async getOrFetchContext(accountIndex = null) {
         await this.ensureInitialized();
-        const targetIndex = normalizeAccountIndex(accountIndex);
+        const targetIndex = normalizeAccountIndex(accountIndex ?? this.getCurrentIndex());
+        this.activeAccountIndex = targetIndex;
         const cached = this.contextsByAccount.get(targetIndex);
         if (isUsableContext(cached)) return cached;
 
@@ -165,9 +169,12 @@ export class AuthManager {
         }
     }
 
-    async updateContext(newContext, accountIndex = newContext?.authUser ?? this.getCurrentIndex()) {
+    async updateContext(newContext, accountIndex = null) {
         await this.ensureInitialized();
-        const targetIndex = normalizeAccountIndex(accountIndex);
+        const targetIndex = normalizeAccountIndex(
+            accountIndex ?? newContext?.authUser ?? this.getCurrentIndex()
+        );
+        this.activeAccountIndex = targetIndex;
         const context = createAuthContext(newContext, targetIndex);
         if (context.authUser !== targetIndex) {
             throw new Error(
@@ -175,14 +182,18 @@ export class AuthManager {
             );
         }
         this.contextsByAccount.set(targetIndex, context);
-        await this.persistContexts();
+        await this.persistContexts(targetIndex);
     }
 
-    async persistContexts() {
+    async persistContexts(accountIndex = this.getCurrentIndex()) {
         const snapshot = Object.fromEntries(this.contextsByAccount.entries());
-        const selectedContext = this.contextsByAccount.get(this.getCurrentIndex());
+        const selectedIndex = normalizeAccountIndex(accountIndex);
+        const selectedContext = this.contextsByAccount.get(selectedIndex);
         const update = { geminiContextsByAccount: snapshot };
-        if (selectedContext) update.geminiContext = selectedContext;
+        if (selectedContext) {
+            update.geminiContext = selectedContext;
+            this.legacyContextAccountIndex = selectedIndex;
+        }
 
         const writeTask = this.storageWriteQueue
             .then(() => chrome.storage.local.set(update))
@@ -193,21 +204,23 @@ export class AuthManager {
         await writeTask;
     }
 
-    async resetContext(accountIndex = this.getCurrentIndex()) {
+    async resetContext(accountIndex = null) {
         await this.clearContext(accountIndex);
     }
 
-    async clearContext(accountIndex = this.getCurrentIndex()) {
+    async clearContext(accountIndex = null) {
         await this.ensureInitialized();
-        const targetIndex = normalizeAccountIndex(accountIndex);
+        const targetIndex = normalizeAccountIndex(accountIndex ?? this.getCurrentIndex());
+        if (this.activeAccountIndex === targetIndex) this.activeAccountIndex = null;
         this.contextsByAccount.delete(targetIndex);
 
         const snapshot = Object.fromEntries(this.contextsByAccount.entries());
         const writeTask = this.storageWriteQueue
             .then(async () => {
                 await chrome.storage.local.set({ geminiContextsByAccount: snapshot });
-                if (targetIndex === this.getCurrentIndex()) {
+                if (targetIndex === this.legacyContextAccountIndex) {
                     await chrome.storage.local.remove(['geminiContext']);
+                    this.legacyContextAccountIndex = null;
                 }
             })
             .catch((error) => {
@@ -217,7 +230,9 @@ export class AuthManager {
         await writeTask;
     }
 
-    forceContextRefresh(accountIndex = this.getCurrentIndex()) {
-        this.contextsByAccount.delete(normalizeAccountIndex(accountIndex));
+    forceContextRefresh(accountIndex = null) {
+        const targetIndex = normalizeAccountIndex(accountIndex ?? this.getCurrentIndex());
+        this.contextsByAccount.delete(targetIndex);
+        if (this.activeAccountIndex === targetIndex) this.activeAccountIndex = null;
     }
 }

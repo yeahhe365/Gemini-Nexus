@@ -71,10 +71,13 @@ export function getWebAccountIndex(storageData = {}) {
     const firstIndex = String(storageData.geminiAccountIndices || '0')
         .split(',')
         .map((value) => value.trim())
-        .find((value) => /^\\d+$/.test(value));
+        .find(
+            (value) =>
+                value.length > 0 &&
+                [...value].every((character) => character >= '0' && character <= '9')
+        );
     return firstIndex || '0';
 }
-
 export function getConnectionProvider(storageData = {}) {
     return (
         storageData.geminiProvider ||

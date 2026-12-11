@@ -561,7 +561,7 @@ export class RequestDispatcher {
                         `[Gemini Nexus] ${type} error (${error.message}), retrying... (Attempt ${attemptCount}/${WEB_AUTH_RETRY_MAX_ATTEMPTS})`
                     );
 
-                    this.auth.forceContextRefresh(accountIndex);
+                    await this.auth.clearContext(accountIndex);
 
                     const baseDelay = Math.pow(2, attemptCount) * 1000;
                     const jitter = Math.random() * 1000;
