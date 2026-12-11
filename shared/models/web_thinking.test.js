@@ -34,6 +34,8 @@ describe('web thinking helpers', () => {
         expect(getNextWebThinkingLevel('56fdd199312815e2', 'medium')).toBe('high');
         expect(getNextWebThinkingLevel('argon', 'low')).toBe('medium');
         expect(getNextWebThinkingLevel('argon', 'medium')).toBe('high');
+        expect(getNextWebThinkingLevel('1123456789abcdef', 'low')).toBe('medium');
+        expect(getNextWebThinkingLevel('1123456789abcdef', 'medium')).toBe('high');
         expect(getNextWebThinkingLevel('gemini-4-carbon', 'medium')).toBe('high');
         expect(getNextWebThinkingLevel('argon', 'high')).toBe('low');
         expect(getNextWebThinkingLevel('e6fa609c3fa255c0', 'high')).toBe('low');
