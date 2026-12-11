@@ -14,6 +14,8 @@ if (globalThis.chrome && chrome.runtime && chrome.storage && chrome.tabs) {
     messageBridge.init();
 
     window.addEventListener('pagehide', () => {
+        // The desktop request has its own tab-scoped cancellation on tabs.onRemoved.
+        if (stateManager.isDesktopPage) return;
         const tabId = stateManager.getMessageTargetTabId?.();
         if (!Number.isInteger(tabId) || tabId <= 0) return;
         chrome.runtime.sendMessage({ action: 'SIDE_PANEL_CLOSED', tabId }).catch(() => {});

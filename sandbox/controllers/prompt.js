@@ -288,15 +288,10 @@ export class PromptController {
 
         const messageIndex = session.messages.length;
 
-        appendMessage(
-            this.ui.historyDiv,
-            text,
-            'user',
-            displayAttachments,
-            null,
-            null,
-            this.getMessageEditOptions(messageIndex)
-        );
+        appendMessage(this.ui.historyDiv, text, 'user', displayAttachments, null, null, {
+            ...this.getMessageEditOptions(messageIndex),
+            sessionMessageIndex: messageIndex,
+        });
 
         this.sessionManager.addMessage(currentId, 'user', text, displayAttachments);
 

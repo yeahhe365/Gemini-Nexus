@@ -86,6 +86,53 @@ describe('SidebarController', () => {
         expect(empty.hasAttribute('style')).toBe(false);
     });
 
+    it('uses the existing history rows for the current conversation outline', () => {
+        const listEl = document.getElementById('history-list');
+        const chatHistory = document.createElement('div');
+        chatHistory.innerHTML =
+            '<div class="msg" data-session-message-index="0"></div>' +
+            '<div class="msg" data-session-message-index="3"></div>';
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<button id="sidebar-outline-toggle" aria-pressed="false"></button>'
+        );
+        const onNavigateTurn = vi.fn(() => true);
+        const controller = new SidebarController(
+            { historyListEl: listEl, historyDiv: chatHistory },
+            { onNavigateTurn }
+        );
+        controller.renderList(
+            [
+                {
+                    id: 'alpha',
+                    title: 'Alpha',
+                    messages: [
+                        { role: 'user', text: 'First question' },
+                        { role: 'ai', text: 'Answer' },
+                        { role: 'user', kind: 'tool-output', text: 'Tool output' },
+                        { role: 'user', text: 'Second question' },
+                    ],
+                },
+            ],
+            [],
+            'alpha',
+            {}
+        );
+
+        vi.spyOn(controller, 'close').mockImplementation(() => {});
+        document.getElementById('sidebar-outline-toggle').click();
+        const rows = listEl.querySelectorAll('.history-item[data-message-index]');
+        expect(rows).toHaveLength(2);
+        expect(rows[1].textContent).toContain('Second question');
+        rows[1].click();
+        expect(onNavigateTurn).toHaveBeenCalledWith(3);
+        expect(rows[1].getAttribute('aria-current')).toBe('true');
+
+        controller.setOutlineMode(false);
+        expect(listEl.querySelector('[data-message-index]')).toBeNull();
+        expect(listEl.textContent).toContain('Alpha');
+    });
+
     it('opens the AMC-style search panel from the sidebar search action', () => {
         const controller = new SidebarController(
             {

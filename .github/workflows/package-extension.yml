@@ -17,6 +17,9 @@ on:
         required: false
         type: string
   push:
+    branches:
+      - 'custom/5.7.0-copilot'
+      - 'feature/prd-implementation'
     tags:
       - 'v*'
 
@@ -30,7 +33,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.sha }}
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -45,6 +48,13 @@ jobs:
 
       - name: Run project checks
         run: npm run check
+
+      - name: Show formatting diff on failed checks
+        if: failure()
+        run: |
+          npm run format
+          git diff --stat
+          git diff -- sandbox content shared css background sidepanel
 
       - name: Build extension bundle
         run: npm run package:extension

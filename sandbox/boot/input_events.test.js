@@ -191,22 +191,41 @@ describe('input events', () => {
         const { app, inputFn } = bindHarness();
         inputFn.focus();
 
-        const keyEvent = createKeyboardEvent('Enter', { isComposing: true });
+        const keyEvent = createKeyboardEvent('Enter', { ctrlKey: true, isComposing: true });
         inputFn.dispatchEvent(keyEvent);
 
         expect(keyEvent.defaultPrevented).toBe(false);
         expect(app.handleSendMessage).not.toHaveBeenCalled();
     });
 
-    it('submits Enter from the chat input after composition has ended', () => {
+    it('submits Ctrl+Enter from the chat input after composition has ended', () => {
         const { app, inputFn } = bindHarness();
         inputFn.focus();
 
-        const keyEvent = createKeyboardEvent('Enter');
+        const keyEvent = createKeyboardEvent('Enter', { ctrlKey: true });
         inputFn.dispatchEvent(keyEvent);
 
         expect(keyEvent.defaultPrevented).toBe(true);
         expect(app.handleSendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('submits Command+Enter as the macOS equivalent', () => {
+        const { app, inputFn } = bindHarness();
+        const keyEvent = createKeyboardEvent('Enter', { metaKey: true });
+        inputFn.dispatchEvent(keyEvent);
+        expect(keyEvent.defaultPrevented).toBe(true);
+        expect(app.handleSendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves Enter and Shift+Enter available for multiline input', () => {
+        const { app, inputFn } = bindHarness();
+
+        for (const options of [{}, { shiftKey: true }]) {
+            const keyEvent = createKeyboardEvent('Enter', options);
+            inputFn.dispatchEvent(keyEvent);
+            expect(keyEvent.defaultPrevented).toBe(false);
+        }
+        expect(app.handleSendMessage).not.toHaveBeenCalled();
     });
 
     it('cancels generation with Escape from the chat input', () => {
@@ -234,16 +253,19 @@ describe('input events', () => {
         expect(app.handleCancel).not.toHaveBeenCalled();
     });
 
-    it('does not cancel generation with Enter while generating', () => {
+    it('keeps Enter available for drafting and Ctrl+Enter from canceling generation', () => {
         const { app, inputFn, sendBtn } = bindHarness({ isGenerating: true });
         inputFn.focus();
         const clickSpy = vi.fn();
         sendBtn.addEventListener('click', clickSpy);
 
-        const keyEvent = createKeyboardEvent('Enter');
-        inputFn.dispatchEvent(keyEvent);
+        const plainEnter = createKeyboardEvent('Enter');
+        inputFn.dispatchEvent(plainEnter);
+        expect(plainEnter.defaultPrevented).toBe(false);
 
-        expect(keyEvent.defaultPrevented).toBe(true);
+        const shortcut = createKeyboardEvent('Enter', { ctrlKey: true });
+        inputFn.dispatchEvent(shortcut);
+        expect(shortcut.defaultPrevented).toBe(true);
         expect(clickSpy).not.toHaveBeenCalled();
         expect(app.handleCancel).not.toHaveBeenCalled();
         expect(app.handleSendMessage).not.toHaveBeenCalled();

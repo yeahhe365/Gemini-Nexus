@@ -21,22 +21,19 @@ import {
     stripNativeContextIds,
 } from './shared/web_auth.js';
 
-async function handleFileUploads(files, signal, uploadContext) {
+export async function handleFileUploads(files, signal, uploadContext) {
     const normalizedFiles = normalizeUserAttachments(files);
     if (normalizedFiles.length === 0) return [];
-
-    const nonImageAttachments = getNonImageAttachments(normalizedFiles);
-    if (nonImageAttachments.length > 0) {
-        const names = nonImageAttachments.map((file) => file.name || file.type).join(', ');
-        throw new Error(
-            `Gemini Web Client currently supports image attachments only. Remove non-image files (${names}) or switch to Gemini Official API.`
-        );
-    }
 
     debugLog(`[Gemini Web] Uploading ${normalizedFiles.length} files...`);
     const fileList = await Promise.all(
         normalizedFiles.map((file) =>
-            uploadFile(file, signal, uploadContext).then((url) => [[url], file.name])
+            uploadFile(file, signal, uploadContext).then((uploadPath) => [
+                file.type && file.type.startsWith('image/')
+                    ? [uploadPath]
+                    : [uploadPath, 1],
+                file.name,
+            ])
         )
     );
     debugLog('[Gemini Web] Files uploaded successfully');

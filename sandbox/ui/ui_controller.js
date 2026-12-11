@@ -18,6 +18,7 @@ export class UIController {
 
         this.sidebar = new SidebarController(elements, {
             onOverlayClick: () => this.settings.close(),
+            onNavigateTurn: (messageIndex) => this.chat.scrollToSessionMessage(messageIndex),
         });
 
         this.settings = new SettingsController({

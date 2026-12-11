@@ -21,6 +21,22 @@ describe('model options preferred selection', () => {
         expect(getPreferredModel({ provider: 'web', selectedModel: '' }, 'argon')).toBe('argon');
     });
 
+    it('maps legacy top-tier selection to the account-discovered top-tier model', () => {
+        expect(
+            getPreferredModel(
+                {
+                    provider: 'web',
+                    selectedModel: 'argon',
+                    webModels: [
+                        { value: '0123456789abcdef', label: '4 Hydrogen', mode: 1, supported: true },
+                        { value: '1123456789abcdef', label: '4 Carbon', mode: 8, supported: true },
+                    ],
+                },
+                ''
+            )
+        ).toBe('1123456789abcdef');
+    });
+
     it('does not rewrite official API model ids that overlap Web aliases', () => {
         expect(
             getPreferredModel(

@@ -124,6 +124,29 @@ export function bindToolButtonEvents(app, ui) {
         });
     }
 
+    const previewBtn = document.getElementById('request-preview-btn');
+    if (previewBtn) {
+        previewBtn.addEventListener('click', () => {
+            closeMenu('tools-more-menu', 'tools-more-btn');
+            app.handleRequestPreview();
+        });
+    }
+
+    const notebookButton = document.getElementById('notebooklm-btn');
+    notebookButton?.addEventListener('click', () => {
+        closeMenu('tools-more-menu', 'tools-more-btn');
+        window.parent.postMessage(
+            { action: 'OPEN_EXTERNAL_URL', payload: { url: 'https://notebooklm.google.com/' } },
+            '*'
+        );
+    });
+
+    const desktopAskButton = document.getElementById('desktop-ask-btn');
+    desktopAskButton?.addEventListener('click', () => {
+        closeMenu('tools-more-menu', 'tools-more-btn');
+        sendToBackground({ action: 'OPEN_DESKTOP_ASK' });
+    });
+
     const quoteBtn = document.getElementById('quote-btn');
     if (quoteBtn) {
         quoteBtn.addEventListener('click', () => {

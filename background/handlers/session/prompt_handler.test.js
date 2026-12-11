@@ -83,6 +83,25 @@ describe('PromptHandler concurrency', () => {
             })
         );
 
+        const firstOnUpdate = sessionManager.handleSendPrompt.mock.calls[0][1];
+        const secondOnUpdate = sessionManager.handleSendPrompt.mock.calls[1][1];
+        firstOnUpdate('late first fragment', 'late thought');
+        secondOnUpdate('active fragment', 'active thought');
+
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(
+            expect.objectContaining({
+                action: 'GEMINI_STREAM_UPDATE',
+                text: 'late first fragment',
+            })
+        );
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+            expect.objectContaining({
+                action: 'GEMINI_STREAM_UPDATE',
+                sessionId: 'session-2',
+                text: 'active fragment',
+            })
+        );
+
         first.resolve({
             action: 'GEMINI_REPLY',
             sessionId: 'session-1',
@@ -117,6 +136,48 @@ describe('PromptHandler concurrency', () => {
         );
         expect(firstResponse).toHaveBeenCalledWith({ status: 'completed' });
         expect(secondResponse).toHaveBeenCalledWith({ status: 'completed' });
+    });
+
+    it('isolates desktop generation updates and cancellation from a regular side panel', async () => {
+        const pending = deferred();
+        const sessionManager = {
+            cancelCurrentRequest: vi.fn(),
+            handleSendPrompt: vi.fn(() => pending.promise),
+        };
+        const desktop = new PromptHandler(sessionManager, null, null, {
+            abortKey: 'desktopAsk:42',
+            desktopTabId: 42,
+        });
+        const sendResponse = vi.fn();
+
+        desktop.handle({ text: 'Desktop prompt', sessionId: 'desktop-session' }, sendResponse);
+        await vi.waitFor(() => expect(sessionManager.handleSendPrompt).toHaveBeenCalledTimes(1));
+        const [request, onUpdate, abortKey] = sessionManager.handleSendPrompt.mock.calls[0];
+        expect(request.desktopTabId).toBe(42);
+        expect(abortKey).toBe('desktopAsk:42');
+        onUpdate('Desktop response', '');
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+            expect.objectContaining({
+                action: 'GEMINI_STREAM_UPDATE',
+                desktopTabId: 42,
+                sessionId: 'desktop-session',
+                text: 'Desktop response',
+            })
+        );
+
+        desktop.cancelActiveRun({ notify: true });
+        expect(sessionManager.cancelCurrentRequest).toHaveBeenCalledWith('desktopAsk:42');
+        expect(sessionManager.cancelCurrentRequest).not.toHaveBeenCalledWith('prompt');
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+            expect.objectContaining({
+                action: 'GEMINI_REPLY',
+                desktopTabId: 42,
+                status: 'cancelled',
+            })
+        );
+        pending.resolve({ status: 'success', text: 'late answer' });
+        await vi.waitFor(() => expect(sendResponse).toHaveBeenCalledWith({ status: 'completed' }));
+        expect(appendAiMessage).not.toHaveBeenCalled();
     });
 
     it('uses the user browser-control prompt as the native tab group title', async () => {

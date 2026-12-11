@@ -15,11 +15,24 @@ function respondWithShortcutTask(sendResponse, task, errorMessage) {
 }
 
 export function createPageShortcutCommandHandler({
+    openDesktopAsk,
     showQuickAskForTab,
     startAreaOcrForTab,
     startAreaSnipForTab,
 }) {
     return (request, sender, sendResponse) => {
+        if (request?.action === 'OPEN_DESKTOP_ASK') {
+            if (
+                sender?.id !== chrome.runtime.id ||
+                !sender.url?.startsWith(chrome.runtime.getURL(''))
+            ) {
+                sendResponse({ status: 'error' });
+                return true;
+            }
+            respondWithShortcutTask(sendResponse, openDesktopAsk, 'Could not open desktop ask');
+            return true;
+        }
+
         if (request.action === 'SHOW_QUICK_ASK_FROM_SHORTCUT') {
             respondWithShortcutTask(
                 sendResponse,

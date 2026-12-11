@@ -154,7 +154,7 @@ describe('PromptController.send', () => {
             null,
             null,
             null,
-            expect.objectContaining({ onEdit: expect.any(Function) })
+            expect.objectContaining({ onEdit: expect.any(Function), sessionMessageIndex: 0 })
         );
         expect(saveSessionsToStorage).toHaveBeenCalledWith([session], {
             type: 'upsertSession',

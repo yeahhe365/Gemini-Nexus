@@ -78,6 +78,21 @@ describe('bindConnectionSectionEvents', () => {
         });
     });
 
+    it('refreshes Gemini Web models and Skills through the capability directory action', () => {
+        const { section } = createSectionHarness();
+        const button = document.createElement('button');
+        section.elements.webCapabilitiesRefresh = button;
+
+        bindConnectionSectionEvents(section);
+        button.click();
+
+        expect(section.setWebCapabilitiesStatus).toHaveBeenCalledWith('webCapabilitiesFetching');
+        expect(button.disabled).toBe(true);
+        expect(sendToBackground).toHaveBeenCalledWith({
+            action: 'REFRESH_WEB_CAPABILITIES',
+        });
+    });
+
     it('requests OpenRouter models through the dedicated provider model-list action', () => {
         const { dedicatedApiRefreshModels, section } = createModelRefreshHarness();
 

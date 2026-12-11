@@ -8,6 +8,14 @@ import { t } from '../../../core/i18n.js';
 
 export function bindConnectionSectionEvents(section) {
     const { providerSelect } = section.elements;
+    const { webCapabilitiesRefresh } = section.elements;
+    if (webCapabilitiesRefresh) {
+        webCapabilitiesRefresh.addEventListener('click', () => {
+            section.setWebCapabilitiesStatus(t('webCapabilitiesFetching'));
+            webCapabilitiesRefresh.disabled = true;
+            sendToBackground({ action: 'REFRESH_WEB_CAPABILITIES' });
+        });
+    }
     if (providerSelect) {
         providerSelect.addEventListener('change', (event) => {
             section._saveDedicatedApiProviderEdits(section.activeProvider);

@@ -27,6 +27,10 @@ export const CONNECTION_STORAGE_KEYS = [
     'geminiModel',
     'geminiWebThinkingLevel',
     'geminiWebTemporaryChat',
+    'geminiAccountIndices',
+    'geminiWebModelCatalogByAccount',
+    'geminiWebSkillsByAccount',
+    'geminiWebCapabilitiesUpdatedAtByAccount',
     'geminiOfficialBaseUrl',
     'geminiApiKey',
     'geminiOfficialModel',
@@ -66,6 +70,17 @@ export function getOpenAIWebSearchStorageKeys({ includeLegacyFallbacks = false }
         : GEMINI_OPENAI_WEB_SEARCH_KEYS;
 }
 
+export function getWebAccountIndex(storageData = {}) {
+    const firstIndex = String(storageData.geminiAccountIndices || '0')
+        .split(',')
+        .map((value) => value.trim())
+        .find(
+            (value) =>
+                value.length > 0 &&
+                [...value].every((character) => character >= '0' && character <= '9')
+        );
+    return firstIndex || '0';
+}
 export function getConnectionProvider(storageData = {}) {
     return (
         storageData.geminiProvider ||
@@ -97,6 +112,11 @@ export function createConnectionSettingsPayload(storageData = {}, options = {}) 
         storageData,
         getOpenAIWebSearchStorageKeys(options)
     );
+    const webAccountIndex = getWebAccountIndex(storageData);
+    const webModelCatalog = storageData.geminiWebModelCatalogByAccount?.[webAccountIndex];
+    const webSkills = storageData.geminiWebSkillsByAccount?.[webAccountIndex];
+    const webCapabilitiesUpdatedAt =
+        storageData.geminiWebCapabilitiesUpdatedAtByAccount?.[webAccountIndex] || null;
 
     return {
         provider,
@@ -104,6 +124,10 @@ export function createConnectionSettingsPayload(storageData = {}, options = {}) 
         selectedModel,
         webThinkingLevel: normalizeWebThinkingLevel(storageData.geminiWebThinkingLevel),
         webTemporaryChat: storageData.geminiWebTemporaryChat === true,
+        webAccountIndex,
+        webModels: Array.isArray(webModelCatalog) ? webModelCatalog : [],
+        webSkills: Array.isArray(webSkills) ? webSkills : [],
+        webCapabilitiesUpdatedAt,
         openaiSelectedModel: storageData.geminiOpenaiSelectedModel || '',
         officialBaseUrl: storageData.geminiOfficialBaseUrl || DEFAULT_OFFICIAL_BASE_URL,
         apiKey: storageData.geminiApiKey || '',

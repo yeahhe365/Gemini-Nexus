@@ -3,6 +3,7 @@ import * as collapsedRecent from './sidebar_collapsed_recent.js';
 import { categorizeSessionsByDate, partitionSessionsByGroup } from './sidebar_grouping.js';
 import * as sidebarMenus from './sidebar_menus.js';
 import * as sidebarRendering from './sidebar_rendering.js';
+import { renderOutlineList, syncOutlineActive } from './sidebar_outline.js';
 import * as titleEdit from './sidebar_title_edit.js';
 import {
     requestSidebarExpandedFromStorage,
@@ -27,6 +28,10 @@ export class SidebarController {
         this.sidebar = elements.sidebar;
         this.overlay = elements.sidebarOverlay;
         this.listEl = elements.historyListEl;
+        this.chatHistory = elements.historyDiv;
+        this.outlineBtn = document.getElementById('sidebar-outline-toggle');
+        this.outlineMode = false;
+        this.outlineTurns = [];
         this.toggleBtn = elements.historyToggleBtn;
         this.closeBtn = elements.closeSidebarBtn;
         this.brandToggleBtn = document.getElementById('sidebar-brand-toggle');
@@ -113,6 +118,10 @@ export class SidebarController {
         if (this.searchToggleBtn) {
             this.searchToggleBtn.addEventListener('click', () => this.openSearch());
         }
+        this.outlineBtn?.addEventListener('click', () => this.setOutlineMode(!this.outlineMode));
+        this.chatHistory?.addEventListener('scroll', () => syncOutlineActive(this), {
+            passive: true,
+        });
         if (this.collapsedSearchBtn) {
             this.collapsedSearchBtn.addEventListener('click', () => this.openSearch());
         }
@@ -319,8 +328,19 @@ export class SidebarController {
         this._setMobileSidebarState(false);
     }
 
+    setOutlineMode(enabled) {
+        this.outlineMode = enabled === true;
+        this.outlineBtn?.setAttribute('aria-pressed', String(this.outlineMode));
+        if (this.outlineMode) {
+            this.closeSearch();
+            this.closeCollapsedRecentPopover();
+        }
+        this._renderDOM(this._getDisplayedSessions());
+    }
+
     openSearch() {
         if (!this.searchContainer || !this.searchInput || !this.searchToggleBtn) return;
+        if (this.outlineMode) this.setOutlineMode(false);
 
         this.closeItemMenu();
         this.closeCollapsedRecentPopover();
@@ -492,6 +512,11 @@ export class SidebarController {
     }
 
     _renderDOM(sessions) {
+        if (!this.listEl) return;
+        if (this.outlineMode) {
+            renderOutlineList(this);
+            return;
+        }
         const fragment = document.createDocumentFragment();
         const groups = Array.isArray(this.allGroups) ? this.allGroups : [];
 

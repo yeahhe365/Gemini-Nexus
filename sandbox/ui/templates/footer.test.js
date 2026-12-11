@@ -64,6 +64,9 @@ describe('FooterTemplate', () => {
 
         const moreMenu = document.getElementById('tools-more-menu');
         expect(moreMenu.querySelector('#quote-btn')).not.toBeNull();
+        expect(moreMenu.querySelector('#request-preview-btn')).not.toBeNull();
+        expect(moreMenu.querySelector('#desktop-ask-btn')).not.toBeNull();
+        expect(moreMenu.querySelector('#notebooklm-btn')).not.toBeNull();
         expect(moreMenu.querySelector('#screen-capture-btn')).not.toBeNull();
         expect(document.getElementById('quote-btn').classList.contains('context-aware')).toBe(true);
 

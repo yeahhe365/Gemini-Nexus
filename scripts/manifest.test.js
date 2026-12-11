@@ -68,6 +68,16 @@ describe('manifest content scripts', () => {
         });
     });
 
+    it('adds an opt-in global desktop shortcut without displacing existing defaults', async () => {
+        const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
+
+        expect(manifest.commands['desktop-ask'].global).toBe(true);
+        expect(manifest.commands['desktop-ask'].suggested_key).toBeUndefined();
+        expect(
+            Object.values(manifest.commands).filter((command) => command.suggested_key)
+        ).toHaveLength(4);
+    });
+
     it('uses Chromium-compatible macOS command modifiers', async () => {
         const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
         const macShortcuts = Object.values(manifest.commands).flatMap((command) =>

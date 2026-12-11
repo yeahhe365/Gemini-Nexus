@@ -3,6 +3,35 @@ import { describe, expect, it, vi } from 'vitest';
 import { createPageShortcutCommandHandler } from './page_shortcut_commands.js';
 
 describe('page shortcut command relay', () => {
+    it('opens the desktop window only from an extension page', async () => {
+        globalThis.chrome = {
+            runtime: {
+                id: 'test-extension',
+                getURL: (path) => 'chrome-extension://test-extension/' + path,
+            },
+        };
+        const openDesktopAsk = vi.fn(async () => {});
+        const handler = createPageShortcutCommandHandler({ openDesktopAsk });
+        const rejected = vi.fn();
+        const accepted = vi.fn();
+
+        handler(
+            { action: 'OPEN_DESKTOP_ASK' },
+            { id: 'test-extension', url: 'https://example.com/' },
+            rejected
+        );
+        expect(rejected).toHaveBeenCalledWith({ status: 'error' });
+        expect(openDesktopAsk).not.toHaveBeenCalled();
+
+        handler(
+            { action: 'OPEN_DESKTOP_ASK' },
+            { id: 'test-extension', url: 'chrome-extension://test-extension/sidepanel/index.html' },
+            accepted
+        );
+        await vi.waitFor(() => expect(accepted).toHaveBeenCalledWith({ status: 'ok' }));
+        expect(openDesktopAsk).toHaveBeenCalledTimes(1);
+    });
+
     it('opens quick ask in the sender tab', async () => {
         const handlers = {
             showQuickAskForTab: vi.fn(() => Promise.resolve()),

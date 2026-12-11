@@ -161,7 +161,7 @@ describe('SessionFlowController', () => {
             undefined,
             undefined,
             undefined,
-            expect.objectContaining({ autoScroll: false })
+            expect.objectContaining({ autoScroll: false, sessionMessageIndex: 0 })
         );
         expect(appendMessage).toHaveBeenNthCalledWith(
             2,
@@ -201,6 +201,21 @@ describe('SessionFlowController', () => {
         expect(sendToBackground).not.toHaveBeenCalledWith(
             expect.objectContaining({ action: 'SET_CONTEXT' })
         );
+    });
+
+    it('preserves the input draft and scroll position when refreshing the same session', () => {
+        const { controller, sessionManager, ui } = createSessionFlowHarness();
+        sessionManager.setSessions([realSession({ messages: [{ role: 'user', text: 'Hello' }] })]);
+        sessionManager.setCurrentId('session-1');
+        const scrollState = { scrollTop: 599, isNearBottom: true, userPausedBottomFollowing: true };
+        ui.getChatScrollState = vi.fn(() => scrollState);
+        ui.restoreChatScrollState = vi.fn();
+
+        controller.switchToSession('session-1');
+
+        expect(ui.resetInput).not.toHaveBeenCalled();
+        expect(ui.restoreChatScrollState).toHaveBeenCalledWith(scrollState);
+        expect(ui.scrollToBottom).not.toHaveBeenCalled();
     });
 
     it('RESET_CONTEXT when switching to a different session with no stored context', () => {
@@ -340,6 +355,22 @@ describe('SessionFlowController', () => {
         expect(ui.restoreChatScrollState).toHaveBeenCalledWith(scrollState);
         expect(ui.scrollToBottom).not.toHaveBeenCalled();
         expect(app.boundSessionId).toBe('session-1');
+    });
+
+    it('clears the deleted conversation draft when moving to the next session', () => {
+        const { app, controller, sessionManager, ui } = createSessionFlowHarness();
+        sessionManager.setSessions([
+            realSession({ id: 'session-1', messages: [{ role: 'user', text: 'Old' }] }),
+            realSession({ id: 'session-2', messages: [{ role: 'user', text: 'Next' }] }),
+        ]);
+        sessionManager.setCurrentId('session-1');
+        app.boundSessionId = 'session-1';
+
+        controller.handleDeleteSession('session-1');
+
+        expect(sessionManager.currentSessionId).toBe('session-2');
+        expect(ui.resetInput).toHaveBeenCalled();
+        expect(sendToBackground).toHaveBeenCalledWith({ action: 'RESET_CONTEXT' });
     });
 
     it('deleting the last current session saves empty history and returns to draft', () => {

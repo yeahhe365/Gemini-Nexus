@@ -97,6 +97,9 @@ export class ConnectionSection {
         if (thinkingLevelSelect)
             thinkingLevelSelect.value = data?.thinkingLevel || DEFAULT_THINKING_LEVEL;
         if (webTemporaryChat) webTemporaryChat.checked = data?.webTemporaryChat === true;
+        if (data?.webCapabilitiesUpdatedAt) {
+            this.setWebCapabilitiesStatus(t('webCapabilitiesCached'));
+        }
         if (officialWebSearchEnabled)
             officialWebSearchEnabled.checked = data?.officialWebSearch === true;
 
@@ -383,6 +386,20 @@ export class ConnectionSection {
             !isError &&
             (text === t('mcpTestingConnection') || text === t('mcpFetchingTools'));
         mcpTestStatus.classList.toggle('is-loading', isLoading);
+    }
+
+    setWebCapabilitiesStatus(text, isError = false) {
+        const { webCapabilitiesStatus, webCapabilitiesRefresh } = this.elements;
+        if (webCapabilitiesStatus) {
+            webCapabilitiesStatus.textContent = text || '';
+            webCapabilitiesStatus.hidden = !text;
+            webCapabilitiesStatus.classList.toggle('is-error', isError);
+            webCapabilitiesStatus.classList.toggle(
+                'is-loading',
+                !isError && text === t('webCapabilitiesFetching')
+            );
+        }
+        if (webCapabilitiesRefresh) webCapabilitiesRefresh.disabled = false;
     }
 
     setProviderModelListStatus(text, isError = false) {

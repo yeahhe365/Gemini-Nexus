@@ -146,6 +146,11 @@
                 ? '思考：低（快速模式）'
                 : 'Thinking: Low (Fast Mode)',
             toolbarThinkingHighTitle: isZh ? '思考：高（深度模式）' : 'Thinking: High (Deep Mode)',
+            toolbarThinkingMediumTitle: isZh ? '思考：中' : 'Thinking: Medium',
+            toolbarThinkingMinShort: isZh ? '最低' : 'Min',
+            toolbarThinkingLowShort: isZh ? '低' : 'Low',
+            toolbarThinkingMidShort: isZh ? '中' : 'Mid',
+            toolbarThinkingHighShort: isZh ? '高' : 'High',
             providerWebShort: isZh ? '网页' : 'Web',
             providerOfficialShort: isZh ? 'API' : 'API',
             providerOpenAIShort: isZh ? 'OpenAI' : 'OpenAI',

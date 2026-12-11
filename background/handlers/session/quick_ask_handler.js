@@ -23,22 +23,27 @@ export class QuickAskHandler {
     constructor(sessionManager, imageHandler) {
         this.sessionManager = sessionManager;
         this.imageHandler = imageHandler;
-        // Track multiple concurrent quick-ask tabs instead of a single id
-        this.activeTabIds = new Set();
+        // A superseded run may settle after its replacement starts in the same tab.
+        this.activeTabRuns = new Map();
     }
 
     trackActiveTab(sender) {
         const tabId = sender?.tab?.id;
-        if (tabId != null) this.activeTabIds.add(tabId);
+        if (tabId != null) {
+            this.activeTabRuns.set(tabId, (this.activeTabRuns.get(tabId) || 0) + 1);
+        }
     }
 
     clearActiveTab(sender) {
         const tabId = sender?.tab?.id;
-        if (tabId != null) this.activeTabIds.delete(tabId);
+        if (tabId == null) return;
+        const remaining = (this.activeTabRuns.get(tabId) || 0) - 1;
+        if (remaining > 0) this.activeTabRuns.set(tabId, remaining);
+        else this.activeTabRuns.delete(tabId);
     }
 
     isActiveTab(tabId) {
-        return this.activeTabIds.has(tabId);
+        return this.activeTabRuns.has(tabId);
     }
 
     _sendToTab(tabId, payload) {

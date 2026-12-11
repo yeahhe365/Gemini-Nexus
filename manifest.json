@@ -63,6 +63,10 @@
                 "mac": "Alt+Shift+B"
             },
             "description": "Toggle Gemini Nexus Browser Control"
+        },
+        "desktop-ask": {
+            "description": "Open Gemini Nexus Desktop Ask",
+            "global": true
         }
     },
     "side_panel": {

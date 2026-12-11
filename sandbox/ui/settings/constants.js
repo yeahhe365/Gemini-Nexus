@@ -23,6 +23,8 @@ export const DOM_IDS = {
     API_KEY_CONTAINER: 'api-key-container',
     WEB_FIELDS: 'web-fields',
     WEB_TEMPORARY_CHAT: 'web-temporary-chat-enabled',
+    WEB_CAPABILITIES_REFRESH: 'web-capabilities-refresh',
+    WEB_CAPABILITIES_STATUS: 'web-capabilities-status',
     OFFICIAL_FIELDS: 'official-fields',
     OFFICIAL_BASE_URL: 'official-base-url',
     OFFICIAL_API_KEY: 'api-key-input',

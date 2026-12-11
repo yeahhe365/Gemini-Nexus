@@ -42,6 +42,14 @@
     function getNextWebThinkingLevel(model, currentLevel) {
         const normalized = normalizeWebThinkingLevelForModel(model, currentLevel);
         const fastLevel = getWebThinkingFastLevel(model);
+        const mode = catalog?.getWebModelHeaderConfig?.(model)?.mode;
+        // Hydrogen and the top-tier mode expose Low / Medium / High.
+        // Keep the existing two-level cycle for legacy model slots.
+        if (mode === 1 || mode === 3 || mode === 8) {
+            if (normalized === fastLevel) return 'medium';
+            if (normalized === 'medium') return DEEP_WEB_THINKING_LEVEL;
+            return fastLevel;
+        }
         return normalized === fastLevel ? DEEP_WEB_THINKING_LEVEL : fastLevel;
     }
 

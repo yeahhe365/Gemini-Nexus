@@ -66,6 +66,7 @@
                 ? strings.toolbarThinkingMinimalFastTitle || 'Thinking: Minimal (Fast Mode)'
                 : strings.toolbarThinkingLowFastTitle || 'Thinking: Low (Fast Mode)';
         }
+        if (level === 'medium') return strings.toolbarThinkingMediumTitle || 'Thinking: Medium';
         return strings.toolbarThinkingHighTitle || 'Thinking: High (Deep Mode)';
     }
 
@@ -93,10 +94,18 @@
         button.classList.toggle('is-fast', isFast);
         button.dataset.thinkingLevel = level;
         button.dataset.fastThinkingLevel = fastLevel;
+        const strings = getStrings();
+        const labels = {
+            minimal: strings.toolbarThinkingMinShort || 'Min',
+            low: strings.toolbarThinkingLowShort || 'Low',
+            medium: strings.toolbarThinkingMidShort || 'Mid',
+            high: strings.toolbarThinkingHighShort || 'High',
+        };
+        button.textContent = labels[level];
         button.title = getThinkingToggleTitle(level, fastLevel);
         button.setAttribute(
             'aria-label',
-            getStrings().toolbarThinkingToggleAria || 'Toggle thinking level'
+            button.title + ' — ' + (strings.toolbarThinkingToggleAria || 'Toggle thinking level')
         );
         button.setAttribute('aria-pressed', isFast ? 'true' : 'false');
         return true;

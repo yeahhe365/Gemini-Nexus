@@ -16,10 +16,19 @@ function updateButtonTitle(button, level, fastLevel) {
         ? fastLevel === 'minimal'
             ? t('headerThinkingMinimalFastTitle')
             : t('headerThinkingLowFastTitle')
-        : t('headerThinkingHighTitle');
+        : level === 'medium'
+          ? t('headerThinkingMediumTitle')
+          : t('headerThinkingHighTitle');
 
+    const labels = {
+        minimal: t('headerThinkingMinShort'),
+        low: t('headerThinkingLowShort'),
+        medium: t('headerThinkingMidShort'),
+        high: t('headerThinkingHighShort'),
+    };
+    button.textContent = labels[level];
     button.title = title;
-    button.setAttribute('aria-label', t('headerThinkingToggleAria'));
+    button.setAttribute('aria-label', title + ' — ' + t('headerThinkingToggleAria'));
     button.setAttribute('aria-pressed', isFast ? 'true' : 'false');
 }
 

@@ -1,3 +1,5 @@
+import { isDesktopAskLocation } from '../../shared/config/desktop_ask.js';
+
 export class FrameManager {
     constructor() {
         this.iframe = document.getElementById('sandbox-frame');
@@ -15,7 +17,9 @@ export class FrameManager {
             lang: cachedLang,
         });
 
-        if (cachedSidebarExpanded === 'true' || cachedSidebarExpanded === 'false') {
+        if (isDesktopAskLocation(window.location)) {
+            params.set('sidebarExpanded', 'false');
+        } else if (cachedSidebarExpanded === 'true' || cachedSidebarExpanded === 'false') {
             params.set('sidebarExpanded', cachedSidebarExpanded);
         }
 

@@ -25,6 +25,19 @@ describe('sidepanel window actions', () => {
         };
     });
 
+    it('publishes the desktop-ready title without changing normal sidebar preferences', () => {
+        const state = { isDesktopPage: true };
+        const bridge = { state, saveSidebarExpanded: vi.fn() };
+        handleWindowMessageAction('DESKTOP_ASK_READY', null, bridge);
+        expect(document.title).toBe('Gemini Nexus - Desktop Ask');
+
+        handleWindowMessageAction('SAVE_SIDEBAR_EXPANDED', true, bridge);
+        expect(bridge.saveSidebarExpanded).not.toHaveBeenCalled();
+        state.isDesktopPage = false;
+        handleWindowMessageAction('SAVE_SIDEBAR_EXPANDED', true, bridge);
+        expect(bridge.saveSidebarExpanded).toHaveBeenCalledWith(true);
+    });
+
     it('forwards sandbox text downloads with their content type', () => {
         handleWindowMessageAction(
             'DOWNLOAD_TEXT',

@@ -5,6 +5,7 @@ import {
     createWebModelOptions,
     getSupportedWebModelValues,
     getWebModelHeaderConfig,
+    registerDynamicWebModels,
 } from './web_models.js';
 
 describe('web model metadata', () => {
@@ -40,6 +41,26 @@ describe('web model metadata', () => {
             'e6fa609c3fa255c0',
             'argon',
         ]);
+    });
+
+    it('registers only known dynamic model route families and uses their account-specific hashes', () => {
+        const models = [
+            { value: '0123456789abcdef', label: '4 Carbon', mode: 8, supported: true },
+            { value: '1123456789abcdef', label: 'Unknown', mode: null, supported: false },
+        ];
+        expect(registerDynamicWebModels(models)).toEqual([
+            { value: '0123456789abcdef', label: '4 Carbon' },
+        ]);
+        expect(getWebModelHeaderConfig('0123456789abcdef')).toMatchObject({
+            hash: '0123456789abcdef',
+            mode: 8,
+            fastThinkingLevel: 'low',
+        });
+        expect(getWebModelHeaderConfig('1123456789abcdef')).toBeNull();
+        expect(createWebModelOptions(models)).toEqual([
+            { value: '0123456789abcdef', label: '4 Carbon' },
+        ]);
+        registerDynamicWebModels([]);
     });
 
     it('does not support removed image-preview models through header lookup', () => {

@@ -29,6 +29,9 @@ export function appendMessage(
     const messageElement = document.createElement('div');
     messageElement.className = `msg ${role}`;
     messageElement.dataset.messageRole = role === 'ai' ? 'model' : role;
+    if (Number.isInteger(options.sessionMessageIndex)) {
+        messageElement.dataset.sessionMessageIndex = String(options.sessionMessageIndex);
+    }
     if (options.kind) messageElement.classList.add(`msg-${options.kind}`);
     if (options.toolOutputKey) messageElement.dataset.toolOutputKey = options.toolOutputKey;
     if (options.toolStatusKey) messageElement.dataset.toolStatusKey = options.toolStatusKey;

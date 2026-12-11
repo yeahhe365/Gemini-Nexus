@@ -39,7 +39,10 @@ export class SessionFlowController {
 
     switchToSession(sessionId, options = {}) {
         const previousSessionId = this.sessionManager.currentSessionId;
-        const isSameSession = previousSessionId === sessionId;
+        const isSameSession =
+            previousSessionId === sessionId && options.forceSessionSwitch !== true;
+        const restoreScrollState =
+            options.restoreScrollState || (isSameSession ? this.ui.getChatScrollState?.() : null);
 
         this.app.messageHandler.resetStream();
         this.sessionManager.setCurrentId(sessionId);
@@ -94,6 +97,7 @@ export class SessionFlowController {
                         isCollapsed: true,
                         thoughtsDurationSeconds: message.thoughtsDurationSeconds,
                         autoScroll: false,
+                        sessionMessageIndex: index,
                         onEdit:
                             message.role === 'user' &&
                             this.getMessageKind(message) !== 'tool-output'
@@ -109,8 +113,8 @@ export class SessionFlowController {
             finishRestore();
         }
         this.app.messageHandler.restoreStreamForSession(sessionId);
-        if (options.restoreScrollState && this.ui.restoreChatScrollState) {
-            this.ui.restoreChatScrollState(options.restoreScrollState);
+        if (restoreScrollState && this.ui.restoreChatScrollState) {
+            this.ui.restoreChatScrollState(restoreScrollState);
         } else {
             this.ui.scrollToBottom(options.scrollOptions);
         }
@@ -135,7 +139,9 @@ export class SessionFlowController {
         }
 
         this.refreshHistoryUI();
-        this.ui.resetInput();
+        // A same-session refresh (e.g. completed response or Markdown becoming ready)
+        // must not discard the next message that the user is already composing.
+        if (!isSameSession) this.ui.resetInput();
     }
 
     refreshHistoryUI() {
@@ -265,7 +271,9 @@ export class SessionFlowController {
 
         if (switchNeeded) {
             if (this.sessionManager.sessions.length > 0) {
-                this.switchToSession(this.sessionManager.currentSessionId);
+                this.switchToSession(this.sessionManager.currentSessionId, {
+                    forceSessionSwitch: true,
+                });
             } else {
                 this.enterDraft();
             }

@@ -4,12 +4,16 @@ const catalog = globalThis.GeminiNexusWebModelCatalog;
 
 export const DEFAULT_WEB_MODEL = catalog.DEFAULT_WEB_MODEL;
 
-export function createWebModelOptions() {
-    return catalog.createWebModelOptions();
+export function createWebModelOptions(dynamicModels = []) {
+    return catalog.createWebModelOptions(dynamicModels);
 }
 
-export function createWebModelOptionMarkup() {
-    return catalog.createWebModelOptionMarkup();
+export function createWebModelOptionMarkup(dynamicModels = []) {
+    return catalog.createWebModelOptionMarkup(dynamicModels);
+}
+
+export function registerDynamicWebModels(models) {
+    return catalog.registerDynamicWebModels(models);
 }
 
 export function getWebModelHeaderConfig(model) {

@@ -21,7 +21,7 @@ export const FooterTemplate = `
 
                     <label id="upload-btn" tabindex="0" role="button" data-i18n-title="uploadImageTooltip" title="Upload File" aria-label="Upload File">
                         ${TemplateIcons.PAPERCLIP}
-                        <input type="file" id="image-input" class="file-input-hidden" tabindex="-1" multiple accept="image/*, .pdf, .txt, .js, .py, .html, .css, .json, .csv, .md">
+                        <input type="file" id="image-input" class="file-input-hidden" tabindex="-1" multiple accept="image/*,.pdf,.txt,.md,.csv,.json,.xml,.docx,.xlsx,.pptx,.js,.py,.html,.css,.ts,.tsx,.jsx">
                     </label>
 
                     <div class="tools-container">
@@ -51,6 +51,18 @@ export const FooterTemplate = `
                                 <button id="quote-btn" class="tools-menu-item context-aware" role="menuitem" data-i18n-title="quoteTooltip" title="Quote selected text from page">
                                     ${TemplateIcons.QUOTE}
                                     <span data-i18n="quote">Quote</span>
+                                </button>
+                                <button id="desktop-ask-btn" class="tools-menu-item" type="button" role="menuitem" data-i18n-title="desktopAsk" title="Desktop Ask">
+                                    ${TemplateIcons.BROWSER_TAB}
+                                    <span data-i18n="desktopAsk">Desktop Ask</span>
+                                </button>
+                                <button id="notebooklm-btn" class="tools-menu-item" type="button" role="menuitem" data-i18n-title="openNotebookLM" title="Open NotebookLM">
+                                    ${TemplateIcons.EXTERNAL_OPEN}
+                                    <span data-i18n="openNotebookLM">Open NotebookLM</span>
+                                </button>
+                                <button id="request-preview-btn" class="tools-menu-item" type="button" role="menuitem" data-i18n-title="requestPreviewTitle" title="Request preview">
+                                    ${TemplateIcons.CODE}
+                                    <span data-i18n="requestPreviewTitle">Request preview</span>
                                 </button>
                                 <button id="screen-capture-btn" class="tools-menu-item" role="menuitem" data-i18n-title="screenCaptureTooltip" title="Capture another screen or app window">
                                     ${TemplateIcons.SCREEN_CAPTURE}
@@ -84,7 +96,7 @@ export const FooterTemplate = `
                 </div>
 
                 <div class="composer-actions-right">
-                    <button id="send" type="button" data-i18n-title="sendMessageTooltip" title="Send message (Enter)" class="is-empty" aria-disabled="true">
+                    <button id="send" type="button" data-i18n-title="sendMessageTooltip" title="Send message (Ctrl+Enter / Cmd+Enter)" class="is-empty" aria-disabled="true">
                         ${TemplateIcons.SEND}
                     </button>
                 </div>

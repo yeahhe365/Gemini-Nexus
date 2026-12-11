@@ -1,6 +1,7 @@
 import { MessageHandler } from './message_handler.js';
 import { SessionFlowController } from './session_flow.js';
 import { PromptController } from './prompt.js';
+import { RequestPreviewController } from '../ui/request_preview.js';
 import { t } from '../core/i18n.js';
 import { saveSessionsToStorage, sendToBackground } from '../../shared/messaging/index.js';
 import {
@@ -33,6 +34,7 @@ export class AppController {
         this.currentTabTitle = '';
         this.boundSessionId = null;
         this.hostIsTab = false;
+        this.isDesktopAsk = false;
         this.sessionsRestored = false;
 
         // Sidebar Restore Behavior: 'auto', 'restore', 'new'
@@ -42,6 +44,7 @@ export class AppController {
 
         this.sessionFlow = new SessionFlowController(sessionManager, uiController, this);
         this.prompt = new PromptController(sessionManager, uiController, imageManager, this);
+        this.requestPreview = new RequestPreviewController();
 
         document.addEventListener('gemini-provider-changed', () => {
             if (!this.isGenerating) this.rerender();
@@ -60,6 +63,7 @@ export class AppController {
     }
 
     togglePageContext() {
+        if (this.isDesktopAsk) return;
         this.pageContextActive = !this.pageContextActive;
         this.ui.chat.togglePageContext(this.pageContextActive);
 
@@ -108,6 +112,7 @@ export class AppController {
     }
 
     toggleBrowserControl(forceState = null) {
+        if (this.isDesktopAsk) return;
         if (forceState !== null) {
             if (this.browserControlActive === forceState) return;
             this.setBrowserControlActiveState(forceState);
@@ -258,6 +263,15 @@ export class AppController {
         this.prompt.send();
     }
 
+    handleRequestPreview() {
+        const payload = this.prompt.buildRequestPayload(
+            this.ui.inputFn.value.trim(),
+            this.imageManager.getFiles(),
+            this.sessionManager.currentSessionId
+        );
+        this.requestPreview.open(payload, this.ui.inputFn);
+    }
+
     saveCurrentTabSessionBinding(sessionId) {
         if (!Number.isInteger(this.currentTabId) || this.currentTabId <= 0) return;
         window.parent.postMessage(
@@ -315,6 +329,13 @@ export class AppController {
         const { action, payload } = event.data || {};
         if (!action) return;
 
+        if (action === 'SET_DESKTOP_ASK_MODE') {
+            this.isDesktopAsk = true;
+            const controlButton = document.getElementById('browser-control-btn');
+            if (controlButton) controlButton.hidden = true;
+            return;
+        }
+
         if (action === 'RESTORE_SIDEBAR_BEHAVIOR') {
             this.sidebarRestoreBehavior = payload;
             this.ui.settings.updateSidebarBehavior(payload);
@@ -343,7 +364,11 @@ export class AppController {
                 this.pageContextActive = false;
                 this.ui.chat?.togglePageContext?.(false);
             }
-            if (this.sessionsRestored && this.sidePanelScope === DEFAULT_SIDE_PANEL_SCOPE) {
+            if (
+                !this.isDesktopAsk &&
+                this.sessionsRestored &&
+                this.sidePanelScope === DEFAULT_SIDE_PANEL_SCOPE
+            ) {
                 this.restoreRememberedTabSession();
             }
             return;
@@ -358,6 +383,7 @@ export class AppController {
 
         if (action === 'RESTORE_SESSIONS') {
             const restoredSessions = Array.isArray(payload) ? payload : [];
+            const wasRestored = this.sessionsRestored;
             const previousCurrentId = this.sessionManager.currentSessionId;
             const previousCurrentSession = this.sessionManager.getCurrentSession();
             const previousMessageCount = this.getMessageCount(previousCurrentSession);
@@ -380,6 +406,12 @@ export class AppController {
 
             // If we are initializing (no current session yet), apply the behavior logic
             if (!currentId || !currentSessionExists) {
+                // Other windows can update history while the desktop draft is being typed.
+                if (this.isDesktopAsk && wasRestored && !previousCurrentId) return;
+                if (this.isDesktopAsk) {
+                    this.handleNewChat();
+                    return;
+                }
                 const sorted = this.sessionManager.getSortedSessions();
 
                 let shouldRestore = false;
@@ -438,7 +470,21 @@ export class AppController {
                 }
                 return;
             }
+            if (payload.action === 'WEB_CAPABILITIES_REFRESH_RESULT') {
+                this.ui.settings.updateWebCapabilitiesRefreshResult(payload);
+                return;
+            }
+            if (payload.action === 'PROMPT_PREVIEW_RESULT') {
+                this.requestPreview.handleResult(payload);
+                return;
+            }
             if (payload.action === 'BACKGROUND_REQUEST_ERROR') {
+                if (payload.requestAction === 'OPEN_DESKTOP_ASK') {
+                    if (!this.isGenerating) {
+                        this.ui.updateStatus(payload.error || 'Could not open desktop ask.');
+                    }
+                    return;
+                }
                 // SEND_PROMPT sets isGenerating before the parent forwards the
                 // message. Clear loading if sendMessage failed mid-flight.
                 this.prompt.forceClearGenerating({

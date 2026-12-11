@@ -36,6 +36,7 @@ export function setupMessageListener(
     // so the upstream provider fetch does not keep streaming into a dead tab.
     chrome.tabs.onRemoved.addListener((tabId) => {
         sessionHandler.cancelQuickAskForTab(tabId);
+        sessionHandler.cancelDesktopAskForTab(tabId, { dispose: true });
     });
 
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {

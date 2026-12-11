@@ -99,6 +99,25 @@ describe('AppController session restore behavior', () => {
         vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
     });
 
+    it('keeps the desktop draft when another window updates shared conversation history', async () => {
+        const { app, ui, sessionManager } = createAppHarness();
+        await app.handleIncomingMessage({ data: { action: 'SET_DESKTOP_ASK_MODE' } });
+        await app.handleIncomingMessage(restoreEvent([realSession()]));
+        expect(sessionManager.currentSessionId).toBeNull();
+        ui.resetInput.mockClear();
+        ui.inputFn.value = 'Unsent selection';
+
+        await app.handleIncomingMessage(restoreEvent([realSession({ title: 'Updated chat' })]));
+        expect(ui.inputFn.value).toBe('Unsent selection');
+        expect(ui.resetInput).not.toHaveBeenCalled();
+        expect(sessionManager.currentSessionId).toBeNull();
+
+        app.togglePageContext();
+        app.toggleBrowserControl(true);
+        expect(app.pageContextActive).toBe(false);
+        expect(app.browserControlActive).toBe(false);
+    });
+
     it('restores a valid remembered-tab bound session', async () => {
         const { app, sessionManager, ui } = createAppHarness();
         app.currentTabId = 123;
@@ -275,7 +294,7 @@ describe('AppController session restore behavior', () => {
         );
     });
 
-    it('toggles Gemini Web thinking between high and the model fast level', () => {
+    it('cycles Gemini Web thinking from high to low, medium and back to high', () => {
         const { app, ui } = createAppHarness();
         ui.modelSelect.value = '56fdd199312815e2';
         ui.settings.connectionData = { provider: 'web', webThinkingLevel: 'high' };
@@ -288,6 +307,17 @@ describe('AppController session restore behavior', () => {
             {
                 action: 'SAVE_WEB_THINKING_LEVEL',
                 payload: 'low',
+            },
+            '*'
+        );
+
+        app.handleWebThinkingToggle();
+
+        expect(ui.settings.connectionData.webThinkingLevel).toBe('medium');
+        expect(window.parent.postMessage).toHaveBeenCalledWith(
+            {
+                action: 'SAVE_WEB_THINKING_LEVEL',
+                payload: 'medium',
             },
             '*'
         );
