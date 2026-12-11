@@ -21,7 +21,7 @@ export const FooterTemplate = `
 
                     <label id="upload-btn" tabindex="0" role="button" data-i18n-title="uploadImageTooltip" title="Upload File" aria-label="Upload File">
                         ${TemplateIcons.PAPERCLIP}
-                        <input type="file" id="image-input" class="file-input-hidden" tabindex="-1" multiple accept="image/*, .pdf, .txt, .js, .py, .html, .css, .json, .csv, .md">
+                        <input type="file" id="image-input" class="file-input-hidden" tabindex="-1" multiple accept="image/*,.pdf,.txt,.md,.csv,.json,.xml,.docx,.xlsx,.pptx,.js,.py,.html,.css,.ts,.tsx,.jsx">
                     </label>
 
                     <div class="tools-container">

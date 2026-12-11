@@ -15,7 +15,7 @@ export function parseWebBatchExecuteResponse(responseText, requestedRpcIds = [])
 
     for (const rawLine of String(responseText || '').split('\n')) {
         const line = rawLine.trim();
-        if (!line.startsWith('[[')) continue;
+        if (!line.startsWith('[')) continue;
 
         let rows;
         try {
@@ -96,6 +96,7 @@ export async function executeWebRpc(context, rpcs, { signal, timeoutMs = 15000 }
             signal: requestTimeout.signal,
             headers: {
                 Accept: '*/*',
+                Referer: 'https://gemini.google.com/app',
                 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
                 'X-Same-Domain': '1',
                 'x-goog-ext-525001261-jspb': BATCH_EXEC_MODEL_HEADER,
