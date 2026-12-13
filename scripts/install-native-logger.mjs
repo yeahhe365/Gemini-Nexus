@@ -9,10 +9,16 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+    DEFAULT_BRIDGE_TOKEN_PATH,
+    resolveBridgeToken,
+    rotateBridgeToken,
+} from './native-logger/host.js';
 
 export const HOST_NAME = 'com.gemini_nexus.logger';
 export const DEFAULT_HOST_DIR = join(homedir(), '.gemini-nexus');
 export const DEFAULT_HOST_SCRIPT = join(DEFAULT_HOST_DIR, 'native-logger.js');
+export const DEFAULT_TOKEN_PATH = DEFAULT_BRIDGE_TOKEN_PATH;
 export const DEFAULT_SOURCE_HOST = fileURLToPath(
     new URL('./native-logger/host.js', import.meta.url)
 );
@@ -99,6 +105,7 @@ export function install({
     sourceHost = DEFAULT_SOURCE_HOST,
     manifestPath = join(process.cwd(), 'manifest.json'),
     nodeBinary = resolveNodeBinary(),
+    tokenPath = DEFAULT_TOKEN_PATH,
 } = {}) {
     if (!extensionId) {
         extensionId = extensionIdFromKey(readManifestKey(manifestPath));
@@ -112,15 +119,29 @@ export function install({
         `${JSON.stringify(buildHostManifest({ extensionId, hostScriptPath }), null, 2)}\n`,
         'utf8'
     );
-    return { extensionId, hostScriptPath, manifestPath: writtenPath, nodeBinary };
+
+    // Generate the bridge token now so install output can point at it. The host
+    // regenerates one if this file is ever missing, so this is not load-bearing
+    // for correctness — only for giving the user the path up front.
+    const tokenState = resolveBridgeToken({ tokenPath });
+    return {
+        extensionId,
+        hostScriptPath,
+        manifestPath: writtenPath,
+        nodeBinary,
+        tokenPath,
+        tokenGenerated: tokenState.source !== 'file',
+    };
 }
 
 export function uninstall({
     manifestDir = DEFAULT_MANIFEST_DIR,
     hostScriptPath = DEFAULT_HOST_SCRIPT,
+    tokenPath = DEFAULT_TOKEN_PATH,
 } = {}) {
     rmSync(join(manifestDir, `${HOST_NAME}.json`), { force: true });
     rmSync(hostScriptPath, { force: true });
+    rmSync(tokenPath, { force: true });
 }
 
 function main() {
@@ -128,6 +149,15 @@ function main() {
     if (args.includes('--uninstall')) {
         uninstall();
         console.log('Native logger host uninstalled.');
+        return;
+    }
+    if (args.includes('--rotate-token')) {
+        // Rotation only: no reinstall, so it is safe to run any time. A running
+        // host re-reads the file per request, so the old token stops working now.
+        const { tokenPath } = rotateBridgeToken({ tokenPath: DEFAULT_TOKEN_PATH });
+        console.log('Bridge token rotated. The previous token is now invalid.');
+        console.log(`  New token file: ${tokenPath}  (mode 0600)`);
+        console.log('  Update any local tool that cached the old token.');
         return;
     }
     const idIdx = args.indexOf('--extension-id');
@@ -139,17 +169,22 @@ function main() {
     console.log(`  Host manifest: ${result.manifestPath}`);
     console.log('  Log file:      ~/Library/Logs/gemini-nexus.log');
     console.log('  HTTP bridge:   http://127.0.0.1:17321  (starts when extension connects)');
-    console.log('    GET  /health          bridge + extension status');
+    console.log(`  Bridge token:  ${result.tokenPath}  (mode 0600)`);
+    console.log('    every route except GET /health needs: Authorization: Bearer <token>');
+    console.log('    GET  /health          liveness only (no auth, no extension details)');
     console.log('    GET  /logs?limit=100  recent logs');
     console.log('    GET  /logs/stream     SSE real-time stream');
     console.log('    GET  /status          live extension status (RPC)');
     console.log('    GET  /sessions        chat session list / search');
     console.log('    GET  /sessions/:id    full session messages');
-    console.log('    GET  /records         sessions + groups + logs');
+    console.log('    GET  /records         sessions + groups + logs (?messages=1 for bodies)');
     console.log('    GET  /groups          chat groups');
     console.log('    GET  /storage/keys    storage key inventory');
     console.log('    POST /rpc             {"method","params"} → extension');
-    console.log('  Env: GEMINI_NEXUS_BRIDGE_HOST / _PORT / _TOKEN');
+    console.log('  Env: GEMINI_NEXUS_BRIDGE_HOST / _PORT / _TOKEN / _ALLOW_ORIGINS');
+    console.log(
+        '  Browser pages cannot read the bridge unless their origin is listed in _ALLOW_ORIGINS.'
+    );
     console.log(
         '  Enable in extension: chrome.storage.local.set({ geminiNativeLogEnabled: true })'
     );

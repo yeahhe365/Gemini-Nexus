@@ -12,3 +12,24 @@ describe('release workflow', () => {
         expect(checkIndex).toBeLessThan(packageIndex);
     });
 });
+
+describe('pull request workflow', () => {
+    // The release workflow is tag-triggered only, so without this guard a
+    // regression is not seen until a release is being cut.
+    it('runs the verification gates on every pull request', async () => {
+        const source = await readFile('.github/workflows/check.yml', 'utf8');
+
+        expect(source).toMatch(/^on:/m);
+        expect(source).toContain('pull_request:');
+
+        for (const gate of [
+            'npm run format:check',
+            'npx tsc --noEmit',
+            'npm run lint:unused',
+            'npm test',
+            'npm run build',
+        ]) {
+            expect(source, `missing gate: ${gate}`).toContain(gate);
+        }
+    });
+});

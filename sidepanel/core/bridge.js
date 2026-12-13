@@ -223,18 +223,43 @@ export class MessageBridge {
                 return;
             }
             const ratio = bytesUsed / quota;
-            if (ratio > 0.95) {
+            // Deletes shrink storage, so the guard must not block them: the
+            // remedy this warning suggests has to remain possible.
+            const isReleasingWrite = mutation?.type === 'deleteSession';
+            if (ratio > 0.95 && !isReleasingWrite) {
                 console.warn(
                     `[Gemini Nexus] Storage nearly full (${bytesUsed}/${quota} bytes); skipping session save to avoid a quota error. Delete old sessions to free space.`
                 );
+                // Silently dropping the write loses the conversation with no
+                // user-visible trace, so always surface it.
+                this.reportStorageQuotaExceeded({ bytesUsed, quota });
                 return;
             }
-            if (ratio > 0.8) {
+            if (ratio > 0.8 && !isReleasingWrite) {
                 console.warn(
                     `[Gemini Nexus] Storage usage is high (${Math.round(ratio * 100)}%). Consider deleting old sessions.`
                 );
             }
             performWrite();
+        });
+    }
+
+    /**
+     * Tell the sandbox the save was skipped so it can warn the user instead of
+     * leaving a conversation that will silently vanish on the next reload.
+     * Throttled: one message per minute is enough to inform without spamming.
+     */
+    reportStorageQuotaExceeded({ bytesUsed, quota }) {
+        const now = Date.now();
+        if (this._lastQuotaWarningAt && now - this._lastQuotaWarningAt < 60000) return;
+        this._lastQuotaWarningAt = now;
+        this.frame.postMessage({
+            action: 'STORAGE_QUOTA_EXCEEDED',
+            payload: {
+                usedBytes: bytesUsed,
+                quotaBytes: quota,
+                usedPercent: Math.round((bytesUsed / quota) * 100),
+            },
         });
     }
 

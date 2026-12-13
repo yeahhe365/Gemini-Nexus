@@ -1,7 +1,7 @@
 import { MessageHandler } from './message_handler.js';
 import { SessionFlowController } from './session_flow.js';
 import { PromptController } from './prompt.js';
-import { t } from '../core/i18n.js';
+import { t, formatT } from '../core/i18n.js';
 import { saveSessionsToStorage, sendToBackground } from '../../shared/messaging/index.js';
 import {
     DEFAULT_PROVIDER,
@@ -129,6 +129,24 @@ export class AppController {
 
     handleTabSelected(tabId, shouldSwitch = true) {
         sendToBackground({ action: 'SWITCH_TAB', tabId: tabId, switchVisual: shouldSwitch });
+    }
+
+    /**
+     * The side panel refused to persist a session because chrome.storage.local is
+     * above 95% of its quota. Without this the conversation disappears on the
+     * next reload with no explanation, so keep the notice up long enough to act
+     * on (the normal 3s status timeout is far too short) and point at the fix.
+     */
+    handleStorageQuotaExceeded(payload = {}) {
+        const usedPercent = Number.isFinite(payload?.usedPercent) ? payload.usedPercent : 95;
+        const message = formatT('storageQuotaExceeded', { usedPercent });
+        console.warn('[Gemini Nexus] Session was not saved:', payload);
+        this.ui.updateStatus(message);
+        if (this._storageQuotaStatusTimer) clearTimeout(this._storageQuotaStatusTimer);
+        this._storageQuotaStatusTimer = setTimeout(() => {
+            this._storageQuotaStatusTimer = null;
+            if (!this.isGenerating) this.ui.updateStatus('');
+        }, 12000);
     }
 
     handleNewChat() {
@@ -315,6 +333,10 @@ export class AppController {
         const { action, payload } = event.data || {};
         if (!action) return;
 
+        if (action === 'STORAGE_QUOTA_EXCEEDED') {
+            this.handleStorageQuotaExceeded(payload);
+            return;
+        }
         if (action === 'RESTORE_SIDEBAR_BEHAVIOR') {
             this.sidebarRestoreBehavior = payload;
             this.ui.settings.updateSidebarBehavior(payload);

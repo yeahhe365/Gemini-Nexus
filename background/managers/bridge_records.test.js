@@ -117,11 +117,22 @@ describe('createBridgeRecordHandlers', () => {
             }),
             getLogs: () => [{ level: 'INFO', message: 'hi' }],
         });
-        const result = await handlers.get_records({ limit: 10 });
+        const result = await handlers.get_records({ limit: 10, includeMessages: true });
         expect(result.sessions.total).toBe(2);
         expect(result.sessions.sessions[0].messages).toBeDefined();
         expect(result.groups).toEqual([{ id: 'g1', name: 'Work' }]);
         expect(result.logs).toHaveLength(1);
+    });
+
+    // Message bodies are opt-in: a bare get_records must not hand back whole
+    // conversations.
+    it('get_records omits message bodies unless explicitly requested', async () => {
+        const handlers = createBridgeRecordHandlers({
+            storageLocal: makeStorage({ geminiSessions: sampleSessions }),
+        });
+        const result = await handlers.get_records({ limit: 10 });
+        expect(result.sessions.total).toBe(2);
+        expect(result.sessions.sessions[0].messages).toBeUndefined();
     });
 
     it('get_storage_keys lists keys with sizes', async () => {

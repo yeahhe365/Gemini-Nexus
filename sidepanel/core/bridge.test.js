@@ -1359,3 +1359,107 @@ describe('MessageBridge model persistence', () => {
         );
     });
 });
+
+describe('MessageBridge storage quota guard', () => {
+    const QUOTA = 10 * 1024 * 1024;
+
+    function setup({ bytesUsed }) {
+        vi.clearAllMocks();
+        globalThis.chrome = {
+            runtime: {
+                lastError: null,
+                onMessage: { addListener: vi.fn() },
+                sendMessage: vi.fn(() => Promise.resolve()),
+            },
+            storage: {
+                local: {
+                    get: vi.fn(),
+                    set: vi.fn(),
+                    getBytesInUse: vi.fn((callback) => callback(bytesUsed)),
+                    QUOTA_BYTES: QUOTA,
+                },
+                session: { get: vi.fn(), set: vi.fn() },
+            },
+            tabs: {
+                create: vi.fn(),
+                getCurrent: vi.fn((callback) => callback(undefined)),
+            },
+        };
+        const frame = createFrame();
+        const state = createState();
+        return { frame, state, bridge: new MessageBridge(frame, state) };
+    }
+
+    function saveSessions(bridge, frame, payload) {
+        bridge.handleWindowMessage({
+            source: frame.getWindow(),
+            data: { action: 'SAVE_SESSIONS', payload },
+        });
+    }
+
+    // Regression guard: the write used to be skipped with only a console.warn,
+    // so the conversation vanished on reload with nothing shown to the user.
+    it('tells the sandbox when a save is skipped near the quota', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const { frame, state, bridge } = setup({ bytesUsed: QUOTA * 0.99 });
+
+        saveSessions(bridge, frame, [{ id: 'session-1', title: 'Hi', messages: [] }]);
+
+        await vi.waitFor(() =>
+            expect(frame.postMessage).toHaveBeenCalledWith({
+                action: 'STORAGE_QUOTA_EXCEEDED',
+                payload: expect.objectContaining({ quotaBytes: QUOTA, usedPercent: 99 }),
+            })
+        );
+        expect(state.save).not.toHaveBeenCalled();
+        warn.mockRestore();
+    });
+
+    it('writes normally below the quota threshold', () => {
+        const { frame, state, bridge } = setup({ bytesUsed: QUOTA * 0.5 });
+        chrome.storage.local.get.mockImplementation((keys, callback) => callback({}));
+
+        saveSessions(bridge, frame, [{ id: 'session-1', title: 'Hi', messages: [] }]);
+
+        expect(state.save).toHaveBeenCalledWith('geminiSessions', expect.any(Array));
+        expect(frame.postMessage).not.toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'STORAGE_QUOTA_EXCEEDED' })
+        );
+    });
+
+    it('throttles repeated quota warnings', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const { frame, bridge } = setup({ bytesUsed: QUOTA * 0.99 });
+
+        saveSessions(bridge, frame, [{ id: 's1', title: 'a', messages: [] }]);
+        saveSessions(bridge, frame, [{ id: 's2', title: 'b', messages: [] }]);
+
+        await vi.waitFor(() =>
+            expect(frame.postMessage).toHaveBeenCalledWith(
+                expect.objectContaining({ action: 'STORAGE_QUOTA_EXCEEDED' })
+            )
+        );
+        const quotaAlerts = frame.postMessage.mock.calls.filter(
+            ([message]) => message.action === 'STORAGE_QUOTA_EXCEEDED'
+        );
+        expect(quotaAlerts).toHaveLength(1);
+        warn.mockRestore();
+    });
+
+    // The guard used to block deletes too, which made its own advice
+    // ("delete old sessions to free space") impossible to follow.
+    it('still applies deletes when storage is near the quota', async () => {
+        const { frame, state, bridge } = setup({ bytesUsed: QUOTA * 0.99 });
+        chrome.storage.local.get.mockImplementation((keys, callback) => callback({}));
+
+        saveSessions(bridge, frame, {
+            sessions: [],
+            mutation: { type: 'deleteSession', sessionId: 'session-1' },
+        });
+
+        await vi.waitFor(() => expect(state.saveMany).toHaveBeenCalled());
+        expect(frame.postMessage).not.toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'STORAGE_QUOTA_EXCEEDED' })
+        );
+    });
+});

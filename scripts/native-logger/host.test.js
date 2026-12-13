@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -14,6 +14,12 @@ import {
     checkAuth,
     isLoopbackHost,
     handleBridgeRequest,
+    parseAllowedOrigins,
+    createTokenReader,
+    resolveBridgeToken,
+    resolveCorsOrigin,
+    rotateBridgeToken,
+    shouldRefuseNonLoopbackBind,
 } from './host.js';
 
 describe('formatLogLine', () => {
@@ -144,8 +150,11 @@ describe('isLoopbackHost / checkAuth', () => {
         expect(isLoopbackHost('0.0.0.0')).toBe(false);
     });
 
-    it('allows all when no token configured', () => {
-        expect(checkAuth({ headers: {}, url: '/' }, '')).toBe(true);
+    // Regression guard: treating an empty token as "no auth required" made a
+    // loopback bridge readable by any page the user visited.
+    it('denies every request when no token is configured', () => {
+        expect(checkAuth({ headers: {}, url: '/' }, '')).toBe(false);
+        expect(checkAuth({ headers: { authorization: 'Bearer ' }, url: '/' }, '')).toBe(false);
     });
 
     it('accepts bearer, query, or x-bridge-token', () => {
@@ -157,6 +166,188 @@ describe('isLoopbackHost / checkAuth', () => {
             true
         );
         expect(checkAuth({ headers: {}, url: '/' }, 'secret')).toBe(false);
+    });
+
+    it('rejects a token that is a prefix or superset of the real one', () => {
+        expect(checkAuth({ headers: { authorization: 'Bearer secre' }, url: '/' }, 'secret')).toBe(
+            false
+        );
+        expect(
+            checkAuth({ headers: { authorization: 'Bearer secrets' }, url: '/' }, 'secret')
+        ).toBe(false);
+    });
+});
+
+describe('resolveCorsOrigin / parseAllowedOrigins', () => {
+    it('sends no CORS header for non-browser clients', () => {
+        expect(resolveCorsOrigin({ headers: {} }, ['http://localhost:3000'])).toBe(null);
+    });
+
+    it('reflects an allowlisted origin', () => {
+        expect(
+            resolveCorsOrigin({ headers: { origin: 'http://localhost:3000' } }, [
+                'http://localhost:3000',
+            ])
+        ).toBe('http://localhost:3000');
+    });
+
+    // The whole point of the change: an arbitrary page must not receive the
+    // Access-Control-Allow-Origin header that would let it read the response.
+    it('refuses an origin that is not allowlisted', () => {
+        expect(resolveCorsOrigin({ headers: { origin: 'https://evil.test' } }, [])).toBe(null);
+        expect(
+            resolveCorsOrigin({ headers: { origin: 'https://evil.test' } }, [
+                'http://localhost:3000',
+            ])
+        ).toBe(null);
+    });
+
+    it('treats the opaque null origin as not allowlisted', () => {
+        expect(resolveCorsOrigin({ headers: { origin: 'null' } }, ['null'])).toBe(null);
+    });
+
+    it('parses a comma-separated allowlist and trims entries', () => {
+        expect(parseAllowedOrigins('')).toEqual([]);
+        expect(parseAllowedOrigins(undefined)).toEqual([]);
+        expect(parseAllowedOrigins('http://a , http://b')).toEqual(['http://a', 'http://b']);
+    });
+});
+
+describe('resolveBridgeToken', () => {
+    function tempTokenPath() {
+        const dir = mkdtempSync(join(tmpdir(), 'gn-token-'));
+        return { dir, tokenPath: join(dir, 'nested', 'bridge-token') };
+    }
+
+    it('prefers an explicitly provided token and does not write a file', () => {
+        const { dir, tokenPath } = tempTokenPath();
+        const result = resolveBridgeToken({ token: 'from-env', tokenPath });
+        expect(result).toEqual({ token: 'from-env', source: 'env' });
+        expect(existsSync(tokenPath)).toBe(false);
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('generates a token and persists it with 0600 permissions', () => {
+        const { dir, tokenPath } = tempTokenPath();
+        const result = resolveBridgeToken({ token: '', tokenPath });
+        expect(result.source).toBe('generated');
+        expect(result.token).toMatch(/^[0-9a-f]{64}$/);
+        expect(readFileSync(tokenPath, 'utf8').trim()).toBe(result.token);
+        expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('reuses a persisted token across restarts', () => {
+        const { dir, tokenPath } = tempTokenPath();
+        const first = resolveBridgeToken({ token: '', tokenPath });
+        const second = resolveBridgeToken({ token: '', tokenPath });
+        expect(second.source).toBe('file');
+        expect(second.token).toBe(first.token);
+        rmSync(dir, { recursive: true, force: true });
+    });
+});
+
+describe('token rotation', () => {
+    function tempTokenPath() {
+        const dir = mkdtempSync(join(tmpdir(), 'gn-rotate-'));
+        return { dir, tokenPath: join(dir, 'bridge-token') };
+    }
+
+    it('replaces the persisted token with a new one at 0600', () => {
+        const { dir, tokenPath } = tempTokenPath();
+        const original = resolveBridgeToken({ token: '', tokenPath }).token;
+
+        const rotated = rotateBridgeToken({ tokenPath });
+
+        expect(rotated.token).toMatch(/^[0-9a-f]{64}$/);
+        expect(rotated.token).not.toBe(original);
+        expect(readFileSync(tokenPath, 'utf8').trim()).toBe(rotated.token);
+        expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    // A rotation that cannot write must fail loudly: swallowing it would leave
+    // the possibly-leaked token valid while the operator believes it is revoked.
+    it('throws when the token cannot be written', () => {
+        const { dir } = tempTokenPath();
+        const blocker = join(dir, 'file');
+        writeFileSync(blocker, 'x');
+        expect(() => rotateBridgeToken({ tokenPath: join(blocker, 'nested', 'token') })).toThrow();
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('createTokenReader picks up a rotated token without a restart', () => {
+        const { dir, tokenPath } = tempTokenPath();
+        const initial = resolveBridgeToken({ token: '', tokenPath }).token;
+        const read = createTokenReader({ tokenPath, initial });
+        expect(read()).toBe(initial);
+
+        const { token: next } = rotateBridgeToken({ tokenPath });
+        expect(read()).toBe(next);
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('createTokenReader keeps the last known token if the file disappears or is emptied', () => {
+        const { dir, tokenPath } = tempTokenPath();
+        const initial = resolveBridgeToken({ token: '', tokenPath }).token;
+        const read = createTokenReader({ tokenPath, initial });
+
+        rmSync(tokenPath);
+        expect(read()).toBe(initial);
+
+        writeFileSync(tokenPath, '\n');
+        expect(read()).toBe(initial);
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    // The point of rotating: a handler that is already running must reject the
+    // old token immediately, not only after the next host restart.
+    it('a running handler rejects the old token and accepts the new one right after rotation', async () => {
+        const { dir, tokenPath } = tempTokenPath();
+        const oldToken = resolveBridgeToken({ token: '', tokenPath }).token;
+        const getToken = createTokenReader({ tokenPath, initial: oldToken });
+        const state = new BridgeState();
+        const call = async (token) => {
+            const res = {
+                statusCode: 0,
+                writeHead: vi.fn((code) => (res.statusCode = code)),
+                end: vi.fn(),
+                write: vi.fn(),
+            };
+            await handleBridgeRequest(
+                { method: 'GET', url: '/logs', headers: { authorization: `Bearer ${token}` } },
+                res,
+                state,
+                { getToken }
+            );
+            return res.statusCode;
+        };
+
+        expect(await call(oldToken)).toBe(200);
+
+        const { token: newToken } = rotateBridgeToken({ tokenPath });
+
+        expect(await call(oldToken)).toBe(401);
+        expect(await call(newToken)).toBe(200);
+        rmSync(dir, { recursive: true, force: true });
+    });
+});
+
+describe('shouldRefuseNonLoopbackBind', () => {
+    it('allows loopback with any token source', () => {
+        expect(shouldRefuseNonLoopbackBind('127.0.0.1', 'generated')).toBe(false);
+        expect(shouldRefuseNonLoopbackBind('localhost', 'file')).toBe(false);
+    });
+
+    // An auto-generated token lives in a user-readable file, so it must not be
+    // what silently protects a network-reachable port.
+    it('refuses a non-loopback bind with a generated or file token', () => {
+        expect(shouldRefuseNonLoopbackBind('0.0.0.0', 'generated')).toBe(true);
+        expect(shouldRefuseNonLoopbackBind('0.0.0.0', 'file')).toBe(true);
+    });
+
+    it('allows a non-loopback bind when the token came from the environment', () => {
+        expect(shouldRefuseNonLoopbackBind('0.0.0.0', 'env')).toBe(false);
     });
 });
 
@@ -232,32 +423,77 @@ describe('handleBridgeRequest', () => {
         return res;
     }
 
-    it('GET /health returns extension connection state', async () => {
+    // Every route except /health now needs a token, so the request helper
+    // carries one by default and individual tests override headers to assert
+    // the rejection paths.
+    const TOKEN = 'test-token';
+    function authedRequest(overrides = {}) {
+        return {
+            method: 'GET',
+            url: '/',
+            headers: { authorization: `Bearer ${TOKEN}` },
+            ...overrides,
+        };
+    }
+    function authed(req, res, state, extra = {}) {
+        return handleBridgeRequest(req, res, state, { token: TOKEN, ...extra });
+    }
+
+    it('GET /health reports liveness without disclosing extension state', async () => {
         const state = new BridgeState();
         state.markExtensionHello({ version: '5.0.18' });
         const res = mockRes();
-        await handleBridgeRequest({ method: 'GET', url: '/health', headers: {} }, res, state);
+        // Deliberately unauthenticated: a page can reach loopback, so /health
+        // must not confirm the extension is connected.
+        await authed({ method: 'GET', url: '/health', headers: {} }, res, state);
+        expect(res.statusCode).toBe(200);
+        const body = JSON.parse(res.body);
+        expect(body.ok).toBe(true);
+        expect(body.service).toBe('gemini-nexus-bridge');
+        expect(body).not.toHaveProperty('extensionConnected');
+        expect(body).not.toHaveProperty('extensionVersion');
+    });
+
+    it('GET /status returns extension connection state when authenticated', async () => {
+        const state = new BridgeState();
+        state.markExtensionHello({ version: '5.0.18' });
+        state.request = vi.fn(async (method) => {
+            expect(method).toBe('get_status');
+            return { version: '5.0.18', unpacked: true };
+        });
+        const res = mockRes();
+        await authed(authedRequest({ url: '/status' }), res, state);
         expect(res.statusCode).toBe(200);
         const body = JSON.parse(res.body);
         expect(body.ok).toBe(true);
         expect(body.extensionConnected).toBe(true);
         expect(body.extensionVersion).toBe('5.0.18');
+        expect(body.status.unpacked).toBe(true);
     });
 
     it('GET /logs returns buffered entries', async () => {
         const state = new BridgeState();
         state.pushLog({ level: 'info', message: 'one' });
         const res = mockRes();
-        await handleBridgeRequest({ method: 'GET', url: '/logs?limit=5', headers: {} }, res, state);
+        await authed(authedRequest({ url: '/logs?limit=5' }), res, state);
         const body = JSON.parse(res.body);
         expect(body.logs[0].message).toBe('one');
     });
 
-    it('rejects unauthorized when token set', async () => {
+    it('rejects unauthorized requests to non-health routes', async () => {
         const state = new BridgeState();
         const res = mockRes();
-        await handleBridgeRequest({ method: 'GET', url: '/health', headers: {} }, res, state, {
-            token: 'secret',
+        await authed({ method: 'GET', url: '/logs', headers: {} }, res, state);
+        expect(res.statusCode).toBe(401);
+    });
+
+    // The bridge must be refused even when the host is misconfigured with no
+    // token at all — a missing token is not permission to serve anonymously.
+    it('rejects every non-health route when the configured token is empty', async () => {
+        const state = new BridgeState();
+        const res = mockRes();
+        await handleBridgeRequest({ method: 'GET', url: '/records', headers: {} }, res, state, {
+            token: '',
         });
         expect(res.statusCode).toBe(401);
     });
@@ -270,11 +506,7 @@ describe('handleBridgeRequest', () => {
             return { total: 1, offset: 0, limit: 10, sessions: [{ id: 's1' }] };
         });
         const res = mockRes();
-        await handleBridgeRequest(
-            { method: 'GET', url: '/sessions?messages=1&limit=10', headers: {} },
-            res,
-            state
-        );
+        await authed(authedRequest({ url: '/sessions?messages=1&limit=10' }), res, state);
         expect(res.statusCode).toBe(200);
         const body = JSON.parse(res.body);
         expect(body.ok).toBe(true);
@@ -289,11 +521,7 @@ describe('handleBridgeRequest', () => {
             return { found: true, session: { id: 'abc-1', messages: [] } };
         });
         const res = mockRes();
-        await handleBridgeRequest(
-            { method: 'GET', url: '/sessions/abc-1', headers: {} },
-            res,
-            state
-        );
+        await authed(authedRequest({ url: '/sessions/abc-1' }), res, state);
         expect(res.statusCode).toBe(200);
         const body = JSON.parse(res.body);
         expect(body.session.id).toBe('abc-1');
@@ -306,10 +534,78 @@ describe('handleBridgeRequest', () => {
             return { sessions: { total: 0, sessions: [] }, groups: [], logs: [] };
         });
         const res = mockRes();
-        await handleBridgeRequest({ method: 'GET', url: '/records', headers: {} }, res, state);
+        await authed(authedRequest({ url: '/records' }), res, state);
         expect(res.statusCode).toBe(200);
         const body = JSON.parse(res.body);
         expect(body.ok).toBe(true);
         expect(body.groups).toEqual([]);
+    });
+
+    it('GET /records defaults to a summary so a bare call cannot dump conversations', async () => {
+        const state = new BridgeState();
+        state.request = vi.fn(async (_method, params) => {
+            expect(params.includeMessages).toBe(false);
+            return { sessions: { total: 0, sessions: [] }, groups: [], logs: [] };
+        });
+        const res = mockRes();
+        await authed(authedRequest({ url: '/records' }), res, state);
+        expect(res.statusCode).toBe(200);
+    });
+});
+
+describe('CORS headers on the wire', () => {
+    function mockRes() {
+        const res = {
+            statusCode: 0,
+            headers: null,
+            body: '',
+            writeHead: vi.fn((code, headers) => {
+                res.statusCode = code;
+                res.headers = headers;
+            }),
+            end: vi.fn((data) => {
+                res.body = data || '';
+            }),
+            write: vi.fn(),
+        };
+        return res;
+    }
+
+    it('omits Access-Control-Allow-Origin for an unlisted browser origin', async () => {
+        const state = new BridgeState();
+        const res = mockRes();
+        await handleBridgeRequest(
+            { method: 'GET', url: '/health', headers: { origin: 'https://evil.test' } },
+            res,
+            state,
+            { token: 'secret', allowedOrigins: ['http://localhost:3000'] }
+        );
+        expect(res.headers['Access-Control-Allow-Origin']).toBeUndefined();
+        expect(res.headers.Vary).toBe('Origin');
+    });
+
+    it('reflects an allowlisted browser origin', async () => {
+        const state = new BridgeState();
+        const res = mockRes();
+        await handleBridgeRequest(
+            { method: 'GET', url: '/health', headers: { origin: 'http://localhost:3000' } },
+            res,
+            state,
+            { token: 'secret', allowedOrigins: ['http://localhost:3000'] }
+        );
+        expect(res.headers['Access-Control-Allow-Origin']).toBe('http://localhost:3000');
+    });
+
+    it('answers preflight with no CORS grant for an unlisted origin', async () => {
+        const state = new BridgeState();
+        const res = mockRes();
+        await handleBridgeRequest(
+            { method: 'OPTIONS', url: '/records', headers: { origin: 'https://evil.test' } },
+            res,
+            state,
+            { token: 'secret', allowedOrigins: [] }
+        );
+        expect(res.statusCode).toBe(204);
+        expect(res.headers['Access-Control-Allow-Origin']).toBeUndefined();
     });
 });

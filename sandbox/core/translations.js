@@ -242,6 +242,8 @@ export const translations = {
         selectScreenCapture: 'Choose a screen or window to capture...',
         processingImage: 'Processing image...',
         screenCaptureFailed: 'Screen capture failed.',
+        storageQuotaExceeded:
+            'Storage is almost full ({usedPercent}% used), so this conversation was not saved. Delete old chats to free space.',
         failedLoadImage: 'Failed to load image.',
         errorScreenshot: 'Error processing screenshot.',
         noTextSelected: 'No text selected on page.',
@@ -560,6 +562,8 @@ export const translations = {
         selectScreenCapture: '请选择要截取的屏幕或窗口...',
         processingImage: '正在处理图片...',
         screenCaptureFailed: '屏幕截图失败。',
+        storageQuotaExceeded:
+            '存储空间即将用尽（已用 {usedPercent}%），本次对话未能保存。请删除旧对话以释放空间。',
         failedLoadImage: '图片加载失败。',
         errorScreenshot: '截图处理出错。',
         noTextSelected: '页面上未选择文本。',

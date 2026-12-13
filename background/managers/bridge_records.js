@@ -221,11 +221,12 @@ export function createBridgeRecordHandlers({ storageLocal, getLogs } = {}) {
         },
 
         /**
-         * Full dump for local agents: sessions (+ optional messages), groups,
-         * recent logs, and status metadata.
+         * Dump for local agents: sessions (messages only when explicitly
+         * requested), groups, recent logs, and status metadata. Message bodies
+         * are opt-in so a bare call cannot exfiltrate whole conversations.
          */
         async get_records(params = {}) {
-            const includeMessages = params.includeMessages !== false; // default full messages
+            const includeMessages = params.includeMessages === true;
             const includeAttachments = params.includeAttachments === true;
             const includeLogs = params.includeLogs !== false;
             const logLimit = Math.max(1, Math.min(Number(params.logLimit) || 200, 1000));

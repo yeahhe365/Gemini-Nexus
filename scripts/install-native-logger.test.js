@@ -64,6 +64,7 @@ describe('install / uninstall', () => {
             hostScriptPath,
             manifestDir,
             sourceHost,
+            tokenPath: join(work, 'bridge-token'),
         });
         expect(existsSync(hostScriptPath)).toBe(true);
         expect(result.manifestPath).toBe(join(manifestDir, 'com.gemini_nexus.logger.json'));
@@ -75,9 +76,29 @@ describe('install / uninstall', () => {
         expect(shebang.startsWith('#!')).toBe(true);
         expect(shebang).toMatch(/node/);
 
-        uninstall({ manifestDir, hostScriptPath });
+        uninstall({ manifestDir, hostScriptPath, tokenPath: join(work, 'bridge-token') });
         expect(existsSync(result.manifestPath)).toBe(false);
         expect(existsSync(hostScriptPath)).toBe(false);
+        rmSync(work, { recursive: true, force: true });
+    });
+
+    // install() provisions the bridge token, so it must land in the caller's
+    // tokenPath rather than the real ~/.gemini-nexus — otherwise running the
+    // suite rewrites the developer's live bridge credentials.
+    it('writes the bridge token to the given tokenPath with 0600', () => {
+        const work = mkdtempSync(join(tmpdir(), 'gn-install-'));
+        const tokenPath = join(work, 'secrets', 'bridge-token');
+        const result = install({
+            extensionId: GN_EXTENSION_ID,
+            hostScriptPath: join(work, 'native-logger.js'),
+            manifestDir: join(work, 'manifest'),
+            sourceHost: new URL('./native-logger/host.js', import.meta.url).pathname,
+            tokenPath,
+        });
+        expect(result.tokenPath).toBe(tokenPath);
+        expect(result.tokenGenerated).toBe(true);
+        expect(readFileSync(tokenPath, 'utf8').trim()).toMatch(/^[0-9a-f]{64}$/);
+        expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
         rmSync(work, { recursive: true, force: true });
     });
 
@@ -88,6 +109,7 @@ describe('install / uninstall', () => {
             hostScriptPath: join(work, 'native-logger.js'),
             manifestDir: join(work, 'manifest'),
             sourceHost: new URL('./native-logger/host.js', import.meta.url).pathname,
+            tokenPath: join(work, 'bridge-token'),
         };
         install(opts);
         expect(() => install(opts)).not.toThrow();
@@ -102,6 +124,7 @@ describe('install / uninstall', () => {
             hostScriptPath,
             manifestDir: join(work, 'manifest'),
             sourceHost: new URL('./native-logger/host.js', import.meta.url).pathname,
+            tokenPath: join(work, 'bridge-token'),
         });
         expect(statSync(hostScriptPath).mode & 0o111).toBeTruthy(); // any execute bit
         rmSync(work, { recursive: true, force: true });
