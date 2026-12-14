@@ -2,9 +2,7 @@ import { DOM_IDS } from '../constants.js';
 import { getSettingsElement } from '../dom.js';
 
 export class AboutSection {
-    constructor(callbacks) {
-        this.callbacks = callbacks || {};
-        this.elements = {};
+    constructor() {
         this.queryElements();
         this.bindEvents();
     }
@@ -68,7 +66,7 @@ export class AboutSection {
         return this.elements.currentVersionEl ? this.elements.currentVersionEl.textContent : null;
     }
 
-    displayUpdateStatus(latest, current, isUpdateAvailable) {
+    displayUpdateStatus(latest, isUpdateAvailable) {
         const { updateStatusEl } = this.elements;
         if (!updateStatusEl) return;
 

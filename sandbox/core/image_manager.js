@@ -33,8 +33,6 @@ export class ImageManager {
             const text = clipboardData.getData('text/plain');
 
             let handledFiles = false;
-            let handledHtmlImages = false;
-
             for (const clipboardItem of items) {
                 if (clipboardItem.kind === 'file') {
                     const file = clipboardItem.getAsFile();
@@ -45,29 +43,7 @@ export class ImageManager {
                 }
             }
 
-            // Only inspect HTML images when no direct files were provided, avoiding duplicates.
-            if (!handledFiles && html) {
-                const doc = new DOMParser().parseFromString(html, 'text/html');
-                const images = doc.querySelectorAll('img');
-
-                images.forEach((imageElement) => {
-                    const src = imageElement.src;
-                    if (!src) return;
-
-                    if (src.startsWith('data:')) {
-                        const match = src.match(/^data:(.+);base64,(.+)$/);
-                        if (match) {
-                            this.addFile(src, match[1], 'pasted_image.png');
-                            handledHtmlImages = true;
-                        }
-                    } else if (src.startsWith('http')) {
-                        if (this.onUrlDrop) {
-                            this.onUrlDrop(src);
-                            handledHtmlImages = true;
-                        }
-                    }
-                });
-            }
+            const handledHtmlImages = !handledFiles && this._addHtmlImages(html, 'paste');
 
             // Preserve pasted text manually when image handling requires preventDefault().
             if (handledFiles || handledHtmlImages) {
@@ -109,65 +85,48 @@ export class ImageManager {
             this.inputWrapper.classList.remove('dragging');
 
             const dt = dropEvent.dataTransfer;
-            const files = dt.files;
-            const html = dt.getData('text/html');
+            const files = Array.from(dt.files || []);
+            files.forEach((file) => this.handleFile(file));
+            const handled =
+                files.length > 0 || this._addHtmlImages(dt.getData('text/html'), 'drop');
+
+            // Dragged images often include their own URL as text/plain.
             const text = dt.getData('text/plain');
-
-            let handledFiles = false;
-            let handledHtmlImages = false;
-
-            if (files && files.length > 0) {
-                Array.from(files).forEach((file) => this.handleFile(file));
-                handledFiles = true;
-            }
-
-            if (!handledFiles && html) {
-                const doc = new DOMParser().parseFromString(html, 'text/html');
-                const images = doc.querySelectorAll('img');
-
-                images.forEach((imageElement) => {
-                    const src = imageElement.src;
-                    if (!src) return;
-
-                    // Filter out likely spacers or tracking pixels
-                    if (
-                        imageElement.width > 0 &&
-                        imageElement.width < 50 &&
-                        imageElement.height > 0 &&
-                        imageElement.height < 50
-                    )
-                        return;
-
-                    if (src.startsWith('data:')) {
-                        const match = src.match(/^data:(.+);base64,(.+)$/);
-                        if (match) {
-                            this.addFile(src, match[1], 'dragged_image.png');
-                            handledHtmlImages = true;
-                        }
-                    } else if (src.startsWith('http')) {
-                        if (this.onUrlDrop) {
-                            this.onUrlDrop(src);
-                            handledHtmlImages = true;
-                        }
-                    }
-                });
-            }
-
-            if (text) {
-                // If we handled images, avoid inserting text if it looks like the URL of the image we just added
-                // (Browsers often provide the image URL as text/plain when dragging an image)
-                let skipText = false;
-                if (handledHtmlImages || handledFiles) {
-                    if (text.match(/^https?:\/\//) || text.startsWith('data:')) {
-                        skipText = true;
-                    }
-                }
-
-                if (!skipText) {
-                    this._insertTextAtCursor(text);
-                }
+            if (text && !(handled && /^(?:https?:\/\/|data:)/.test(text))) {
+                this._insertTextAtCursor(text);
             }
         });
+    }
+
+    _addHtmlImages(html, source) {
+        if (!html) return false;
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        let handled = false;
+        for (const image of doc.querySelectorAll('img')) {
+            if (!image.src) continue;
+            // Skip tiny spacers on web page drops, but keep explicitly pasted small images.
+            if (
+                source === 'drop' &&
+                image.width > 0 &&
+                image.width < 50 &&
+                image.height > 0 &&
+                image.height < 50
+            )
+                continue;
+            const match = image.src.match(/^data:(.+);base64,(.+)$/);
+            if (match) {
+                this.addFile(
+                    image.src,
+                    match[1],
+                    source === 'drop' ? 'dragged_image.png' : 'pasted_image.png'
+                );
+                handled = true;
+            } else if (image.src.startsWith('http') && this.onUrlDrop) {
+                this.onUrlDrop(image.src);
+                handled = true;
+            }
+        }
+        return handled;
     }
 
     _insertTextAtCursor(text) {

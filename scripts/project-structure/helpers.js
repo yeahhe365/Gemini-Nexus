@@ -147,6 +147,7 @@ export function collectI18nKeysFromSource(source) {
     const keys = new Set();
     const patterns = [
         /data-i18n(?:-title|-placeholder)?="([^"]+)"/g,
+        /\bdataset\.i18n\s*=\s*['"]([A-Za-z][A-Za-z0-9_]*)['"]/g,
         // (?<![\w$.]) keeps plain import(...) from reading as t(...)
         /(?<![\w$.])t\(\s*['"]([^'"]+)['"]\s*\)/g,
         /formatT\(\s*['"]([^'"]+)['"]\s*,/g,

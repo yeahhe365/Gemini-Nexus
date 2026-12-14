@@ -2,6 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SidebarController } from './sidebar.js';
+import { SidebarTemplate } from './templates/sidebar.js';
 
 const messagingMocks = vi.hoisted(() => ({
     requestSidebarExpandedFromStorage: vi.fn(),
@@ -13,7 +14,10 @@ vi.mock('../../shared/messaging/index.js', () => messagingMocks);
 vi.mock('../core/i18n.js', () => ({
     t: (key) =>
         ({
-            noConversations: 'No conversations yet.',
+            noConversations: 'No chats yet',
+            historyEmptyHint: 'Send a message to start a chat.',
+            historyNoMatches: 'No matching chats',
+            historySearchHint: 'Try another word or phrase.',
             delete: 'Delete',
             deleteChatConfirm: 'Delete this chat?',
             generating: 'Generating',
@@ -82,8 +86,60 @@ describe('SidebarController', () => {
 
         const empty = listEl.querySelector('.empty-list-state');
         expect(empty).toBeTruthy();
-        expect(empty.textContent).toBe('No conversations yet.');
+        expect(empty.querySelector('strong').textContent).toBe('No chats yet');
+        expect(empty.querySelector('span').textContent).toBe('Send a message to start a chat.');
+        expect(empty.querySelector('.history-illustration').getAttribute('aria-hidden')).toBe(
+            'true'
+        );
         expect(empty.hasAttribute('style')).toBe(false);
+    });
+
+    it('distinguishes a search without matches from a new account, including grouped chats', () => {
+        const listEl = document.getElementById('history-list');
+        const controller = new SidebarController({ historyListEl: listEl });
+        controller.renderList(
+            [{ id: 'a', title: 'Alpha', groupId: 'projects' }],
+            [{ id: 'projects', title: 'Projects' }],
+            null,
+            {}
+        );
+        controller.openSearch();
+        const search = document.getElementById('history-search');
+        search.value = 'other';
+        search.dispatchEvent(new Event('input'));
+        expect(listEl.querySelector('[role="status"] strong').textContent).toBe(
+            'No matching chats'
+        );
+        expect(listEl.querySelector('.history-illustration')).toBeNull();
+        expect(listEl.querySelector('.history-group')).toBeNull();
+        controller.clearSearch();
+        expect(listEl.querySelector('.history-group .history-title').textContent).toBe('Alpha');
+        controller.renderList([], [], null, {});
+        expect(listEl.querySelector('.history-illustration')).not.toBeNull();
+    });
+
+    it('opens the project on GitHub from both navigation layouts through the parent frame', () => {
+        document.body.innerHTML = SidebarTemplate;
+        const sidebar = document.getElementById('history-sidebar');
+        new SidebarController({ sidebar, historyListEl: document.getElementById('history-list') });
+        const post = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+        try {
+            for (const area of ['.sidebar-footer', '.collapsed-sidebar-rail']) {
+                const button = sidebar.querySelector(`${area} .sidebar-github`);
+                expect(button.getAttribute('data-i18n-title')).toBe('chatEmptyTipStar');
+                button.click();
+                expect(post).toHaveBeenLastCalledWith(
+                    {
+                        action: 'OPEN_EXTERNAL_URL',
+                        payload: { url: 'https://github.com/yeahhe365/Gemini-Nexus' },
+                    },
+                    '*'
+                );
+            }
+            expect(post).toHaveBeenCalledTimes(2);
+        } finally {
+            post.mockRestore();
+        }
     });
 
     it('opens the AMC-style search panel from the sidebar search action', () => {
@@ -392,6 +448,7 @@ describe('SidebarController', () => {
         const row = listEl.querySelector('.history-item');
         expect(row.classList.contains('active')).toBe(true);
         expect(row.getAttribute('role')).toBe('button');
+        expect(row.getAttribute('aria-current')).toBe('true');
         expect(row.querySelector('.history-title').textContent).toBe('A compact history row');
 
         expect(row.querySelector('button.history-delete')).toBeNull();
@@ -399,6 +456,51 @@ describe('SidebarController', () => {
         expect(menuTrigger).not.toBeNull();
         expect(menuTrigger.getAttribute('aria-label')).toBe('More options');
         expect(menuTrigger.getAttribute('aria-haspopup')).toBe('menu');
+    });
+
+    it('navigates a session menu without switching chats and returns focus on Escape', () => {
+        const listEl = document.getElementById('history-list');
+        const controller = new SidebarController({ historyListEl: listEl });
+        const onSwitch = vi.fn();
+        controller.renderList([{ id: 'first', title: 'Review' }], null, { onSwitch });
+        listEl.querySelector('.history-menu-trigger').click();
+        const items = listEl.querySelectorAll('[role="menuitem"]');
+        const press = (key) =>
+            document.activeElement.dispatchEvent(
+                new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+            );
+        expect(document.activeElement).toBe(items[0]);
+        press('ArrowUp');
+        expect(document.activeElement).toBe(items[items.length - 1]);
+        press('Home');
+        press('ArrowDown');
+        expect(document.activeElement).toBe(items[1]);
+        // jsdom does not synthesize click events from keydown. Native activation
+        // must remain available on menu buttons without activating the row too.
+        expect(press('Enter')).toBe(true);
+        expect(press(' ')).toBe(true);
+        expect(onSwitch).not.toHaveBeenCalled();
+        expect(press('Escape')).toBe(false);
+        expect(listEl.querySelector('[role="menu"]')).toBeNull();
+        expect(document.activeElement).toBe(listEl.querySelector('.history-menu-trigger'));
+    });
+
+    it('keeps the group menu accessible when its sessions are collapsed', () => {
+        const listEl = document.getElementById('history-list');
+        const controller = new SidebarController({ historyListEl: listEl });
+        controller.renderList([], [{ id: 'work', title: 'Work', isExpanded: false }], null, {});
+        listEl.querySelector('.history-group-menu-trigger').click();
+        const menu = listEl.querySelector('.history-group-menu');
+        expect(listEl.querySelector('details').open).toBe(false);
+        expect(menu.closest('details')).toBeNull();
+        expect(menu.getAttribute('aria-labelledby')).toBe(
+            listEl.querySelector('.history-group-menu-trigger').id
+        );
+        expect(document.activeElement).toBe(menu.firstElementChild);
+        document.activeElement.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })
+        );
+        expect(listEl.querySelector('.history-group-menu')).toBeNull();
     });
 
     it('opens a history item menu and deletes from the menu action', () => {

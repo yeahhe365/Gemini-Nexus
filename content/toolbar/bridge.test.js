@@ -208,6 +208,25 @@ describe('RendererBridge message origin', () => {
         expect(Object.keys(bridge.callbacksByRequestId)).toHaveLength(0);
     });
 
+    it('cleans up immediately if the browser cannot post a render request', async () => {
+        vi.useFakeTimers();
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const bridge = new window.GeminiRendererBridge(host);
+        const iframe = bridge.ensureIframe();
+        vi.spyOn(iframe.contentWindow, 'postMessage').mockImplementation(() => {
+            throw new Error('Unable to post');
+        });
+
+        const result = bridge.render('text');
+        iframe.dispatchEvent(new Event('load'));
+        await expect(result).rejects.toThrow('Unable to post');
+        expect(Object.keys(bridge.callbacksByRequestId)).toHaveLength(0);
+        vi.advanceTimersByTime(250);
+        expect(host.querySelector('iframe')).toBeNull();
+        bridge.destroy();
+    });
+
     it('rejects the render when the sandbox iframe never loads', async () => {
         vi.useFakeTimers();
         const host = document.createElement('div');

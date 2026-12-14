@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { TemplateIcons } from './icons.js';
+import { TabSelectorTemplate } from './tab_selector.js';
 
 describe('TemplateIcons', () => {
     it('centralizes common viewer and project link icons', () => {
@@ -69,14 +70,10 @@ describe('TemplateIcons', () => {
         expect(TemplateIcons.CAPTURE_IMAGE).not.toBe(TemplateIcons.SNIP);
     });
 
-    it('uses stacked browser tabs for the tab switcher trigger', () => {
-        expect(TemplateIcons.TAB_STACK).toContain(
-            '<rect x="7" y="3" width="14" height="12" rx="2"></rect>'
+    it('uses the browser tab fallback icon until a favicon is available', () => {
+        expect(TabSelectorTemplate).toContain(
+            `id="browser-control-fallback-icon">${TemplateIcons.BROWSER_TAB}</span>`
         );
-        expect(TemplateIcons.TAB_STACK).toContain('M7 7h14');
-        expect(TemplateIcons.TAB_STACK).toContain('M3 8v11a2 2 0 0 0 2 2h12');
-        expect(TemplateIcons.TAB_STACK).not.toContain('M2 6h20v13a2 2 0 0 1-2 2H4');
-        expect(TemplateIcons.TAB_STACK).not.toContain('M2 6l2.5-3.5A2 2 0 0 1');
     });
 
     it('uses a webpage window icon for the active tab trigger', () => {

@@ -73,6 +73,10 @@ function createAppHarness() {
     return { app, sessionManager, ui };
 }
 
+function backgroundEvent(payload) {
+    return { data: { action: 'BACKGROUND_MESSAGE', payload } };
+}
+
 function restoreEvent(payload) {
     return {
         data: {
@@ -257,6 +261,20 @@ describe('AppController session restore behavior', () => {
         expect(markRendered).toHaveBeenCalledWith('real', 2);
     });
 
+    it('keeps both Gemini choices in memory when a settings save follows a picker change', () => {
+        const { app, ui } = createAppHarness();
+        const settings = ui.settings.connectionData;
+        settings.provider = 'official';
+        app.handleModelChange('gemini-4-neon');
+        settings.provider = 'web';
+        app.handleModelChange('hydrogen');
+        expect(settings).toMatchObject({
+            webSelectedModel: 'hydrogen',
+            officialSelectedModel: 'gemini-4-neon',
+            selectedModel: 'hydrogen',
+        });
+    });
+
     it('saves model changes with the active provider so OpenAI selection can persist separately', () => {
         const { app, ui } = createAppHarness();
         ui.settings.connectionData.provider = 'openai';
@@ -275,9 +293,9 @@ describe('AppController session restore behavior', () => {
         );
     });
 
-    it('toggles Gemini Web thinking between high and the model fast level', () => {
+    it('cycles manual Gemini Web thinking through low, medium and high', () => {
         const { app, ui } = createAppHarness();
-        ui.modelSelect.value = '56fdd199312815e2';
+        ui.modelSelect.value = 'neon';
         ui.settings.connectionData = { provider: 'web', webThinkingLevel: 'high' };
 
         app.handleWebThinkingToggle();
@@ -293,13 +311,34 @@ describe('AppController session restore behavior', () => {
         );
 
         app.handleWebThinkingToggle();
+        expect(ui.settings.connectionData.webThinkingLevel).toBe('medium');
+        expect(window.parent.postMessage).toHaveBeenCalledWith(
+            { action: 'SAVE_WEB_THINKING_LEVEL', payload: 'medium' },
+            '*'
+        );
 
+        app.handleWebThinkingToggle();
         expect(ui.settings.connectionData.webThinkingLevel).toBe('high');
         expect(window.parent.postMessage).toHaveBeenCalledWith(
             {
                 action: 'SAVE_WEB_THINKING_LEVEL',
                 payload: 'high',
             },
+            '*'
+        );
+    });
+
+    it('preserves the manual thinking choice while Auto ignores toggles', () => {
+        const { app, ui } = createAppHarness();
+        ui.settings.connectionData = { provider: 'web', webThinkingLevel: 'medium' };
+        ui.modelSelect.value = 'auto';
+        app.handleModelChange('auto');
+        app.handleWebThinkingToggle();
+        ui.modelSelect.value = 'carbon';
+        app.handleModelChange('carbon');
+        expect(ui.settings.connectionData.webThinkingLevel).toBe('medium');
+        expect(window.parent.postMessage).not.toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'SAVE_WEB_THINKING_LEVEL' }),
             '*'
         );
     });
@@ -391,22 +430,29 @@ describe('AppController session restore behavior', () => {
         expect(ui.updateStatus).toHaveBeenCalledWith('No controllable browser tab is selected.');
     });
 
-    it('shows generic background request errors from the side panel bridge', async () => {
-        const { app, ui } = createAppHarness();
+    it.each(['GET_OPEN_TABS', 'SWITCH_TAB'])(
+        'keeps a running prompt active on %s failure',
+        async (requestAction) => {
+            const { app, ui } = createAppHarness();
+            app.toggleBrowserControl(true);
+            app.prompt.setGeneratingState(true, 'active');
 
-        await app.handleIncomingMessage({
-            data: {
-                action: 'BACKGROUND_MESSAGE',
-                payload: {
-                    action: 'BACKGROUND_REQUEST_ERROR',
-                    requestAction: 'GET_OPEN_TABS',
-                    error: 'Side panel unavailable',
+            await app.handleIncomingMessage({
+                data: {
+                    action: 'BACKGROUND_MESSAGE',
+                    payload: {
+                        action: 'BACKGROUND_REQUEST_ERROR',
+                        requestAction,
+                        error: 'Side panel unavailable',
+                    },
                 },
-            },
-        });
+            });
 
-        expect(ui.updateStatus).toHaveBeenCalledWith('Side panel unavailable');
-    });
+            expect(ui.updateStatus).toHaveBeenCalledWith('Side panel unavailable');
+            expect(app.isGenerating).toBe(true);
+            app.prompt.forceClearGenerating();
+        }
+    );
 
     it('shows open-tabs result errors instead of opening an empty selector', async () => {
         const { app, ui } = createAppHarness();
@@ -427,8 +473,116 @@ describe('AppController session restore behavior', () => {
         expect(ui.openTabSelector).not.toHaveBeenCalled();
     });
 
+    it('cancels an active control prompt before releasing the target', async () => {
+        const { app, ui } = createAppHarness();
+        app.toggleBrowserControl(true);
+        await app.prompt.sendText('Read the page');
+        const { onStop } = ui.setBrowserControlCallbacks.mock.calls[0][0];
+        sendToBackground.mockClear();
+        onStop();
+        onStop();
+        expect(sendToBackground.mock.calls).toEqual([
+            [{ action: 'CANCEL_PROMPT' }],
+            [{ action: 'TOGGLE_BROWSER_CONTROL', enabled: false, hostIsTab: false }],
+        ]);
+        expect(app.isGenerating).toBe(false);
+        expect(app.browserControlActive).toBe(false);
+        expect(ui.updateBrowserControlState).toHaveBeenLastCalledWith({
+            tab: null,
+            attached: false,
+        });
+    });
+
+    it('keeps ordinary chat running when control is enabled and stopped mid-reply', async () => {
+        const { app } = createAppHarness();
+        await app.prompt.sendText('Ordinary chat');
+        app.toggleBrowserControl(true);
+        app.toggleBrowserControl();
+        expect(app.isGenerating).toBe(true);
+        expect(sendToBackground).not.toHaveBeenCalledWith({ action: 'CANCEL_PROMPT' });
+        app.prompt.forceClearGenerating();
+    });
+
+    it('ignores late tab state, picker responses and stale callbacks after stop', async () => {
+        const { app, ui } = createAppHarness();
+        const tab = { id: 7, title: 'Test' };
+        app.toggleBrowserControl(true);
+        await app.handleIncomingMessage(
+            backgroundEvent({ action: 'OPEN_TABS_RESULT', tabs: [tab] })
+        );
+        const select = ui.openTabSelector.mock.calls[0][1];
+        app.toggleBrowserControl(false);
+        ui.updateBrowserControlState.mockClear();
+        sendToBackground.mockClear();
+        await app.handleIncomingMessage(
+            backgroundEvent({ action: 'TAB_LOCKED', tab, attached: true })
+        );
+        await app.handleIncomingMessage(
+            backgroundEvent({ action: 'OPEN_TABS_RESULT', tabs: [tab] })
+        );
+        select(7, true);
+        expect(ui.openTabSelector).toHaveBeenCalledTimes(1);
+        expect(ui.updateBrowserControlState).not.toHaveBeenCalled();
+        expect(sendToBackground).not.toHaveBeenCalled();
+        expect(app.browserControlActive).toBe(false);
+    });
+
+    it('ignores startup and unrelated broadcasts, then clears a lost target without a global cancel', async () => {
+        const { app, ui } = createAppHarness();
+        app.currentTabId = 12;
+        const lock = (tab, attached, tabId = 12) =>
+            app.handleIncomingMessage(
+                backgroundEvent({ action: 'TAB_LOCKED', tab, attached, tabId })
+            );
+        app.toggleBrowserControl(true);
+        await lock(null, false);
+        await lock({ id: 7 }, false);
+        await lock(null, false);
+        expect(app.browserControlActive).toBe(true);
+        await lock({ id: 7 }, true);
+        await lock(null, false, 42);
+        await lock({ id: 8 }, false);
+        expect(app.browserControlActive).toBe(true);
+        expect(ui.updateBrowserControlState).toHaveBeenLastCalledWith({
+            tab: { id: 8 },
+            attached: false,
+        });
+        await app.prompt.sendText('Check the new tab');
+        sendToBackground.mockClear();
+        await lock(null, false);
+        expect(app.browserControlActive).toBe(false);
+        expect(app.isGenerating).toBe(false);
+        expect(ui.setBrowserControlVisible).toHaveBeenLastCalledWith(false);
+        expect(ui.updateBrowserControlState).toHaveBeenLastCalledWith({
+            tab: null,
+            attached: false,
+        });
+        expect(sendToBackground).not.toHaveBeenCalled();
+    });
+
+    it('keeps the final reply pending when the tool deliberately closed the last tab', async () => {
+        const { app } = createAppHarness();
+        app.toggleBrowserControl(true);
+        await app.handleIncomingMessage(
+            backgroundEvent({ action: 'TAB_LOCKED', tab: { id: 7 }, attached: true })
+        );
+        await app.prompt.sendText('Close this tab');
+        await app.handleIncomingMessage(
+            backgroundEvent({
+                action: 'TAB_LOCKED',
+                tab: null,
+                closedByTool: true,
+                attached: false,
+            })
+        );
+        expect(app.browserControlActive).toBe(false);
+        expect(app.isGenerating).toBe(true);
+        app.prompt.forceClearGenerating();
+    });
+
     it('forwards locked tab updates to the browser control bar state', async () => {
         const { app, ui } = createAppHarness();
+        app.toggleBrowserControl(true);
 
         await app.handleIncomingMessage({
             data: {

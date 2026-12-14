@@ -20,12 +20,13 @@
 }
 
 img.chat-image.chat-image-compact {
-    max-width: 150px;
+    max-width: min(150px, 100%);
+    margin-bottom: 0;
     max-height: 200px;
     width: auto;
     height: auto;
     object-fit: contain;
-    background: rgba(0, 0, 0, 0.05);
+    background: var(--bg-sidebar);
 }
 
 .msg img.chat-image:hover {
@@ -62,8 +63,8 @@ img.chat-image.chat-image-compact {
     width: 34px;
     height: 34px;
     border-radius: var(--radius-sm);
-    background: var(--bg-body);
-    color: var(--text-secondary);
+    background: var(--brand-soft);
+    color: var(--primary);
     font-size: 10px;
     font-weight: 600;
     letter-spacing: 0;
@@ -131,6 +132,6 @@ img.chat-image.chat-image-compact {
 }
 
 .generated-image:hover {
-    transform: scale(1.02);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+    transform: scale(1.005);
+    box-shadow: var(--shadow-sm);
 }

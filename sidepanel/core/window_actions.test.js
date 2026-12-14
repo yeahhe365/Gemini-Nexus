@@ -163,6 +163,21 @@ describe('sidepanel window actions', () => {
         expect(bridge.importSettingsData).toHaveBeenCalledWith(settingsPayload);
     });
 
+    it('keeps context saves compatible with a single-key store and ignores unknown actions', () => {
+        const save = vi.fn();
+        const bridge = { state: { save } };
+        handleWindowMessageAction(
+            'SAVE_CONTEXT_SETTINGS',
+            { mode: 'recent', recentTurns: 7 },
+            bridge
+        );
+        handleWindowMessageAction('SAVE_UNKNOWN', 2, bridge);
+        expect(save.mock.calls).toEqual([
+            ['geminiContextMode', 'recent'],
+            ['geminiContextRecentTurns', 7],
+        ]);
+    });
+
     it('saves normalized Gemini Web thinking level', () => {
         const bridge = {
             state: {

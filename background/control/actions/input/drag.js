@@ -76,6 +76,7 @@ export class DragActions extends BaseActionHandler {
             x: first.x,
             y: first.y,
         });
+        const tabId = this.connection.currentTabId;
         await this.cmd('Input.dispatchMouseEvent', {
             type: 'mousePressed',
             button: 'left',
@@ -84,42 +85,53 @@ export class DragActions extends BaseActionHandler {
             y: first.y,
         });
 
-        let nextVisibleIndex = 1;
-        for (const point of cdpPath.slice(1)) {
-            if (nextVisibleIndex < path.length && samePoint(point, path[nextVisibleIndex])) {
+        let completed = false;
+        try {
+            let nextVisibleIndex = 1;
+            for (const point of cdpPath.slice(1)) {
+                if (nextVisibleIndex < path.length && samePoint(point, path[nextVisibleIndex])) {
+                    await this.moveCursorToPoint(
+                        path[nextVisibleIndex].x,
+                        path[nextVisibleIndex].y
+                    );
+                    nextVisibleIndex += 1;
+                }
+                await this.cmd('Input.dispatchMouseEvent', {
+                    type: 'mouseMoved',
+                    button: 'left',
+                    buttons: 1,
+                    x: point.x,
+                    y: point.y,
+                });
+            }
+
+            while (nextVisibleIndex < path.length) {
                 await this.moveCursorToPoint(path[nextVisibleIndex].x, path[nextVisibleIndex].y);
                 nextVisibleIndex += 1;
             }
-            await this.cmd('Input.dispatchMouseEvent', {
-                type: 'mouseMoved',
-                button: 'left',
-                buttons: 1,
-                x: point.x,
-                y: point.y,
-            });
-        }
 
-        while (nextVisibleIndex < path.length) {
-            await this.moveCursorToPoint(path[nextVisibleIndex].x, path[nextVisibleIndex].y);
-            nextVisibleIndex += 1;
-        }
+            for (let index = 0; index < DRAG_SETTLE_MOVE_COUNT; index += 1) {
+                await this.cmd('Input.dispatchMouseEvent', {
+                    type: 'mouseMoved',
+                    button: 'left',
+                    buttons: 1,
+                    x: last.x,
+                    y: last.y,
+                });
+            }
 
-        for (let index = 0; index < DRAG_SETTLE_MOVE_COUNT; index += 1) {
-            await this.cmd('Input.dispatchMouseEvent', {
-                type: 'mouseMoved',
-                button: 'left',
-                buttons: 1,
-                x: last.x,
-                y: last.y,
-            });
+            completed = !this.connection.isActionCancelled?.();
+        } finally {
+            if (this.connection.currentTabId === tabId) {
+                await this.cmd('Input.dispatchMouseEvent', {
+                    type: 'mouseReleased',
+                    button: 'left',
+                    x: completed ? last.x : -1,
+                    y: completed ? last.y : -1,
+                });
+            }
         }
-
-        await this.cmd('Input.dispatchMouseEvent', {
-            type: 'mouseReleased',
-            button: 'left',
-            x: last.x,
-            y: last.y,
-        });
+        if (!completed) throw new Error('Drag cancelled.');
 
         return `Dragged from ${Math.round(first.x)},${Math.round(first.y)} to ${Math.round(last.x)},${Math.round(last.y)}`;
     }

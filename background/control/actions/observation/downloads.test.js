@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import {
     DownloadActions,
     downloadMatchesFilters,
@@ -150,6 +150,67 @@ describe('DownloadActions', () => {
                 onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
             },
         });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
+
+    it('cancels a long wait and removes both listeners and timers', async () => {
+        vi.useFakeTimers();
+        let cancelled = false;
+        chrome.downloads.search.mockResolvedValue([]);
+        const actions = new DownloadActions({ isActionCancelled: () => cancelled });
+        const wait = actions.waitForDownload({ timeout: 120_000 });
+        await vi.advanceTimersByTimeAsync(0);
+        const { onCreated, onChanged } = chrome.downloads;
+        const created = onCreated.addListener.mock.calls[0][0];
+        const changed = onChanged.addListener.mock.calls[0][0];
+        cancelled = true;
+        await vi.advanceTimersByTimeAsync(100);
+        await expect(wait).resolves.toContain('stopped');
+        expect(onCreated.removeListener).toHaveBeenCalledWith(created);
+        expect(onChanged.removeListener).toHaveBeenCalledWith(changed);
+        expect(vi.getTimerCount()).toBe(0);
+        await changed({ id: 5 });
+        expect(chrome.downloads.search).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not subscribe when the initial search finishes after cancellation', async () => {
+        vi.useFakeTimers();
+        let cancelled = false;
+        let finishSearch;
+        chrome.downloads.search.mockReturnValue(
+            new Promise((resolve) => {
+                finishSearch = resolve;
+            })
+        );
+        const actions = new DownloadActions({ isActionCancelled: () => cancelled });
+        const wait = actions.waitForDownload({ timeout: 120_000 });
+        cancelled = true;
+        await vi.advanceTimersByTimeAsync(100);
+        await expect(wait).resolves.toContain('stopped');
+        cancelled = false;
+        finishSearch([]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(chrome.downloads.search).toHaveBeenCalledTimes(1);
+        expect(chrome.downloads.onCreated.addListener).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('cleans up when a download changes during the immediate search', async () => {
+        vi.useFakeTimers();
+        chrome.downloads.search
+            .mockReturnValueOnce(new Promise(() => {}))
+            .mockResolvedValueOnce([{ id: 5, state: 'complete' }]);
+        const actions = new DownloadActions({ isActionCancelled: () => false });
+        const wait = actions.waitForDownload({ ignoreExisting: false });
+        const changed = chrome.downloads.onChanged.addListener.mock.calls[0][0];
+        await changed({ id: 5 });
+        await expect(wait).resolves.toContain('id=5');
+        expect(chrome.downloads.onChanged.removeListener).toHaveBeenCalledWith(changed);
+        expect(vi.getTimerCount()).toBe(0);
     });
 
     it('listDownloads formats recent items', async () => {

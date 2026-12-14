@@ -9,7 +9,7 @@ function installControllerDependencies() {
         updateModelList: vi.fn(),
         updateWebThinkingToggle: vi.fn(),
         getProvider: vi.fn(() => 'web'),
-        getSelectedModel: vi.fn(() => '8c46e95b1a07cecc'),
+        getSelectedModel: vi.fn(() => 'neon'),
         getWebThinkingLevel: vi.fn(() => 'high'),
         setWebThinkingLevel: vi.fn(),
         showAskWindow: vi.fn(),
@@ -57,32 +57,9 @@ describe('GeminiToolbarController model persistence', () => {
     beforeEach(async () => {
         vi.resetModules();
         ui = installControllerDependencies();
-        globalThis.GeminiNexusWebThinking = {
-            DEFAULT_WEB_THINKING_LEVEL: 'high',
-            normalizeWebThinkingLevel: (level) =>
-                ['minimal', 'low', 'medium', 'high'].includes(String(level).toLowerCase())
-                    ? String(level).toLowerCase()
-                    : 'high',
-            normalizeWebThinkingLevelForModel: (model, level) =>
-                model === 'low-thinking-web-model' && level === 'minimal' ? 'low' : level || 'high',
-            getNextWebThinkingLevel: (model, level) =>
-                level === (model === 'low-thinking-web-model' ? 'low' : 'minimal')
-                    ? 'high'
-                    : model === 'low-thinking-web-model'
-                      ? 'low'
-                      : 'minimal',
-        };
-        window.GeminiNexusWebThinking = globalThis.GeminiNexusWebThinking;
-        globalThis.GeminiNexusConfig = {
-            DEDICATED_API_PROVIDERS: {
-                deepseek: {
-                    storagePrefix: 'Deepseek',
-                    defaultBaseUrl: 'https://api.deepseek.com',
-                    defaultModels: 'deepseek-v4-pro',
-                    defaultModel: 'deepseek-v4-pro',
-                },
-            },
-        };
+        await import('../../shared/models/web_model_catalog.js');
+        await import('../../shared/models/web_thinking_global.js');
+        await import('../../shared/config/constants_global.js');
         globalThis.chrome = {
             storage: {
                 local: {
@@ -160,7 +137,7 @@ describe('GeminiToolbarController model persistence', () => {
         controller.handleModelChange('toolbar-model-2');
 
         expect(chrome.storage.local.set).toHaveBeenCalledWith({
-            geminiToolbarModel: 'toolbar-model-2',
+            geminiToolbarWebSelectedModel: 'toolbar-model-2',
         });
         expect(chrome.storage.local.set).not.toHaveBeenCalledWith({
             geminiModel: 'toolbar-model-2',
@@ -198,6 +175,26 @@ describe('GeminiToolbarController model persistence', () => {
         });
         expect(chrome.storage.local.set).not.toHaveBeenCalledWith({
             geminiUseOfficialApi: true,
+        });
+    });
+
+    it('separates official toolbar preferences from Web and panel preferences', async () => {
+        ui.getProvider.mockReturnValue('official');
+        chrome.storage.local.get.mockResolvedValueOnce({
+            geminiToolbarProvider: 'official',
+            geminiToolbarWebSelectedModel: 'argon',
+            geminiToolbarOfficialSelectedModel: 'gemini-4-neon',
+            geminiOfficialSelectedModel: 'gemini-4-carbon',
+        });
+        const controller = new window.GeminiToolbarController();
+        await Promise.resolve();
+        expect(ui.updateModelList).toHaveBeenCalledWith(
+            expect.objectContaining({ provider: 'official' }),
+            'gemini-4-neon'
+        );
+        controller.handleModelChange('gemini-3.5-flash-lite');
+        expect(chrome.storage.local.set).toHaveBeenCalledWith({
+            geminiToolbarOfficialSelectedModel: 'gemini-3.5-flash-lite',
         });
     });
 
@@ -239,30 +236,48 @@ describe('GeminiToolbarController model persistence', () => {
         new window.GeminiToolbarController();
         await Promise.resolve();
 
+        const [keys] = chrome.storage.local.get.mock.calls[0];
+        expect(keys).toContain('geminiDeepseekBaseUrl');
+        expect(keys).toContain('geminiDeepseekModel');
+        expect(keys).toContain('geminiDeepseekSelectedModel');
+        expect(keys.some((key) => /ApiKey|WebSearch|ProviderRouting/.test(key))).toBe(false);
+
         expect(ui.updateModelList).toHaveBeenCalledWith(
             expect.objectContaining({
                 provider: 'deepseek',
-                dedicatedApiProviders: expect.objectContaining({
-                    deepseek: expect.objectContaining({
+                dedicatedApiProviders: {
+                    deepseek: {
                         model: 'deepseek-v4-pro, deepseek-chat',
                         selectedModel: 'deepseek-chat',
-                    }),
-                }),
+                    },
+                },
             }),
             'deepseek-chat'
         );
     });
 
-    it('toggles the shared Gemini Web thinking level from the toolbar button', () => {
-        ui.getSelectedModel.mockReturnValue('8c46e95b1a07cecc');
-        ui.getWebThinkingLevel.mockReturnValue('high');
+    it.each([
+        ['low', 'medium'],
+        ['medium', 'high'],
+        ['high', 'low'],
+    ])('changes toolbar thinking from %s to %s', (from, to) => {
+        ui.getSelectedModel.mockReturnValue('neon');
+        ui.getWebThinkingLevel.mockReturnValue(from);
         const controller = new window.GeminiToolbarController();
-
         controller.handleWebThinkingToggle();
+        expect(ui.setWebThinkingLevel).toHaveBeenCalledWith(to);
+        expect(chrome.storage.local.set).toHaveBeenCalledWith({ geminiWebThinkingLevel: to });
+    });
 
-        expect(ui.setWebThinkingLevel).toHaveBeenCalledWith('minimal');
-        expect(chrome.storage.local.set).toHaveBeenCalledWith({
-            geminiWebThinkingLevel: 'minimal',
+    it('does not overwrite manual thinking settings in Auto', () => {
+        ui.getSelectedModel.mockReturnValue('auto');
+        ui.getWebThinkingLevel.mockReturnValue('medium');
+        const controller = new window.GeminiToolbarController();
+        controller.handleModelChange('auto');
+        controller.handleWebThinkingToggle();
+        expect(ui.setWebThinkingLevel).not.toHaveBeenCalled();
+        expect(chrome.storage.local.set).toHaveBeenCalledExactlyOnceWith({
+            geminiToolbarWebSelectedModel: 'auto',
         });
     });
 
@@ -271,14 +286,14 @@ describe('GeminiToolbarController model persistence', () => {
         ui.getWebThinkingLevel.mockReturnValue('minimal');
         const controller = new window.GeminiToolbarController();
 
-        controller.handleModelChange('low-thinking-web-model');
+        controller.handleModelChange('carbon');
 
         expect(ui.setWebThinkingLevel).toHaveBeenCalledWith('low');
         expect(chrome.storage.local.set).toHaveBeenCalledWith({
             geminiWebThinkingLevel: 'low',
         });
         expect(chrome.storage.local.set).toHaveBeenCalledWith({
-            geminiToolbarModel: 'low-thinking-web-model',
+            geminiToolbarWebSelectedModel: 'carbon',
         });
     });
 
@@ -432,5 +447,24 @@ describe('GeminiToolbarController model persistence', () => {
         ui.show.mockClear();
         controller.handleSelection(selectionData);
         expect(ui.show).not.toHaveBeenCalled();
+    });
+
+    it('refreshes saved API defaults without changing the toolbar provider', async () => {
+        chrome.storage.local.get.mockResolvedValueOnce({
+            geminiProvider: 'web',
+            geminiToolbarProvider: 'official',
+            geminiOfficialModel:
+                'gemini-4-hydrogen, gemini-4-argon, gemini-4-carbon, gemini-3.5-flash-lite',
+            geminiToolbarModel: 'gemini-4-argon',
+        });
+        new window.GeminiToolbarController();
+        await Promise.resolve();
+        expect(ui.updateModelList).toHaveBeenCalledWith(
+            expect.objectContaining({
+                provider: 'official',
+                officialModel: expect.stringContaining('gemini-4-neon'),
+            }),
+            'gemini-4-carbon'
+        );
     });
 });

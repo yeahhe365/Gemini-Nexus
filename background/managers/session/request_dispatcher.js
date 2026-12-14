@@ -1,15 +1,14 @@
 import { sendOfficialMessage } from '../../../services/providers/official.js';
-import { sendWebMessage } from '../../../services/providers/web.js';
+import { sendWebTabMessage } from '../../../services/providers/web_tab.js';
 import { sendOpenAIMessage } from '../../../services/providers/openai_compatible.js';
 import { sendAnthropicMessage } from '../../../services/providers/anthropic.js';
-import { stripNativeContextIds } from '../../../services/providers/shared/web_auth.js';
 import {
     DEFAULT_CONTEXT_MODE,
     DEFAULT_CONTEXT_RECENT_TURNS,
     DEFAULT_OFFICIAL_MODEL,
     DEFAULT_OPENAI_MODEL,
+    parseConfiguredModels,
 } from '../../../shared/config/constants.js';
-import { normalizeWebThinkingLevelForModel } from '../../../shared/models/web_thinking.js';
 import {
     describeMessageAttachmentMarkers,
     getAttachmentDataUrls,
@@ -27,15 +26,10 @@ import {
 } from '../../../shared/settings/dedicated_providers.js';
 import { getHistory } from './history_store.js';
 import { prepareManagedContext } from './context_manager.js';
-import {
-    isRefreshableWebAuthError,
-    isUnavailableWebAuthError,
-    withProviderRetry,
-} from './error_classifier.js';
+import { withProviderRetry } from './error_classifier.js';
 import { IMAGE_EDIT_MODES as WEB_IMAGE_EDIT_MODES } from '../../../shared/config/image_edit_modes.js';
 const WEB_IMAGE_EDIT_INTENT_PATTERN =
     /\b(edit|modify|change|alter|retouch|upscale|expand|remove|replace|recolor)\b|修图|编辑|修改|改成|改为|改一下|换成|替换|变成|去掉|移除|删除|抠图|抠除|去背景|去水印|扩图|放大|重绘|生成.*图/i;
-const WEB_AUTH_RETRY_MAX_ATTEMPTS = 3;
 
 function getRequestHistory(request) {
     if (Array.isArray(request.historyOverride)) {
@@ -198,38 +192,30 @@ function assertOpenAIChatWebSearchSupported(model, baseUrl) {
     }
 }
 
-function parseConfiguredModels(rawModels) {
-    return String(rawModels || '')
-        .split(',')
-        .map((model) => model.trim())
-        .filter(Boolean);
-}
-
 function selectConfiguredModel(
-    requestedModels,
+    [requestedModel, selectedModel],
     rawConfiguredModels,
     fallbackModel = '',
     { placeholderModels = [] } = {}
 ) {
-    const requestedList = Array.isArray(requestedModels) ? requestedModels : [requestedModels];
     const fallback = String(fallbackModel || '').trim();
-    const configured = parseConfiguredModels(rawConfiguredModels);
     const placeholders = new Set(
         placeholderModels.map((model) => String(model || '').trim()).filter(Boolean)
     );
-
-    for (const requestedModel of requestedList) {
-        const requested = String(requestedModel || '').trim();
-        if (
-            requested &&
-            !placeholders.has(requested) &&
-            (configured.length === 0 || configured.includes(requested))
-        ) {
-            return requested;
-        }
+    const configured = parseConfiguredModels(rawConfiguredModels).filter(
+        (model) => !placeholders.has(model)
+    );
+    const requested = String(requestedModel || '').trim();
+    if (
+        requested &&
+        !placeholders.has(requested) &&
+        (!configured.length || configured.includes(requested))
+    ) {
+        return requested;
     }
-
-    return configured[0] || fallback;
+    // A saved choice belongs to the current provider only while it is in its model list.
+    const selected = String(selectedModel || '').trim();
+    return configured.includes(selected) ? selected : configured[0] || fallback;
 }
 
 function getSelectedDedicatedModel(request, providerSettings, provider) {
@@ -275,14 +261,6 @@ function createSuccessReply(request, response, overrides = {}) {
         status: 'success',
         ...overrides,
     };
-}
-
-function isZhLocale() {
-    try {
-        return chrome.i18n.getUILanguage().startsWith('zh');
-    } catch {
-        return false;
-    }
 }
 
 function compactWebHistoryText(text) {
@@ -344,9 +322,14 @@ export class RequestDispatcher {
     async _handleOfficialRequest(request, settings, files, onUpdate, signal) {
         if (!settings.apiKey) throw new Error('API Key is missing. Please check settings.');
 
+        const targetModel = selectConfiguredModel(
+            [request.model, settings.selectedModel],
+            settings.officialModel,
+            DEFAULT_OFFICIAL_MODEL
+        );
         const history = await resolveRequestHistory(request, files);
         const context = await prepareManagedContext(
-            request,
+            { ...request, model: targetModel },
             settings,
             history,
             signal,
@@ -362,11 +345,7 @@ export class RequestDispatcher {
                     {
                         baseUrl: settings.officialBaseUrl,
                         apiKey: settings.apiKey,
-                        model: selectConfiguredModel(
-                            request.model,
-                            settings.officialModel,
-                            DEFAULT_OFFICIAL_MODEL
-                        ),
+                        model: targetModel,
                         configuredModels: settings.officialModel,
                         officialUserParts: request.officialUserParts,
                     },
@@ -388,9 +367,12 @@ export class RequestDispatcher {
     }
 
     async _handleOpenAIRequest(request, settings, files, onUpdate, signal) {
-        const targetModel = selectConfiguredModel(request.model, settings.openaiModel, '', {
-            placeholderModels: [DEFAULT_OPENAI_MODEL],
-        });
+        const targetModel = selectConfiguredModel(
+            [request.model, settings.selectedModel],
+            settings.openaiModel,
+            '',
+            { placeholderModels: [DEFAULT_OPENAI_MODEL] }
+        );
 
         const config = {
             baseUrl: settings.openaiBaseUrl,
@@ -410,7 +392,7 @@ export class RequestDispatcher {
 
         const history = await resolveRequestHistory(request, files);
         const context = await prepareManagedContext(
-            request,
+            { ...request, model: targetModel },
             settings,
             history,
             signal,
@@ -448,7 +430,7 @@ export class RequestDispatcher {
 
         const history = await resolveRequestHistory(request, files);
         const context = await prepareManagedContext(
-            request,
+            { ...request, model: targetModel },
             settings,
             history,
             signal,
@@ -485,11 +467,12 @@ export class RequestDispatcher {
             model: targetModel,
             reasoningEffort: getDedicatedApiReasoningEffort(
                 provider,
-                providerSettings.thinkingLevel
+                providerSettings.thinkingLevel,
+                targetModel
             ),
             useResponsesApi,
             webSearch: useResponsesApi && providerSettings.webSearch === true,
-            chatPayload: createDedicatedApiChatPayload(provider, providerSettings),
+            chatPayload: createDedicatedApiChatPayload(provider, providerSettings, targetModel),
             headers: getDedicatedApiHeaders(provider),
         };
 
@@ -515,8 +498,6 @@ export class RequestDispatcher {
     }
 
     async _handleWebRequest(request, settings, files, onUpdate, signal) {
-        let attemptCount = 0;
-
         if (getRequestHistory(request)) {
             throw new Error('History editing is not supported for Gemini Web Client.');
         }
@@ -529,98 +510,17 @@ export class RequestDispatcher {
             fullText = request.systemInstruction + '\n\nQuestion: ' + fullText;
         }
         fullText = buildWebPromptWithHistory(fullText, history);
-        const configuredThinkingLevel = request.webThinkingLevel || settings.webThinkingLevel;
-        const webOptions = {};
-        if (configuredThinkingLevel) {
-            webOptions.thinkingLevel = normalizeWebThinkingLevelForModel(
-                request.model,
-                configuredThinkingLevel
-            );
-        }
-        if (request.webTemporaryChat === true || settings.webTemporaryChat === true) {
-            webOptions.temporaryChat = true;
-        }
-        const hasWebOptions = Object.keys(webOptions).length > 0;
-
-        while (attemptCount < WEB_AUTH_RETRY_MAX_ATTEMPTS) {
-            attemptCount++;
-
-            try {
-                const context = await this.auth.getOrFetchContext();
-                const requestContext = stripNativeContextIds(context);
-
-                const webMessageArgs = [
-                    fullText,
-                    requestContext,
-                    request.model,
-                    files,
-                    signal,
-                    onUpdate,
-                ];
-                if (hasWebOptions) webMessageArgs.push(webOptions);
-                const response = await sendWebMessage(...webMessageArgs);
-
-                // A mid-stream network error after partial content produces a
-                // truncated reply (response.truncated === true, newContext ===
-                // null). Do NOT treat it as success: do not advance auth
-                // context, and surface an error so the UI shows the reply was
-                // cut off and offers a retry, rather than pinning conversation
-                // continuity to the stale pre-request context.
-                if (response?.truncated) {
-                    const truncationMessage = isZhLocale()
-                        ? '回复被截断（网络错误）。请重试。'
-                        : 'The response was truncated (network error). Please retry.';
-                    throw new Error(truncationMessage);
-                }
-
-                // Success! Update auth state
-                await this.auth.updateContext(response.newContext);
-
-                return createSuccessReply(
-                    request,
-                    suppressWebImageEchoes(response, files, request),
-                    {
-                        sources: [],
-                        context: null,
-                    }
-                );
-            } catch (error) {
-                const message = error.message || '';
-                if (isUnavailableWebAuthError(message)) {
-                    throw error;
-                }
-
-                const isLoginError = isRefreshableWebAuthError(message);
-
-                const isNetworkGlitch =
-                    message.includes('No valid response found') ||
-                    message.includes('Network Error') ||
-                    message.includes('Failed to fetch') ||
-                    message.includes('Check network') ||
-                    message.includes('429');
-
-                if (
-                    (isLoginError || isNetworkGlitch) &&
-                    attemptCount < WEB_AUTH_RETRY_MAX_ATTEMPTS
-                ) {
-                    const type = isLoginError ? 'Auth' : 'Network';
-                    console.warn(
-                        `[Gemini Nexus] ${type} error (${error.message}), retrying... (Attempt ${attemptCount}/${WEB_AUTH_RETRY_MAX_ATTEMPTS})`
-                    );
-
-                    if (this.auth.accountIndices.length > 1) {
-                        await this.auth.rotateAccount();
-                    }
-                    this.auth.forceContextRefresh();
-
-                    const baseDelay = Math.pow(2, attemptCount) * 1000;
-                    const jitter = Math.random() * 1000;
-                    await new Promise((resolve) => setTimeout(resolve, baseDelay + jitter));
-                    continue;
-                }
-
-                throw error;
-            }
-        }
+        const response = await sendWebTabMessage(fullText, {
+            accountIndex: this.auth.getCurrentIndex?.() || '0',
+            model: request.model || settings.selectedModel,
+            thinkingLevel: request.webThinkingLevel || settings.webThinkingLevel,
+            temporaryChat: request.webTemporaryChat === true || settings.webTemporaryChat === true,
+            files,
+            signal,
+            onUpdate,
+        });
+        return createSuccessReply(request, suppressWebImageEchoes(response, files, request), {
+            context: null,
+        });
     }
 }

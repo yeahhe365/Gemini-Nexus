@@ -442,3 +442,43 @@ describe('ToolDispatcher run_steps routing', () => {
         expect(result).toBe('Completed 2 steps.');
     });
 });
+
+describe('cancelling browser dispatch', () => {
+    it.each(['beforeAction', 'action', 'afterAction'])(
+        'checks cancellation after %s',
+        async (phase) => {
+            let stopped = false;
+            const finish = (name) =>
+                vi.fn(async () => {
+                    stopped = phase === name;
+                    return 'done';
+                });
+            const clickElement = finish('action');
+            const hooks = {
+                beforeAction: finish('beforeAction'),
+                afterAction: finish('afterAction'),
+            };
+            const takeSnapshot = vi.fn();
+            const dispatcher = new ToolDispatcher({ clickElement }, { takeSnapshot }, null, hooks);
+            const result = await dispatcher.dispatch(
+                'click',
+                { includeSnapshot: true },
+                { isCancelled: () => stopped }
+            );
+            expect(result).toMatch(/cancelled/);
+            expect(clickElement).toHaveBeenCalledTimes(phase === 'beforeAction' ? 0 : 1);
+            expect(hooks.afterAction).toHaveBeenCalledTimes(phase === 'afterAction' ? 1 : 0);
+            expect(takeSnapshot).not.toHaveBeenCalled();
+        }
+    );
+    it('passes run cancellation to composite actions and the after hook', async () => {
+        const runSteps = vi.fn().mockResolvedValue('done');
+        const afterAction = vi.fn().mockResolvedValue('done');
+        const dispatcher = new ToolDispatcher({ runSteps }, {}, null, { afterAction });
+        const options = { isCancelled: () => false };
+        const args = { steps: [] };
+        await dispatcher.dispatch('run_steps', args, options);
+        expect(runSteps).toHaveBeenCalledWith(args, options);
+        expect(afterAction).toHaveBeenCalledWith('run_steps', args, 'done', null, options);
+    });
+});

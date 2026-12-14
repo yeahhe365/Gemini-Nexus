@@ -32,7 +32,6 @@
 
 .icon-btn:hover {
     background: var(--icon-btn-hover);
-    transform: translateY(-1px);
     box-shadow: var(--shadow-md);
     border-color: var(--icon-btn-border);
     color: var(--text-primary);
@@ -43,17 +42,11 @@
     box-shadow: var(--shadow-sm);
 }
 
-.icon-btn:focus-visible {
-    outline: none;
-    box-shadow:
-        0 0 0 2px var(--bg-body),
-        0 0 0 4px var(--border-focus);
-}
-
 .btn-primary,
 .btn-secondary {
+    min-height: 34px;
     padding: 8px 16px;
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-sm);
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
@@ -73,15 +66,15 @@
 
 .btn-primary:disabled {
     cursor: default;
-    opacity: 0.82;
+    opacity: 0.6;
 }
 
 .btn-primary:hover {
     background: var(--primary-hover);
     box-shadow: var(--shadow-sm);
-    transform: translateY(-1px);
 }
 
+.icon-btn:focus-visible,
 .btn-primary:focus-visible,
 .btn-secondary:focus-visible {
     outline: none;
@@ -99,7 +92,6 @@
 .btn-secondary:hover {
     background: var(--bg-sidebar);
     border-color: var(--primary);
-    transform: translateY(-1px);
 }
 
 .btn-secondary.btn-danger-soft {
@@ -131,4 +123,13 @@
     position: fixed;
     left: -9999px;
     top: 0;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }

@@ -172,6 +172,23 @@ describe('StandaloneSettingsBridge', () => {
         });
     });
 
+    it('preserves theme and language caches and writes context settings together', () => {
+        const bridge = new StandaloneSettingsBridge(createController());
+        const send = (action, payload) =>
+            bridge.handleWindowMessage({ source: window, data: { action, payload } });
+        send('SAVE_THEME', 'invalid');
+        send('SAVE_LANGUAGE', ' zh ');
+        send('SAVE_CONTEXT_SETTINGS', { mode: 'recent', recentTurns: 999 });
+        send('SAVE_MODEL', 'sidepanel-only');
+        expect(localStorage.getItem('geminiTheme')).toBe('system');
+        expect(localStorage.getItem('geminiLanguage')).toBe('zh');
+        expect(chrome.storage.local.set.mock.calls).toEqual([
+            [{ geminiTheme: 'system' }],
+            [{ geminiLanguage: 'zh' }],
+            [{ geminiContextMode: 'recent', geminiContextRecentTurns: 50 }],
+        ]);
+    });
+
     it('logs standalone settings save failures', async () => {
         chrome.storage.local.set.mockRejectedValueOnce(new Error('Storage quota exceeded'));
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});

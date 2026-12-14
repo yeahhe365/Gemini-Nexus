@@ -31,6 +31,24 @@ describe('ShortcutsSection', () => {
         });
     });
 
+    it.each([
+        ['Tab', false],
+        ['Tab', true],
+        ['Escape', false],
+    ])('leaves %s (shift=%s) available for keyboard navigation', (key, shiftKey) => {
+        new ShortcutsSection();
+        const input = document.getElementById('shortcut-quick-ask');
+        const event = new KeyboardEvent('keydown', {
+            key,
+            shiftKey,
+            bubbles: true,
+            cancelable: true,
+        });
+        input.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
+        expect(input.value).toBe('Alt+Q');
+    });
+
     it('records option-modified letter shortcuts by physical key', () => {
         new ShortcutsSection();
 

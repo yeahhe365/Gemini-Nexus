@@ -13,7 +13,7 @@ export class ObservationActions extends BaseActionHandler {
         this.wait = new WaitActions(connection, snapshotManager, waitHelper);
         this.dialog = new DialogActions(connection, snapshotManager, waitHelper);
         this.screenshot = new ScreenshotActions(connection, snapshotManager, waitHelper);
-        this.downloads = new DownloadActions();
+        this.downloads = new DownloadActions(connection);
     }
 
     async waitFor(args) {

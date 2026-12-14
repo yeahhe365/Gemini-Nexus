@@ -22,9 +22,7 @@ export const MAX_ATTACHMENTS_COUNT = 10;
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
 export function estimateDataUrlBytes(dataUrl) {
-    if (typeof dataUrl !== 'string') return 0;
-    const commaIndex = dataUrl.indexOf(',');
-    const payload = commaIndex >= 0 ? dataUrl.slice(commaIndex + 1) : '';
+    const payload = getDataUrlPayload(dataUrl);
     return Math.floor(payload.replace(/\s+/g, '').length * 0.75);
 }
 
@@ -37,7 +35,7 @@ export function getDataUrlMime(dataUrl) {
     return dataUrl.match(/^data:([^;,]+)[;,]/)?.[1] || null;
 }
 
-function getDataUrlPayload(dataUrl) {
+export function getDataUrlPayload(dataUrl) {
     if (typeof dataUrl !== 'string') return '';
     const commaIndex = dataUrl.indexOf(',');
     return commaIndex >= 0 ? dataUrl.slice(commaIndex + 1) : '';

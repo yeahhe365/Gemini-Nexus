@@ -40,7 +40,7 @@ describe('dedicated API provider settings', () => {
                 'zhipu'
             )
         ).toBe('glm-4.5');
-        expect(getDedicatedApiSelectedModel({}, 'anthropic')).toBe('claude-sonnet-5');
+        expect(getDedicatedApiSelectedModel({}, 'anthropic')).toBe('claude-sonnet-5-5');
     });
 
     it('creates storage updates for all dedicated providers', () => {
@@ -106,4 +106,49 @@ describe('dedicated API provider settings', () => {
             })
         ).toThrow(/valid JSON/);
     });
+
+    it.each(['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-5.6-luna'])(
+        'uses a supported minimum effort for %s',
+        (model) => {
+            expect(getDedicatedApiReasoningEffort('openai_official', 'minimal', model)).toBe('low');
+            expect(getDedicatedApiReasoningEffort('openai_official', 'medium', model)).toBe(
+                'medium'
+            );
+            expect(getDedicatedApiReasoningEffort('openai_official', 'minimal', 'gpt-5')).toBe(
+                'minimal'
+            );
+        }
+    );
+
+    it.each(['deepseek-flash', 'deepseek-v4-pro'])(
+        'uses native DeepSeek thinking settings for %s',
+        (model) => {
+            expect(getDedicatedApiReasoningEffort('deepseek', 'minimal', model)).toBeNull();
+            expect(
+                createDedicatedApiChatPayload('deepseek', { thinkingLevel: 'minimal' }, model)
+            ).toEqual({ thinking: { type: 'disabled' } });
+            expect(getDedicatedApiReasoningEffort('deepseek', 'medium', model)).toBe('high');
+            expect(getDedicatedApiReasoningEffort('deepseek', 'low', model)).toBe('low');
+        }
+    );
+
+    it.each(['glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx', 'glm-5.4'])(
+        'keeps mandatory thinking on for %s',
+        (model) => {
+            for (const [thinkingLevel, expected] of Object.entries({
+                minimal: 'low',
+                low: 'low',
+                medium: 'high',
+                high: 'max',
+            })) {
+                expect(createDedicatedApiChatPayload('zhipu', { thinkingLevel }, model)).toEqual({
+                    thinking: { type: 'enabled' },
+                    reasoning_effort: expected,
+                });
+            }
+            expect(
+                createDedicatedApiChatPayload('zhipu', { thinkingLevel: 'minimal' }, 'glm-5.2')
+            ).toEqual({ thinking: { type: 'disabled' } });
+        }
+    );
 });

@@ -1,3 +1,14 @@
+export const CANCEL_INTERVAL_MS = 100;
+
+// The control manager supplies a per-action check while a tool is running.
+export function watchActionCancellation(connection, onCancel) {
+    if (!connection?.isActionCancelled) return () => {};
+    const timer = setInterval(() => {
+        if (connection.isActionCancelled?.()) onCancel();
+    }, CANCEL_INTERVAL_MS);
+    return () => clearInterval(timer);
+}
+
 /**
  * Ensures actions wait for potential side effects (navigation) and DOM stability.
  * Enhanced logic based on the Chrome DevTools MCP action wait flow.
@@ -18,16 +29,23 @@ export class ActionWaiter {
         };
     }
 
+    _assertActive() {
+        if (this.connection.isActionCancelled?.()) throw new Error('Browser control stopped.');
+    }
+
     /**
      * Executes an action and waits for navigation/DOM stability afterwards.
      * @param {Function} actionFn - Async function performing the browser action
      */
     async execute(actionFn) {
+        this._assertActive();
         // Fallback for non-attached sessions (e.g. restricted URLs like chrome://)
         if (!this.connection.attached) {
             await actionFn();
-            // Wait a bit for potential navigation to start/process since we can't track it precisely via CDP
-            await new Promise((resolve) => setTimeout(resolve, 1000));
+            this._assertActive();
+            // Without CDP we can only allow time for navigation to start.
+            await this._waitForEvent(null, 1000);
+            this._assertActive();
             return {};
         }
 
@@ -37,23 +55,29 @@ export class ActionWaiter {
             // The action can still run if Page events are unavailable.
         }
 
+        this._assertActive();
         const initialUrl = await this._getCurrentUrl();
+        this._assertActive();
         const mainFrameId = await this._getMainFrameId();
+        this._assertActive();
         // Listen before the action so immediate transitions and fast loads are not missed.
         const navigationWatcher = this._createNavigationWatcher(mainFrameId);
         let navigationStarted = false;
 
         try {
+            this._assertActive();
             await actionFn();
+            this._assertActive();
             navigationStarted = await navigationWatcher.wait();
-        } catch (error) {
+        } finally {
             navigationWatcher.dispose();
-            console.error('Error during action execution/waiting:', error);
-            throw error;
         }
 
+        this._assertActive();
         await this.waitForStableDOM();
+        this._assertActive();
         const finalUrl = await this._getCurrentUrl();
+        this._assertActive();
 
         return {
             navigationStarted,
@@ -101,6 +125,7 @@ export class ActionWaiter {
         let navigationTimer = null;
 
         const cleanup = () => {
+            stopWatching();
             this.connection.removeListener(listener);
             if (startTimer) clearTimeout(startTimer);
             if (navigationTimer) clearTimeout(navigationTimer);
@@ -119,12 +144,10 @@ export class ActionWaiter {
         });
 
         const listener = (method, params) => {
-            if (method === 'Page.javascriptDialogOpening') {
-                finish(false);
-                return;
-            }
-
-            if (method === 'Page.navigatedWithinDocument') {
+            if (
+                method === 'Page.javascriptDialogOpening' ||
+                method === 'Page.navigatedWithinDocument'
+            ) {
                 finish(false);
                 return;
             }
@@ -176,6 +199,7 @@ export class ActionWaiter {
             }
         };
 
+        const stopWatching = watchActionCancellation(this.connection, () => finish(false));
         this.connection.addListener(listener);
         startTimer = setTimeout(() => {
             finish(false);
@@ -183,47 +207,24 @@ export class ActionWaiter {
 
         return {
             wait: () => waitPromise,
-            dispose: cleanup,
+            dispose: () => finish(false),
         };
-    }
-
-    _waitForNavigationStart() {
-        return this._waitForEvent(
-            (method, params) =>
-                method === 'Page.frameStartedNavigating' && !this._isSameDocumentNavigation(params),
-            this.timeouts.expectNavigationIn
-        );
-    }
-
-    _waitForLoadEvent() {
-        return this._waitForEvent(
-            (method) => method === 'Page.loadEventFired',
-            this.timeouts.navigation
-        );
     }
 
     _waitForEvent(matchesEvent, timeout) {
         return new Promise((resolve) => {
-            let timer = null;
-
+            const finish = (matched) => {
+                stopWatching();
+                clearTimeout(timer);
+                if (matchesEvent) this.connection.removeListener(listener);
+                resolve(matched);
+            };
             const listener = (method, params) => {
-                if (matchesEvent(method, params)) {
-                    cleanup();
-                    resolve(true);
-                }
+                if (matchesEvent(method, params)) finish(true);
             };
-
-            const cleanup = () => {
-                this.connection.removeListener(listener);
-                if (timer) clearTimeout(timer);
-            };
-
-            this.connection.addListener(listener);
-
-            timer = setTimeout(() => {
-                cleanup();
-                resolve(false);
-            }, timeout);
+            const timer = setTimeout(() => finish(false), timeout);
+            const stopWatching = watchActionCancellation(this.connection, () => finish(false));
+            if (matchesEvent) this.connection.addListener(listener);
         });
     }
 
@@ -259,9 +260,11 @@ export class ActionWaiter {
                                 timer = setTimeout(done, ${stableDomQuietWindow});
                             });
 
-                            function done() {
+                            function done(stable = true) {
+                                clearTimeout(timer);
+                                clearTimeout(deadline);
                                 observer.disconnect();
-                                resolve(true);
+                                resolve(stable);
                             }
 
                             observer.observe(document.body, {
@@ -275,10 +278,7 @@ export class ActionWaiter {
 
                             // Max safety timeout (deduct time spent waiting for body)
                             const remaining = Math.max(100, ${maxStableDomWait} - (Date.now() - startTime));
-                            setTimeout(() => {
-                                observer.disconnect();
-                                resolve(false);
-                            }, remaining);
+                            const deadline = setTimeout(() => done(false), remaining);
                         });
                     })()
                 `,

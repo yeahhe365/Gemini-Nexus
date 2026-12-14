@@ -2,6 +2,9 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatController } from './chat.js';
+import { ChatTemplate } from './templates/chat.js';
+import { FooterTemplate } from './templates/footer.js';
+import { bindToolButtonEvents } from '../boot/tool_button_events.js';
 
 vi.mock('../render/clipboard.js', () => ({
     copyToClipboard: vi.fn(),
@@ -99,6 +102,8 @@ describe('ChatController send enablement', () => {
         controller.setLoading(true);
         expect(sendBtn.disabled).toBe(false);
         expect(sendBtn.classList.contains('generating')).toBe(true);
+        expect(sendBtn.getAttribute('aria-label')).toBe('stopGenerating');
+        expect(sendBtn.getAttribute('aria-disabled')).toBe('false');
 
         controller.setLoading(false);
         expect(sendBtn.classList.contains('generating')).toBe(false);
@@ -175,5 +180,61 @@ describe('ChatController streaming scroll following', () => {
 
         expect(cleanup).toHaveBeenCalledTimes(1);
         expect(historyDiv.innerHTML).toBe('');
+    });
+});
+
+describe('welcome actions', () => {
+    beforeEach(() => {
+        document.body.innerHTML = ChatTemplate + FooterTemplate;
+        new ChatController({
+            historyDiv: document.getElementById('chat-history'),
+            inputFn: document.getElementById('prompt'),
+            sendBtn: document.getElementById('send'),
+        });
+    });
+
+    it('focuses the draft without switching off a tool that is already in use', () => {
+        const prompt = document.getElementById('prompt');
+        prompt.value = 'keep my draft';
+        const action = vi.fn();
+        const button = document.getElementById('browser-control-btn');
+        button.setAttribute('aria-pressed', 'true');
+        button.addEventListener('click', action);
+        document.getElementById('send').addEventListener('click', action);
+        document.querySelector('[data-empty-action="browser-control"]').click();
+        expect(action).not.toHaveBeenCalled();
+        expect(prompt.value).toBe('keep my draft');
+        expect(document.activeElement).toBe(prompt);
+    });
+
+    it('opens the existing file picker when no webpage is available', () => {
+        const click = vi
+            .spyOn(document.getElementById('image-input'), 'click')
+            .mockImplementation(() => {});
+        document.querySelector('[data-empty-action="upload"]').click();
+        expect(click).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the screenshot menu open and supports keyboard navigation and dismissal', () => {
+        bindToolButtonEvents({}, {});
+        const menu = document.getElementById('capture-menu');
+        const trigger = document.getElementById('capture-menu-btn');
+        const press = (key) =>
+            document.activeElement.dispatchEvent(
+                new KeyboardEvent('keydown', { key, bubbles: true })
+            );
+        document.querySelector('[data-empty-action="capture"]').click();
+        expect(menu.hidden).toBe(false);
+        expect(document.activeElement.id).toBe('ocr-btn');
+        press('ArrowUp');
+        expect(document.activeElement.id).toBe('screen-capture-btn');
+        press('ArrowUp');
+        expect(document.activeElement.id).toBe('snip-btn');
+        press('Home');
+        expect(document.activeElement.id).toBe('ocr-btn');
+        press('Escape');
+        expect(menu.hidden).toBe(true);
+        expect(document.activeElement).toBe(trigger);
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
     });
 });

@@ -38,7 +38,7 @@ describe('i18n translations', () => {
             '模式：已选择。已暴露工具：1/2。'
         );
         expect(t('copyCode')).toBe('复制代码');
-        expect(t('screenCapture')).toBe('屏幕截图');
+        expect(t('screenCapture')).toBe('截取屏幕或窗口');
         expect(t('toolStatusRunning').replace('{name}', 'browser')).toBe('正在使用 browser...');
     });
 

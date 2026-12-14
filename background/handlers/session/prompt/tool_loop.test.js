@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendRawMessages, appendUserMessage } from '../../../managers/history_manager.js';
+import {
+    appendAiMessageIfDisplayable,
+    appendRawMessages,
+    appendUserMessage,
+} from '../../../managers/history_manager.js';
 import {
     buildNarrationNudgePrompt,
+    executePendingToolResult,
+    updateBrowserControlFunctionResponses,
     injectBrowserControlSnapshot,
     looksLikeUnexecutedBrowserActionPlan,
     persistToolOutputMessages,
@@ -14,6 +20,22 @@ vi.mock('../../../managers/history_manager.js', () => ({
 }));
 
 describe('looksLikeUnexecutedBrowserActionPlan', () => {
+    it.each(['我将点击页面右上角的保存按钮。', '我先填写。', '接下来点击保存。'])(
+        'recognizes short Chinese intent %s',
+        (text) => {
+            expect(looksLikeUnexecutedBrowserActionPlan(text)).toBe(true);
+        }
+    );
+
+    it.each([
+        '我已点击保存。',
+        '我现在看到下载按钮。',
+        '页面现在显示了下载按钮。',
+        '我将文件下载到了本地，任务已完成。',
+    ])('does not retry status reports %s', (text) => {
+        expect(looksLikeUnexecutedBrowserActionPlan(text)).toBe(false);
+    });
+
     it('detects Chinese narration that plans a fill without tool JSON', () => {
         const text =
             '语言下拉菜单的最新 UID 为 `13_147`。现在，我将在这个下拉菜单中选择“简体中文”。\n' +
@@ -98,8 +120,9 @@ describe('browser-control tool loop handling', () => {
     it('injects a recovery snapshot for UID-resolution failures', async () => {
         const controlManager = {
             getSnapshot: vi.fn(() => Promise.resolve('uid=9_1 RootWebArea "Home"')),
-            getTargetTabId: vi.fn(() => null),
+            getTargetTabId: vi.fn(() => 10),
         };
+        globalThis.chrome = { tabs: { get: vi.fn(async () => ({ url: 'https://home.test/' })) } };
 
         const output = await injectBrowserControlSnapshot({
             toolResult: {
@@ -119,6 +142,89 @@ describe('browser-control tool loop handling', () => {
         expect(output).toContain('not found in current snapshot');
         expect(output).toContain('Updated Page Accessibility Tree');
         expect(output).toContain('uid=9_1');
+    });
+
+    it.each(['plain reply', '{"tool":"run_steps","args":{"steps":[{"tool":"click","args":{}}'])(
+        'skips non-executable text: %s',
+        async (text) => {
+            const executeCommand = vi.fn();
+            const { toolResult } = await executePendingToolResult({
+                result: { text },
+                request: { enableBrowserControl: true },
+                toolExecutor: { executeCommand },
+            });
+            expect(toolResult).toBeNull();
+            expect(executeCommand).not.toHaveBeenCalled();
+        }
+    );
+
+    it('stops before executing a text command when cancelled during the history write', async () => {
+        const executeCommand = vi.fn();
+        let cancelled = false;
+        appendAiMessageIfDisplayable.mockImplementationOnce(async () => {
+            cancelled = true;
+        });
+        const { toolResult } = await executePendingToolResult({
+            result: { text: 'Opening the list. {"tool":"list_pages","args":{}}' },
+            request: { enableBrowserControl: true, sessionId: 'example' },
+            toolExecutor: { executeCommand },
+            options: { isCancelled: () => cancelled },
+        });
+        expect(cancelled).toBe(true);
+        expect(toolResult).toBeNull();
+        expect(executeCommand).not.toHaveBeenCalled();
+    });
+
+    it('only updates the final browser result when a native batch repeats a tool', async () => {
+        const results = ['one', 'two'].map((id) => ({
+            id,
+            toolName: 'click',
+            source: 'browser_control',
+            output: id,
+        }));
+        results.push({
+            id: 'three',
+            toolName: 'external',
+            source: 'mcp_remote',
+            output: 'external result',
+        });
+        const options = { controlEpoch: 2, isCancelled: () => false };
+        const executeFunctionCalls = vi.fn().mockResolvedValue(results);
+        const calls = [{ name: 'click' }, { name: 'click' }, { name: 'external' }];
+        const request = { enableBrowserControl: true, enableMcpTools: true };
+        const { toolResult } = await executePendingToolResult({
+            result: { functionCalls: calls },
+            request,
+            loopCount: 0,
+            toolExecutor: { executeFunctionCalls },
+            options,
+        });
+        expect(executeFunctionCalls).toHaveBeenCalledWith(calls, request, options);
+        expect(toolResult.outputForModel).toBe('two');
+        const updated = updateBrowserControlFunctionResponses(toolResult, 'two plus snapshot');
+        expect(
+            updated.officialResponseParts.map((p) => p.functionResponse.response.output)
+        ).toEqual(['one', 'two plus snapshot', 'external result']);
+    });
+
+    it('discards a snapshot if the tab changes during capture', async () => {
+        globalThis.chrome = { tabs: { get: vi.fn(async () => ({ url: 'https://first.test/' })) } };
+        let id = 1;
+        const manager = {
+            getTargetTabId: () => id,
+            getSnapshot: vi.fn(async () => {
+                id = 2;
+                return 'other tab';
+            }),
+        };
+        const output = await injectBrowserControlSnapshot({
+            toolResult: { source: 'browser_control', toolName: 'click' },
+            outputForModel: 'done',
+            request: { enableBrowserControl: true },
+            controlManager: manager,
+        });
+        expect(manager.getSnapshot).toHaveBeenCalledTimes(1);
+        expect(output).toBe('done');
     });
 
     it('persists native function responses and UI tool output with the same batch id', async () => {

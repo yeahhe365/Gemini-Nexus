@@ -4,9 +4,6 @@
         /* Shared Resets */
         button { font-family: inherit; }
 
-        .view { display: flex; flex-direction: column; gap: 12px; }
-        .view.hidden { display: none; }
-
         /*
          * Content-widget design tokens.
          * Scoped to the three widget roots so host pages are untouched.
@@ -15,60 +12,56 @@
          */
         .toolbar, .ask-window, .image-btn {
             --gnx-bg: #ffffff;
-            --gnx-fg: #1f1f1f;
-            --gnx-fg-muted: #444746;
-            --gnx-fg-subtle: #5e5e5e;
-            --gnx-border: #e1e3e1;
-            --gnx-border-strong: #dadce0;
-            --gnx-surface: #f0f4f9;
-            --gnx-surface-hover: #e9eef6;
+            --gnx-fg: #1d2030;
+            --gnx-fg-muted: #454a60;
+            --gnx-fg-subtle: #656a80;
+            --gnx-border: #e1e3ec;
+            --gnx-border-strong: #d4d6e3;
+            --gnx-surface: #f6f7fa;
+            --gnx-surface-hover: #edeff5;
             --gnx-hover: rgba(0, 0, 0, 0.06);
-            --gnx-primary: #0b57d0;
-            --gnx-primary-hover: #0842a0;
-            --gnx-on-primary: #ffffff;
-            --gnx-primary-ring: rgba(11, 87, 208, 0.14);
-            --gnx-chip-bg: #e8f0fe;
-            --gnx-chip-bg-hover: #d2e3fc;
+            --gnx-primary: #554bc9;
+            --gnx-primary-ring: rgba(85, 75, 201, 0.14);
+            --gnx-chip-bg: #edecff;
+            --gnx-chip-bg-hover: #dfddff;
             --gnx-menu-bg: #ffffff;
             --gnx-toolbar-bg: #ffffff;
             --gnx-toolbar-border: rgba(0, 0, 0, 0.08);
-            --gnx-toolbar-fg: #444746;
-            --gnx-toolbar-fg-hover: #1f1f1f;
+            --gnx-toolbar-fg: #454a60;
+            --gnx-toolbar-fg-hover: #1d2030;
             --gnx-code-bg: #f4f6f8;
-            --gnx-code-header: #e1e3e1;
+            --gnx-code-header: #e1e3ec;
             --gnx-inline-code-bg: rgba(0, 0, 0, 0.05);
-            --gnx-link: #0b57d0;
+            --gnx-link: #554bc9;
             --gnx-error: #d93025;
-            --gnx-shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.16);
-            --gnx-shadow-toolbar: 0 6px 20px rgba(0, 0, 0, 0.14);
+            --gnx-shadow-panel: 0 4px 12px rgb(29 33 61 / 6%), 0 14px 42px rgb(29 33 61 / 10%);
+            --gnx-shadow-toolbar: 0 2px 5px rgb(29 33 61 / 4%), 0 8px 28px rgb(29 33 61 / 9%);
         }
 
         @media (prefers-color-scheme: dark) {
             .toolbar, .ask-window, .image-btn {
-                --gnx-bg: #1e1f20;
-                --gnx-fg: #e3e3e3;
-                --gnx-fg-muted: #c4c7c5;
-                --gnx-fg-subtle: #9aa0a6;
-                --gnx-border: #3c4043;
-                --gnx-border-strong: #3c4043;
-                --gnx-surface: #2d2e2f;
-                --gnx-surface-hover: #3c3d3f;
+                --gnx-bg: #1d1e27;
+                --gnx-fg: #f2f3fa;
+                --gnx-fg-muted: #c8cadb;
+                --gnx-fg-subtle: #a3a6bc;
+                --gnx-border: #343644;
+                --gnx-border-strong: #343644;
+                --gnx-surface: #242630;
+                --gnx-surface-hover: #30323f;
                 --gnx-hover: rgba(255, 255, 255, 0.1);
-                --gnx-primary: #a8c7fa;
-                --gnx-primary-hover: #c2dafc;
-                --gnx-on-primary: #062e6f;
-                --gnx-primary-ring: rgba(168, 199, 250, 0.22);
-                --gnx-chip-bg: color-mix(in srgb, #a8c7fa 18%, #1e1f20);
-                --gnx-chip-bg-hover: color-mix(in srgb, #a8c7fa 28%, #1e1f20);
-                --gnx-menu-bg: #2a2b2c;
-                --gnx-toolbar-bg: #1e1f20;
+                --gnx-primary: #ada7ff;
+                --gnx-primary-ring: rgba(173, 167, 255, 0.22);
+                --gnx-chip-bg: color-mix(in srgb, #ada7ff 18%, #1d1e27);
+                --gnx-chip-bg-hover: color-mix(in srgb, #ada7ff 28%, #1d1e27);
+                --gnx-menu-bg: #242631;
+                --gnx-toolbar-bg: #1d1e27;
                 --gnx-toolbar-border: rgba(255, 255, 255, 0.08);
-                --gnx-toolbar-fg: #c4c7c5;
-                --gnx-toolbar-fg-hover: #e3e3e3;
-                --gnx-code-bg: #28292a;
-                --gnx-code-header: #333537;
+                --gnx-toolbar-fg: #c8cadb;
+                --gnx-toolbar-fg-hover: #f2f3fa;
+                --gnx-code-bg: #191a22;
+                --gnx-code-header: #30323f;
                 --gnx-inline-code-bg: rgba(255, 255, 255, 0.08);
-                --gnx-link: #a8c7fa;
+                --gnx-link: #ada7ff;
                 --gnx-error: #f2b8b5;
                 --gnx-shadow-panel: 0 10px 30px rgba(0, 0, 0, 0.5);
                 --gnx-shadow-toolbar: 0 8px 24px rgba(0, 0, 0, 0.45);

@@ -360,7 +360,11 @@ describe('BrowserControlManager native tab group indicator', () => {
         const result = await manager.execute({ name: 'list_pages', args: {} });
 
         expect(result).toBe('0: Extensions (chrome://extensions/)');
-        expect(manager.dispatcher.dispatch).toHaveBeenCalledWith('list_pages', {});
+        expect(manager.dispatcher.dispatch).toHaveBeenCalledWith(
+            'list_pages',
+            {},
+            { isCancelled: expect.any(Function) }
+        );
     });
 
     it('keeps the intended target on the connection when locking without debugger attachment', () => {
@@ -428,7 +432,7 @@ describe('BrowserControlManager native tab group indicator', () => {
 
         const snapshot = await manager.getSnapshot();
 
-        expect(attach).toHaveBeenCalledWith(77);
+        expect(attach).toHaveBeenCalledWith(77, expect.any(Function));
         expect(snapshot).toBe('new snapshot');
     });
 
@@ -525,5 +529,231 @@ describe('BrowserControlManager native tab group indicator', () => {
         manager.suspendCleanup();
 
         expect(chrome.debugger.detach).toHaveBeenCalledWith({ tabId: 99 }, expect.any(Function));
+    });
+});
+
+describe('BrowserControlManager target and task lifetime', () => {
+    const allTabs = [
+        { id: 42, title: 'Alpha', url: 'https://alpha.test/', active: true, windowId: 1 },
+        { id: 77, title: 'Bravo', url: 'https://bravo.test/', active: false, windowId: 1 },
+    ];
+    let manager;
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        setupChrome();
+        chrome.tabs.query.mockResolvedValue(allTabs);
+        chrome.tabs.get.mockImplementation(async (id) => allTabs.find((tab) => tab.id === id));
+        chrome.tabs.group = vi.fn(async () => 9);
+        chrome.tabs.ungroup = vi.fn(async () => {});
+        manager = new BrowserControlManager();
+        manager.snapshotManager.takeSnapshot = vi.fn(
+            async () => `snapshot ${manager.connection.currentTabId}`
+        );
+        await manager.enableControl();
+    });
+
+    it('retains the selected tab and group across the old debugger detach and subsequent snapshots', async () => {
+        const epoch = manager.getControlEpoch();
+        expect(await manager.execute({ name: 'select_page', args: { index: 1 } })).toContain(
+            'Bravo'
+        );
+        for (let i = 0; i < 2; i++) {
+            expect(await manager.execute({ name: 'take_snapshot', args: {} })).toBe('snapshot 77');
+            expect(manager.getTargetTabId()).toBe(77);
+            expect(manager.connection.targetTabId).toBe(77);
+            expect(manager.getControlledGroupId()).toBe(9);
+            expect(manager.isControlEpochCurrent(epoch)).toBe(true);
+        }
+        expect(chrome.tabs.ungroup).not.toHaveBeenCalled();
+    });
+
+    it('preserves the task when the tool closes its own tab and picks the successor', async () => {
+        const epoch = manager.getControlEpoch();
+        chrome.tabs.remove = vi.fn(async (id) => {
+            chrome.debugger.onDetach.addListener.mock.calls[0][0]({ tabId: id }, 'target_closed');
+            chrome.tabs.onRemoved.addListener.mock.calls[0][0](id);
+        });
+        expect(await manager.execute({ name: 'close_page', args: { index: 0 } })).toContain(
+            'Selected page: Bravo'
+        );
+        expect(await manager.getSnapshot()).toBe('snapshot 77');
+        expect(manager.isControlEpochCurrent(epoch)).toBe(true);
+        expect(manager.getControlledGroupId()).toBe(9);
+    });
+
+    it('does not reacquire the active tab after the last controlled page is closed', async () => {
+        const epoch = manager.getControlEpoch();
+        chrome.tabs.query.mockResolvedValue([allTabs[0]]);
+        chrome.tabs.remove = vi.fn(async (id) =>
+            chrome.tabs.onRemoved.addListener.mock.calls[0][0](id)
+        );
+        expect(await manager.execute({ name: 'close_page', args: { index: 0 } })).toContain(
+            'No controlled pages remain'
+        );
+        expect(await manager.getSnapshot()).toBeNull();
+        expect(await manager.execute({ name: 'new_page', args: {} })).toMatch(/^Error/);
+        expect(chrome.tabs.create).not.toHaveBeenCalled();
+        expect(manager.isControlEpochCurrent(epoch)).toBe(true);
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+            expect.objectContaining({ tab: null, closedByTool: true })
+        );
+        await manager.enableControl();
+        expect(manager.isControlEpochCurrent(epoch)).toBe(false);
+        expect(
+            await manager.execute({ name: 'new_page', args: {} }, { controlEpoch: epoch })
+        ).toMatch(/^Error/);
+        expect(chrome.tabs.create).not.toHaveBeenCalled();
+    });
+
+    it('discards opener snapshots on a failed automatic target refresh', async () => {
+        manager.snapshotManager.takeSnapshot.mockResolvedValue('Error: page changed');
+        const output = await manager._refreshSnapshotAfterTabSwitch(
+            'Done.\n\n## Latest page snapshot\nOld tree',
+            'run_steps'
+        );
+        expect(output).toBe('Done.');
+    });
+
+    it.each(['detach', 'remove', 'stop'])(
+        'rejects model replies after %s even after an explicit restart',
+        async (reason) => {
+            const controlEpoch = manager.getControlEpoch();
+            manager.setOwnerSidePanelTabId(101);
+            manager.setOwnerSidePanelTabId(null);
+            if (reason === 'stop') await manager.disableControl();
+            if (reason === 'remove') chrome.tabs.onRemoved.addListener.mock.calls[0][0](42);
+            if (reason === 'detach')
+                chrome.debugger.onDetach.addListener.mock.calls[0][0](
+                    { tabId: 42 },
+                    'canceled_by_user'
+                );
+            expect(manager.isControlEpochCurrent(controlEpoch)).toBe(false);
+            expect(manager.ownerSidePanelTabId).toBeNull();
+            expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+                expect.objectContaining({ action: 'TAB_LOCKED', tabId: 101, tab: null })
+            );
+            expect(await manager.getSnapshot()).toBeNull();
+            expect(await manager.execute({ name: 'new_page', args: {} })).toMatch(/^Error/);
+            expect(await manager.enableControl()).toBe(true);
+            expect(await manager.execute({ name: 'new_page', args: {} }, { controlEpoch })).toMatch(
+                /^Error/
+            );
+            expect(await manager.getSnapshot({ controlEpoch })).toBeNull();
+            expect(chrome.tabs.create).not.toHaveBeenCalled();
+            expect(await manager.getSnapshot()).toBe('snapshot 42');
+        }
+    );
+
+    it('requires explicit activation before a stopped session can acquire a target', async () => {
+        await manager.disableControl();
+        const stopped = manager.getControlEpoch();
+        manager.setTargetTab(77);
+        expect(manager.getTargetTabId()).toBeNull();
+        expect(manager.connection.targetTabId).toBeNull();
+        expect(manager.isControlEpochCurrent(stopped)).toBe(false);
+        expect(await manager.enableControl()).toBe(true);
+        expect(manager.getTargetTabId()).toBe(42);
+        expect(manager.isControlEpochCurrent(stopped)).toBe(false);
+    });
+
+    it('cancels the old task when the user manually selects a different tab', async () => {
+        const controlEpoch = manager.getControlEpoch();
+        manager.setTargetTab(77);
+        expect(
+            await manager.execute({ name: 'take_snapshot', args: {} }, { controlEpoch })
+        ).toMatch(/^Error/);
+        expect(await manager.getSnapshot()).toBe('snapshot 77');
+    });
+
+    it('cancels pending work and queued actions before they can claim a new tab', async () => {
+        let resolve;
+        const action = vi.spyOn(manager.dispatcher, 'dispatch').mockImplementationOnce(
+            () =>
+                new Promise((r) => {
+                    resolve = r;
+                })
+        );
+        const first = manager.execute({ name: 'new_page', args: {} });
+        const second = manager.execute({ name: 'take_snapshot', args: {} });
+        await vi.waitFor(() => expect(action).toHaveBeenCalledOnce());
+        expect(manager.connection.isActionCancelled()).toBe(false);
+        await manager.disableControl();
+        await manager.enableControl();
+        expect(manager.connection.isActionCancelled()).toBe(true);
+        resolve({ output: 'stale response', _meta: { switchTabId: 77 } });
+        await expect(first).resolves.toMatch(/^Error/);
+        await expect(second).resolves.toMatch(/^Error/);
+        expect(manager.connection.isActionCancelled).toBeNull();
+        expect(manager.getTargetTabId()).toBe(42);
+        expect(action).toHaveBeenCalledOnce();
+    });
+
+    it('does not attach a new debugger when stopped before tab lookup resolves', async () => {
+        await manager.disableControl();
+        chrome.debugger.attach.mockClear();
+        const pending = manager.enableControl();
+        await manager.disableControl();
+        expect(await pending).toBe(false);
+        expect(manager.getTargetTabId()).toBeNull();
+        expect(chrome.debugger.attach).not.toHaveBeenCalled();
+    });
+
+    it('disposes Chrome attachment if the user stops while its callback is pending', async () => {
+        await manager.disableControl();
+        let done;
+        chrome.debugger.attach.mockImplementationOnce((target, version, cb) => {
+            done = cb;
+        });
+        const pending = manager.enableControl();
+        await vi.waitFor(() => expect(done).toBeDefined());
+        const stopped = manager.disableControl();
+        done();
+        await stopped;
+        expect(await pending).toBe(false);
+        expect(manager.connection.currentTabId).toBeNull();
+        expect(manager.connection.attached).toBe(false);
+        expect(manager.controlGroupId).toBeNull();
+        expect(manager.getTargetTabId()).toBeNull();
+    });
+
+    it('preserves images and switching metadata from run_steps', async () => {
+        vi.spyOn(manager.dispatcher, 'dispatch').mockResolvedValueOnce({
+            output: 'step finished',
+            images: ['png'],
+            _meta: { switchTabId: 77 },
+        });
+        expect(await manager.execute({ name: 'run_steps', args: {} })).toEqual({
+            text: 'step finished',
+            images: ['png'],
+        });
+        expect(manager.getTargetTabId()).toBe(77);
+    });
+
+    it('ignores delayed startup storage after a newer stop and persists an empty lock', async () => {
+        let restore;
+        chrome.storage = {
+            session: {
+                get: vi.fn((keys, cb) => {
+                    restore = cb;
+                }),
+                set: vi.fn(async () => {}),
+            },
+        };
+        const starting = new BrowserControlManager();
+        await starting.disableControl();
+        restore({
+            geminiControlState: { lockedTabId: 42, controlGroupId: 9, ownerSidePanelTabId: 101 },
+        });
+        expect(starting.getTargetTabId()).toBeNull();
+        expect(starting.getControlledGroupId()).toBeNull();
+        expect(chrome.storage.session.set).toHaveBeenLastCalledWith({
+            geminiControlState: {
+                lockedTabId: null,
+                controlWindowId: null,
+                controlGroupId: null,
+                controlGroupTabId: null,
+                ownerSidePanelTabId: null,
+            },
+        });
     });
 });

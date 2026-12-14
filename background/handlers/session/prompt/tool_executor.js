@@ -1,4 +1,3 @@
-import { parseToolCommand } from '../../../../shared/text/tool_call_text.js';
 import { ToolDispatcher } from '../../../control/dispatcher.js';
 
 export class ToolExecutor {
@@ -8,14 +7,7 @@ export class ToolExecutor {
         this.invocationCounter = 0;
     }
 
-    async executeIfPresent(text, request, onUpdate) {
-        const toolCommand = parseToolCommand(text);
-        if (!toolCommand) return null;
-
-        return this.executeCommand(toolCommand, request, text || '');
-    }
-
-    async executeFunctionCalls(functionCalls, request) {
+    async executeFunctionCalls(functionCalls, request, options = {}) {
         const calls = Array.isArray(functionCalls) ? functionCalls : [];
         const validCalls = calls.filter(
             (call) => call && typeof call.name === 'string' && call.name.trim()
@@ -23,50 +15,57 @@ export class ToolExecutor {
         const results = [];
 
         for (const [index, call] of validCalls.entries()) {
-            results.push(
-                await this.executeCommand(
-                    {
-                        name: call.name,
-                        args: call.args || {},
-                        id: call.id || null,
-                    },
-                    request,
-                    this.formatFunctionCallText(call),
-                    {
-                        callIndex: index + 1,
-                        callCount: validCalls.length,
-                    }
-                )
+            const result = await this.executeCommand(
+                {
+                    name: call.name,
+                    args: call.args || {},
+                    id: call.id || null,
+                },
+                request,
+                this.formatFunctionCallText(call),
+                {
+                    ...options,
+                    callIndex: index + 1,
+                    callCount: validCalls.length,
+                }
             );
+            if (!result) break;
+            results.push(result);
         }
 
         return results;
     }
 
     async executeCommand(toolCommand, request, toolCallText = '', callMeta = {}) {
+        const { controlEpoch, isCancelled } = callMeta;
+        const cancelled = () =>
+            isCancelled?.() === true ||
+            (request.enableBrowserControl === true &&
+                controlEpoch != null &&
+                this.controlManager?.isControlEpochCurrent?.(controlEpoch) === false);
+        if (cancelled()) return null;
         const toolName = toolCommand.name;
         const callIndex = Number.isFinite(callMeta.callIndex) ? callMeta.callIndex : null;
         const callCount = Number.isFinite(callMeta.callCount) ? callMeta.callCount : null;
         const invocationId = this.createToolInvocationId(toolCommand);
         const statusKey = this.createToolStatusKey(request, toolName, invocationId);
         const startedAt = Date.now();
+        const invocation = { statusKey, toolName, callIndex, callCount, startedAt };
         this.sendToolStatus(request, {
-            statusKey,
-            toolName,
-            status: 'running',
+            ...invocation,
             toolCallText,
-            callIndex,
-            callCount,
+            status: 'running',
             text: `Starting ${toolName}...`,
-            startedAt,
         });
 
         let output = '';
         let files = null;
         let source = 'unknown';
         let status = 'completed';
+        let finished = false;
 
         try {
+            if (cancelled()) return null;
             if (ToolDispatcher.isLocalTool(toolName) && request.enableBrowserControl === true) {
                 if (!this.controlManager) {
                     throw new Error('Browser control is unavailable.');
@@ -79,34 +78,28 @@ export class ToolExecutor {
                         args: toolCommand.args || {},
                     },
                     {
+                        controlEpoch,
+                        isCancelled,
                         onProgress: (progress) => {
+                            if (finished || cancelled()) return;
                             const progressText =
                                 typeof progress?.text === 'string' ? progress.text.trim() : '';
                             if (!progressText) return;
                             this.sendToolStatus(request, {
-                                statusKey,
-                                toolName,
-                                status: 'running',
+                                ...invocation,
                                 toolCallText,
-                                callIndex,
-                                callCount,
+                                status: 'running',
                                 text: progressText,
                                 phase: progress?.phase || '',
-                                startedAt,
                             });
                         },
                     }
                 );
 
-                if (execResult && typeof execResult === 'object' && execResult.image) {
+                if (cancelled()) return null;
+                if (execResult?.image || Array.isArray(execResult?.images)) {
                     output = execResult.text;
-                    files = [
-                        {
-                            base64: execResult.image,
-                            type: 'image/png',
-                            name: 'screenshot.png',
-                        },
-                    ];
+                    files = screenshotFiles(execResult, callIndex, callCount);
                 } else {
                     output = execResult;
                 }
@@ -144,6 +137,7 @@ export class ToolExecutor {
                 } else if (isMultiServer) {
                     // Multi-server but plain tool name - try to find it in any server
                     const allTools = await this.mcpManager.listAllActiveTools(servers);
+                    if (cancelled()) return null;
                     const matchingTools = allTools.filter((tool) => tool.name === toolName);
 
                     if (matchingTools.length === 0) {
@@ -211,38 +205,33 @@ export class ToolExecutor {
         } catch (error) {
             output = `Error executing tool: ${error.message}`;
             status = 'failed';
+        } finally {
+            finished = true;
         }
 
+        if (cancelled()) return null;
         const completedAt = Date.now();
         const durationMs = Math.max(0, completedAt - startedAt);
 
         this.sendToolStatus(request, {
-            statusKey,
-            toolName,
-            status,
+            ...invocation,
             toolCallText,
-            callIndex,
-            callCount,
+            status,
             text: status === 'failed' ? output : '',
-            startedAt,
             completedAt,
             durationMs,
         });
 
         return {
             id: toolCommand.id || null,
-            toolName,
+            ...invocation,
             args: toolCommand.args || {},
             output,
             files,
             source,
             status,
-            statusKey,
-            startedAt,
             completedAt,
             durationMs,
-            callIndex,
-            callCount,
         };
     }
 
@@ -317,6 +306,22 @@ export class ToolExecutor {
             })
             .catch(() => {});
     }
+}
+
+function screenshotFiles(result, callIndex, callCount) {
+    const images =
+        Array.isArray(result.images) && result.images.length ? result.images : [result.image];
+    const frames = images.filter((image) => typeof image === 'string' && image.trim());
+    if (!frames.length) return null;
+    const stem = callCount > 1 ? `screenshot-${callIndex}` : 'screenshot';
+    return frames.map((image, index) => {
+        const data = image.trim();
+        return {
+            base64: /^data:image\/png;base64,/i.test(data) ? data : `data:image/png;base64,${data}`,
+            type: 'image/png',
+            name: frames.length > 1 ? `${stem}-${index + 1}.png` : `${stem}.png`,
+        };
+    });
 }
 
 function isPlainObject(value) {

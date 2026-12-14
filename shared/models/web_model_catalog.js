@@ -1,18 +1,50 @@
 (function () {
-    // Web model hashes verified against the live Gemini Web mode picker and the
-    // otAQ7b mode roster (2026-11-13), then replayed against StreamGenerate.
-    // Labels follow the model names shown in the Gemini Web picker.
-    const DEFAULT_WEB_MODEL = '56fdd199312815e2';
-
+    // These are local picker keys, independent of both API IDs and past Web identifiers.
+    // https://support.google.com/gemini/answer/18648722?hl=en (2026-12-14)
+    const DEFAULT_WEB_MODEL = 'auto';
     const WEB_MODEL_OPTIONS = Object.freeze(
         [
-            { value: '56fdd199312815e2', label: '4 Hydrogen' },
-            { value: '8c46e95b1a07cecc', label: '3.5 Flash-Lite' },
-            { value: 'e6fa609c3fa255c0', label: '3.1 Pro' },
-            { value: 'argon', label: '4 Argon' },
+            { value: 'auto', label: 'Auto' },
+            { value: 'hydrogen', label: '4 Hydrogen' },
+            { value: 'neon', label: '4 Neon' },
+            { value: 'carbon', label: '4 Carbon' },
         ].map((option) => Object.freeze(option))
     );
 
+    // Upgrade saved preferences only. Do not infer access or reuse a different model on failure.
+    const SAVED_SELECTIONS = new Map([
+        ['56fdd199312815e2', 'hydrogen'],
+        ['gemini-3.8-flash', 'hydrogen'],
+        ['gemini-3.7-flash', 'hydrogen'],
+        ['8c46e95b1a07cecc', 'auto'],
+        ['cf41b0e0dd7d53e5', 'auto'],
+        ['gemini-3.5-flash-lite', 'auto'],
+        ['e6fa609c3fa255c0', 'auto'],
+        ['gemini-3.1-pro', 'auto'],
+        ['gemini-3-pro', 'auto'],
+        ['gemini-3.1-pro-preview', 'auto'],
+        ['95a4c0abcba24364', 'neon'],
+        ['argon', 'neon'],
+        ['gemini-4', 'neon'],
+        ['gemini-4-argon', 'neon'],
+        ['4-argon', 'neon'],
+    ]);
+    for (const { value } of WEB_MODEL_OPTIONS) {
+        SAVED_SELECTIONS.set(value, value);
+        if (value !== DEFAULT_WEB_MODEL) {
+            SAVED_SELECTIONS.set(`gemini-4-${value}`, value);
+            SAVED_SELECTIONS.set(`4-${value}`, value);
+        }
+    }
+    function normalizeWebModel(model) {
+        const name = String(model || '').trim() || DEFAULT_WEB_MODEL;
+        return SAVED_SELECTIONS.get(name.toLowerCase()) ?? name;
+    }
+    function getSupportedWebModelValues() {
+        return WEB_MODEL_OPTIONS.map(({ value }) => value);
+    }
+
+    // Legacy metadata is kept separate from the interactive picker.
     const LEGACY_WEB_MODEL_ALIASES = Object.freeze({
         // Gemini 4 Hydrogen is the default and shares the old Flash hash.
         'gemini-4-hydrogen': '56fdd199312815e2',
@@ -69,8 +101,8 @@
         }),
     });
 
-    function normalizeWebModel(model) {
-        const normalized = String(model || DEFAULT_WEB_MODEL).trim();
+    function legacyModel(model) {
+        const normalized = String(model || '').trim();
         return LEGACY_WEB_MODEL_ALIASES[normalized] || normalized;
     }
 
@@ -85,12 +117,12 @@
     }
 
     function getWebModelHeaderConfig(model) {
-        const normalized = normalizeWebModel(model);
+        const normalized = legacyModel(model);
         const config = WEB_MODEL_HEADER_CONFIGS[normalized];
         return config ? { ...config } : null;
     }
 
-    function getSupportedWebModelValues() {
+    function getLegacyWebModelValues() {
         return Object.keys(WEB_MODEL_HEADER_CONFIGS);
     }
 
@@ -99,6 +131,7 @@
         createWebModelOptions,
         createWebModelOptionMarkup,
         getSupportedWebModelValues,
+        getLegacyWebModelValues,
         getWebModelHeaderConfig,
         normalizeWebModel,
     });

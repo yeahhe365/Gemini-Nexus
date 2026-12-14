@@ -49,6 +49,40 @@ describe('SettingsController', () => {
         `;
     });
 
+    it('keeps keyboard focus inside the dialog without enabling controls hidden before it opened', () => {
+        const settings = new SettingsController();
+        const trigger = document.getElementById('settings-btn');
+        const panel = document.createElement('nav');
+        panel.inert = true;
+        document.body.prepend(panel);
+        trigger.focus();
+        settings.open();
+        expect(trigger.inert).toBe(true);
+        expect(document.activeElement.id).toBe('settings-tab-connection');
+        settings.close();
+        expect(panel.inert).toBe(true);
+        expect(trigger.inert).toBe(false);
+        expect(document.activeElement).toBe(trigger);
+    });
+
+    it('reflects the saved theme preference in both header and settings controls', () => {
+        document.body.insertAdjacentHTML(
+            'afterbegin',
+            '<div class="theme-switch"><button data-appearance="system"></button><button data-appearance="dark"></button></div>'
+        );
+        const settings = new SettingsController();
+        const active = () =>
+            document.querySelector('.theme-switch [aria-pressed="true"]').dataset.appearance;
+        settings.updateTheme('dark');
+        expect(active()).toBe('dark');
+        const select = document.getElementById('theme-select');
+        expect(select.value).toBe('dark');
+        select.value = 'system';
+        select.dispatchEvent(new Event('change'));
+        expect(active()).toBe('system');
+        expect(document.documentElement.dataset.theme).toBe('light');
+    });
+
     it('does not open the sidepanel settings modal when the sidebar settings button is clicked', () => {
         new SettingsController();
 
@@ -56,6 +90,49 @@ describe('SettingsController', () => {
 
         expect(document.getElementById('settings-modal').classList.contains('visible')).toBe(false);
     });
+
+    it.each([
+        [false, 'vertical', 'ArrowUp', 'ArrowDown'],
+        [true, 'horizontal', 'ArrowLeft', 'ArrowRight'],
+    ])(
+        'navigates the %s compact settings layout with one tab stop',
+        (compact, orientation, previous, next) => {
+            window.matchMedia.mockImplementation(() => ({
+                matches: compact,
+                addEventListener: vi.fn(),
+            }));
+            new SettingsController();
+            const tablist = document.querySelector('[role="tablist"]');
+            const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+            const body = document.querySelector('.settings-body');
+            expect(tablist.getAttribute('aria-orientation')).toBe(orientation);
+            tabs[0].focus();
+            const press = (key, target) => {
+                document.activeElement.dispatchEvent(
+                    new KeyboardEvent('keydown', { key, bubbles: true })
+                );
+                expect(document.activeElement).toBe(target);
+                expect(tabs.filter((tab) => tab.tabIndex === 0)).toEqual([target]);
+                expect(tablist.querySelector('[aria-selected="true"]')).toBe(target);
+                expect(document.querySelector('.settings-section.active').dataset.section).toBe(
+                    target.dataset.tab
+                );
+                expect(document.getElementById('settings-tab-title').dataset.i18n).toBe(
+                    target.querySelector('.tab-label').dataset.i18n
+                );
+            };
+            press(previous, tabs.at(-1));
+            press(next, tabs[0]);
+            press(next, tabs[1]);
+            body.scrollTop = 200;
+            press('End', tabs.at(-1));
+            expect(body.scrollTop).toBe(0);
+            press('Home', tabs[0]);
+            tabs[3].click();
+            expect(tabs[3].tabIndex).toBe(0);
+            expect(tabs[0].tabIndex).toBe(-1);
+        }
+    );
 
     it('cleans account indices before saving and reflects the saved value in the form', async () => {
         const { saveAccountIndicesToStorage } = await import('../../../shared/messaging/index.js');
@@ -110,6 +187,14 @@ describe('SettingsController', () => {
         }
     });
 
+    it('restores the save action when closing during confirmation', () => {
+        const controller = new SettingsController();
+        controller.view.showSaveFeedback();
+        controller.close();
+        expect(document.getElementById('settings-save-status').hidden).toBe(true);
+        expect(document.getElementById('save-shortcuts').disabled).toBe(false);
+    });
+
     it('cleans custom selection tools before saving and reflects the saved list', async () => {
         const { saveCustomSelectionToolsToStorage } =
             await import('../../../shared/messaging/index.js');
@@ -157,5 +242,37 @@ describe('SettingsController', () => {
         expect(document.getElementById('shortcut-browser-control').value).toBe('Alt+Shift+B');
         expect(document.getElementById('shortcut-ocr-capture').value).toBe('Alt+O');
         expect(document.getElementById('shortcut-snip-capture').value).toBe('Alt+S');
+    });
+
+    it('previews another source without writing, cancels cleanly, and only persists on save', async () => {
+        const { saveConnectionSettingsToStorage } =
+            await import('../../../shared/messaging/index.js');
+        const controller = new SettingsController();
+        const target = { provider: 'official', model: 'gemini-4-neon', label: 'Gemini 4 Neon' };
+        controller.updateConnectionSettings({
+            provider: 'web',
+            officialModel: 'private-a, private-b',
+        });
+        controller.open(target);
+        const notice = document.getElementById('model-review');
+        const ids = document.getElementById('official-model');
+        expect(notice.hidden).toBe(false);
+        expect(ids.value).toBe('private-a, private-b, gemini-4-neon');
+        expect(controller.connectionData.provider).toBe('web');
+        document.getElementById('official-model-undo').click();
+        expect(notice.hidden).toBe(true);
+        controller.close();
+        controller.open();
+        expect(ids.value).toBe('private-a, private-b');
+        expect(notice.hidden).toBe(true);
+        controller.close();
+        controller.open(target);
+        expect(saveConnectionSettingsToStorage).not.toHaveBeenCalled();
+        document.getElementById('save-shortcuts').click();
+        expect(saveConnectionSettingsToStorage).toHaveBeenCalledWith(
+            expect.objectContaining({ provider: 'official', officialSelectedModel: target.model })
+        );
+        expect(notice.hidden).toBe(true);
+        controller.close();
     });
 });

@@ -1,7 +1,8 @@
 // @ts-check
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { CONTENT_SCRIPT_ORDER, YOUTUBE_SCRIPT_ORDER } from './content-script-order.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -10,7 +11,19 @@ const rootDir = path.resolve(__dirname, '..');
 const artifactsDir = path.join(rootDir, 'artifacts');
 const packageDir = path.join(artifactsDir, 'chrome-extension');
 
-const localDependencyAssets = [
+const htmlPages = ['sidepanel/index.html', 'sandbox/index.html', 'settings/index.html'];
+const unchangedAssets = [
+    'logo.png',
+    'assets/icons',
+    'assets/cursors',
+    'content/cursor',
+    'vendor/gemini-watermark-remover',
+];
+const staticAssets = [
+    ...['assets', 'sidepanel/preload.js', ...htmlPages].map((target) => ({
+        source: `dist/${target}`,
+        target,
+    })),
     {
         source: 'node_modules/katex/dist/katex.min.css',
         target: 'vendor/katex/katex.min.css',
@@ -29,47 +42,64 @@ const localDependencyAssets = [
     },
 ];
 
-const requiredPaths = [
-    'manifest.json',
-    'logo.png',
-    'assets/icons',
-    'assets/cursors',
-    'content/cursor',
-    'background',
-    'shared',
-    'services',
-    'dist/assets',
-    'dist/sidepanel/index.html',
-    'dist/sidepanel/preload.js',
-    'dist/sandbox/index.html',
-    'dist/settings/index.html',
-    'vendor/gemini-watermark-remover',
-];
-const directoryCopiedRuntimePrefixes = ['vendor/gemini-watermark-remover/'];
-
 /**
  * @param {string} relativePath
  * @returns {boolean}
  */
 export function shouldExcludeFromPackage(relativePath) {
-    const normalized = relativePath.split(path.sep).join('/');
-    const basename = path.basename(normalized);
-    return basename.endsWith('.test.js') || basename.endsWith('.test.ts');
+    const basename = path.basename(relativePath);
+    return (
+        basename === '.DS_Store' || basename.endsWith('.test.js') || basename.endsWith('.test.ts')
+    );
 }
 
 /**
- * @param {{ content_scripts?: Array<Record<string, unknown> & { js?: string[] }> } & Record<string, unknown>} manifest
+ * The MV3 module worker loads relative ES modules directly. Vite and the
+ * content bundles already include the shared modules used only by the UI.
+ * @param {string} entry
+ * @param {string} [root]
  */
+export async function collectServiceWorkerModules(entry, root = rootDir) {
+    const files = new Set([path.posix.normalize(entry)]);
+    // The iterator visits newly added paths and skips shared or cyclic imports.
+    for (const file of files) {
+        if (
+            path.isAbsolute(file) ||
+            file.startsWith('../') ||
+            file.includes('\\') ||
+            shouldExcludeFromPackage(file)
+        ) {
+            throw new Error(`Invalid service worker module path: ${file}`);
+        }
+        const source = await readFile(path.join(root, file), 'utf8');
+        for (const { fileName } of ts.preProcessFile(source).importedFiles) {
+            if (!/^\.\.?\//.test(fileName)) {
+                throw new Error(`Expected a relative import in ${file}: ${fileName}`);
+            }
+            files.add(path.posix.join(path.posix.dirname(file), fileName));
+        }
+    }
+    return [...files];
+}
+
+/** @typedef {{ world?: string, all_frames?: boolean, js?: string[] }} ContentScript */
+
+/** @param {ContentScript} entry */
+function isUnbundledContentScript(entry) {
+    return (
+        entry.world === 'MAIN' ||
+        entry.all_frames === true ||
+        entry.js?.includes('content/gemini_watermark_bridge.js')
+    );
+}
+
+/** @param {{ content_scripts?: ContentScript[] }} manifest */
 export function createPackagedManifest(manifest) {
     let hasWrittenContentBundleEntry = false;
     const contentScripts = [];
 
     for (const entry of manifest.content_scripts ?? []) {
-        if (
-            entry.world === 'MAIN' ||
-            entry.all_frames === true ||
-            entry.js?.includes('content/gemini_watermark_bridge.js')
-        ) {
+        if (isUnbundledContentScript(entry)) {
             contentScripts.push(entry);
             continue;
         }
@@ -107,25 +137,18 @@ export function formatContentBundle(segments) {
 }
 
 /**
- * @param {{ content_scripts?: Array<{ world?: string, all_frames?: boolean, js?: string[] }> }} manifest
+ * @param {{ content_scripts?: ContentScript[] }} manifest
  * @returns {string[]}
  */
 export function getUnbundledContentScriptFiles(manifest) {
     return [
         ...new Set(
             (manifest.content_scripts ?? [])
-                .filter(
-                    (entry) =>
-                        entry.world === 'MAIN' ||
-                        entry.all_frames === true ||
-                        entry.js?.includes('content/gemini_watermark_bridge.js')
-                )
+                .filter(isUnbundledContentScript)
                 .flatMap((entry) => entry.js ?? [])
                 .filter(
                     (relativePath) =>
-                        !directoryCopiedRuntimePrefixes.some((prefix) =>
-                            relativePath.startsWith(prefix)
-                        )
+                        !unchangedAssets.some((asset) => relativePath.startsWith(`${asset}/`))
                 )
         ),
     ];
@@ -208,8 +231,7 @@ export async function findMissingPackagedAssetReferences(packageRoot, htmlRelati
 }
 
 async function rewritePackagedHtmlAssetPaths() {
-    const htmlRelativePaths = ['sidepanel/index.html', 'sandbox/index.html', 'settings/index.html'];
-    for (const htmlRelativePath of htmlRelativePaths) {
+    for (const htmlRelativePath of htmlPages) {
         const absolutePath = path.join(packageDir, htmlRelativePath);
         const original = await readFile(absolutePath, 'utf8');
         const rewritten = rewriteHtmlAssetPathsToRelative(original, htmlRelativePath);
@@ -222,11 +244,7 @@ async function rewritePackagedHtmlAssetPaths() {
 async function ensurePackagedHtmlAssetReferences() {
     await rewritePackagedHtmlAssetPaths();
 
-    const missingReferences = await findMissingPackagedAssetReferences(packageDir, [
-        'sidepanel/index.html',
-        'sandbox/index.html',
-        'settings/index.html',
-    ]);
+    const missingReferences = await findMissingPackagedAssetReferences(packageDir, htmlPages);
 
     if (missingReferences.length > 0) {
         throw new Error(
@@ -260,26 +278,8 @@ async function copyIntoPackage(sourceRelativePath, targetRelativePath = sourceRe
     await mkdir(path.dirname(target), { recursive: true });
     await cp(source, target, {
         recursive: true,
-        filter: (sourcePath) => {
-            const relativePath = path.relative(rootDir, sourcePath);
-            return !shouldExcludeFromPackage(relativePath);
-        },
+        filter: (sourcePath) => !shouldExcludeFromPackage(sourcePath),
     });
-}
-
-async function copyLocalDependencyAssets() {
-    await Promise.all(
-        localDependencyAssets.map((asset) => copyIntoPackage(asset.source, asset.target))
-    );
-}
-
-async function writePackagedManifest() {
-    const manifest = JSON.parse(await readFile(path.join(rootDir, 'manifest.json'), 'utf8'));
-    await writeFile(
-        path.join(packageDir, 'manifest.json'),
-        JSON.stringify(createPackagedManifest(manifest), null, 2) + '\n',
-        'utf8'
-    );
 }
 
 /**
@@ -300,72 +300,34 @@ async function writeContentBundle(scriptOrder, targetRelativePath) {
     await writeFile(target, formatContentBundle(segments), 'utf8');
 }
 
-async function copyUnbundledContentScripts() {
-    /** @type {{ content_scripts?: Array<{ world?: string, all_frames?: boolean, js?: string[] }> }} */
-    const manifest = JSON.parse(await readFile(path.join(rootDir, 'manifest.json'), 'utf8'));
-    const files = getUnbundledContentScriptFiles(manifest);
-
-    await Promise.all(files.map((relativePath) => copyIntoPackage(relativePath)));
-}
-
-/**
- * @param {string} directory
- */
-async function removeJunkFiles(directory) {
-    const entries = await readdir(directory, { withFileTypes: true });
-
-    await Promise.all(
-        entries.map(async (entry) => {
-            const fullPath = path.join(directory, entry.name);
-
-            if (entry.isDirectory()) {
-                await removeJunkFiles(fullPath);
-                return;
-            }
-
-            if (entry.name === '.DS_Store') {
-                await rm(fullPath, { force: true });
-            }
-        })
-    );
-}
-
 async function main() {
-    for (const relativePath of requiredPaths) {
-        await ensureExists(relativePath);
-    }
-    for (const relativePath of CONTENT_SCRIPT_ORDER) {
-        await ensureExists(relativePath);
-    }
-    for (const asset of localDependencyAssets) {
-        await ensureExists(asset.source);
-    }
+    const manifest = JSON.parse(await readFile(path.join(rootDir, 'manifest.json'), 'utf8'));
+    const workerModules = await collectServiceWorkerModules(manifest.background.service_worker);
+    const unbundled = [...unchangedAssets, ...getUnbundledContentScriptFiles(manifest)];
+    const inputs = [
+        ...staticAssets.map(({ source }) => source),
+        ...unbundled,
+        ...CONTENT_SCRIPT_ORDER,
+        ...YOUTUBE_SCRIPT_ORDER,
+    ];
+    await Promise.all(inputs.map(ensureExists));
 
     await rm(packageDir, { recursive: true, force: true });
     await mkdir(packageDir, { recursive: true });
 
     await Promise.all([
-        writePackagedManifest(),
-        copyIntoPackage('logo.png'),
-        copyIntoPackage('assets/icons'),
-        copyIntoPackage('assets/cursors'),
-        copyIntoPackage('background'),
+        writeFile(
+            path.join(packageDir, 'manifest.json'),
+            JSON.stringify(createPackagedManifest(manifest), null, 2) + '\n',
+            'utf8'
+        ),
+        ...staticAssets.map(({ source, target }) => copyIntoPackage(source, target)),
+        ...workerModules.map((file) => copyIntoPackage(file)),
+        ...unbundled.map((file) => copyIntoPackage(file)),
         writeContentBundle(CONTENT_SCRIPT_ORDER, 'content/index.js'),
         writeContentBundle(YOUTUBE_SCRIPT_ORDER, 'content/youtube_summary_bundle.js'),
-        copyUnbundledContentScripts(),
-        copyIntoPackage('content/cursor'),
-        copyIntoPackage('shared'),
-        copyIntoPackage('services'),
-        copyIntoPackage('vendor/gemini-watermark-remover'),
-        copyLocalDependencyAssets(),
-        copyIntoPackage('dist/assets', 'assets'),
-        copyIntoPackage('dist/sidepanel/index.html', 'sidepanel/index.html'),
-        copyIntoPackage('dist/sidepanel/preload.js', 'sidepanel/preload.js'),
-        copyIntoPackage('dist/sandbox/index.html', 'sandbox/index.html'),
-        copyIntoPackage('dist/settings/index.html', 'settings/index.html'),
     ]);
 
-    await removeJunkFiles(packageDir);
     await ensurePackagedHtmlAssetReferences();
 
     const packageJson = JSON.parse(await readFile(path.join(rootDir, 'package.json'), 'utf8'));

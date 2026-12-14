@@ -1,8 +1,3 @@
-import {
-    DEFAULT_CONTEXT_MODE,
-    normalizeContextRecentTurns,
-} from '../../shared/config/constants.js';
-import { createConnectionStorageUpdate } from '../../shared/settings/connection.js';
 import { getDedicatedApiStorageKeys } from '../../shared/settings/dedicated_providers.js';
 import {
     mergeSessionSaveWithCurrent,
@@ -30,6 +25,8 @@ function getModelSaveKey(payload) {
     if (payload && typeof payload === 'object') {
         const dedicatedKeys = getDedicatedApiStorageKeys(payload.provider);
         if (dedicatedKeys) return dedicatedKeys.selectedModel;
+        if (payload.provider === 'web') return 'geminiWebSelectedModel';
+        if (payload.provider === 'official') return 'geminiOfficialSelectedModel';
         return payload.provider === 'openai' ? 'geminiOpenaiSelectedModel' : 'geminiModel';
     }
 
@@ -158,33 +155,6 @@ export class MessageBridge {
 
     saveSidePanelSessionBinding(payload) {
         saveSidePanelSessionBinding(payload);
-    }
-
-    saveContextSettings(payload) {
-        const storageUpdate = {
-            geminiContextMode: payload?.mode === 'recent' ? 'recent' : DEFAULT_CONTEXT_MODE,
-            geminiContextRecentTurns: normalizeContextRecentTurns(payload?.recentTurns),
-        };
-        if (typeof this.state.saveMany === 'function') {
-            this.state.saveMany(storageUpdate);
-            return;
-        }
-
-        for (const [key, value] of Object.entries(storageUpdate)) {
-            this.state.save(key, value);
-        }
-    }
-
-    saveConnectionSettings(payload) {
-        const storageUpdate = createConnectionStorageUpdate(payload);
-        if (typeof this.state.saveMany === 'function') {
-            this.state.saveMany(storageUpdate);
-            return;
-        }
-
-        for (const [key, value] of Object.entries(storageUpdate)) {
-            this.state.save(key, value);
-        }
     }
 
     importHistoryData(payload) {

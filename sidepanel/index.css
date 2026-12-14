@@ -1,7 +1,7 @@
 body {
     margin: 0;
     padding: 0;
-    height: 100vh;
+    height: 100dvh;
     overflow: hidden;
     background: #ffffff;
     font-family:
@@ -56,8 +56,8 @@ iframe.loaded {
 }
 
 .sk-header {
-    height: 56px;
-    border-bottom: 1px solid #e1e3e1;
+    height: 52px;
+    border-bottom: 1px solid #e4e4ea;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -68,7 +68,7 @@ iframe.loaded {
     width: 24px;
     height: 24px;
     border-radius: 50%;
-    background: #f0f4f9;
+    background: #f7f7f9;
 }
 
 .sk-content {
@@ -76,8 +76,8 @@ iframe.loaded {
 }
 
 .sk-footer {
-    height: 100px;
-    padding: 0 20px 24px 20px;
+    height: 124px;
+    padding: 0 12px 12px;
     display: flex;
     align-items: flex-end;
     justify-content: center;
@@ -85,26 +85,27 @@ iframe.loaded {
 
 .sk-input {
     width: 100%;
-    height: 56px;
-    border-radius: 26px;
-    background: #f0f4f9;
+    max-width: 45rem;
+    height: 96px;
+    border-radius: 20px;
+    background: #f7f7f9;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
 }
 
 html[data-theme='dark'] body,
 html[data-theme='dark'] #skeleton {
-    background: #131314;
+    background: #151518;
 }
 
 html[data-theme='dark'] .sk-header {
-    border-bottom-color: #3c4043;
+    border-bottom-color: #38383f;
 }
 
 html[data-theme='dark'] .sk-icon {
-    background: #333537;
+    background: #303036;
 }
 
 html[data-theme='dark'] .sk-input {
-    background: #1e1f20;
+    background: #232329;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
 }

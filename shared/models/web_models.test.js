@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     DEFAULT_WEB_MODEL,
+    normalizeWebModel,
     createWebModelOptionMarkup,
     createWebModelOptions,
     getSupportedWebModelValues,
@@ -8,40 +9,37 @@ import {
 } from './web_models.js';
 
 describe('web model metadata', () => {
-    it('lists current chat models with stable values', () => {
-        expect(DEFAULT_WEB_MODEL).toBe('56fdd199312815e2');
-
-        expect(createWebModelOptions()).toEqual([
-            { value: '56fdd199312815e2', label: '4 Hydrogen' },
-            { value: '8c46e95b1a07cecc', label: '3.5 Flash-Lite' },
-            { value: 'e6fa609c3fa255c0', label: '3.1 Pro' },
-            { value: 'argon', label: '4 Argon' },
-        ]);
+    const expected = [
+        { value: 'auto', label: 'Auto' },
+        { value: 'hydrogen', label: '4 Hydrogen' },
+        { value: 'neon', label: '4 Neon' },
+        { value: 'carbon', label: '4 Carbon' },
+    ];
+    it('lists all four current web choices and defaults to Auto', () => {
+        expect(DEFAULT_WEB_MODEL).toBe('auto');
+        expect(createWebModelOptions()).toEqual(expected);
+        expect(getSupportedWebModelValues()).toEqual(expected.map(({ value }) => value));
+        expect(createWebModelOptionMarkup()).toBe(
+            expected
+                .map(({ value, label }) => `<option value="${value}">${label}</option>`)
+                .join('')
+        );
     });
-
-    it('renders option markup from the same shared model list', () => {
-        const markup = createWebModelOptionMarkup();
-
-        expect(markup).toContain('<option value="56fdd199312815e2">4 Hydrogen</option>');
-        expect(markup).toContain('<option value="8c46e95b1a07cecc">3.5 Flash-Lite</option>');
-        expect(markup).toContain('<option value="e6fa609c3fa255c0">3.1 Pro</option>');
-        expect(markup).toContain('<option value="argon">4 Argon</option>');
-        expect(markup).not.toContain('cf41b0e0dd7d53e5');
-        expect(markup).not.toContain('95a4c0abcba24364');
-        expect(markup).not.toContain('3.8 Flash');
-        expect(markup).not.toContain('gemini-3.1-flash-image-preview');
-        expect(markup).not.toContain('gemini-3-pro-image-preview-11-2025');
+    it.each([
+        ['', 'auto'],
+        ['4-neon', 'neon'],
+        ['gemini-4-carbon', 'carbon'],
+        ['gemini-4-hydrogen', 'hydrogen'],
+        ['argon', 'neon'],
+        ['95a4c0abcba24364', 'neon'],
+        ['gemini-3.1-pro', 'auto'],
+        ['8c46e95b1a07cecc', 'auto'],
+        ['56fdd199312815e2', 'hydrogen'],
+        ['custom-api', 'custom-api'],
+    ])('migrates the stored Web preference %s', (saved, expectedValue) => {
+        expect(normalizeWebModel(saved)).toBe(expectedValue);
+        expect(normalizeWebModel(expectedValue)).toBe(expectedValue);
     });
-
-    it('keeps the header config list aligned with the visible options', () => {
-        expect(getSupportedWebModelValues()).toEqual([
-            '56fdd199312815e2',
-            '8c46e95b1a07cecc',
-            'e6fa609c3fa255c0',
-            'argon',
-        ]);
-    });
-
     it('does not support removed image-preview models through header lookup', () => {
         expect(getWebModelHeaderConfig('gemini-3.1-flash-image-preview')).toBeNull();
         expect(getWebModelHeaderConfig('gemini-3-pro-image-preview-11-2025')).toBeNull();

@@ -45,10 +45,14 @@
         const providerConfig = getDedicatedProviderConfig(provider);
         const providerSettings = settings.dedicatedApiProviders?.[provider] || {};
         const fallback = providerConfig?.defaultModel || '';
-        return createCustomModelOptions(providerSettings.model || providerConfig?.defaultModels, {
-            value: fallback,
-            label: fallback || getStrings().customModel || 'Custom Model',
-        });
+        return createCustomModelOptions(
+            providerSettings.model || providerConfig?.defaultModels,
+            {
+                value: fallback,
+                label: fallback || getStrings().customModel || 'Custom Model',
+            },
+            provider
+        );
     }
 
     function getWebThinking() {
@@ -66,6 +70,8 @@
                 ? strings.toolbarThinkingMinimalFastTitle || 'Thinking: Minimal (Fast Mode)'
                 : strings.toolbarThinkingLowFastTitle || 'Thinking: Low (Fast Mode)';
         }
+        if (level === 'medium')
+            return strings.toolbarThinkingMediumTitle || 'Thinking: Medium (Balanced Mode)';
         return strings.toolbarThinkingHighTitle || 'Thinking: High (Deep Mode)';
     }
 
@@ -96,20 +102,25 @@
         button.title = getThinkingToggleTitle(level, fastLevel);
         button.setAttribute(
             'aria-label',
-            getStrings().toolbarThinkingToggleAria || 'Toggle thinking level'
+            `${button.title} · ${getStrings().toolbarThinkingToggleAria || 'Toggle thinking level'}`
         );
-        button.setAttribute('aria-pressed', isFast ? 'true' : 'false');
+        button.removeAttribute('aria-pressed');
+        const icon = button.querySelector('svg');
+        if (icon) {
+            icon.setAttribute('fill', level === 'medium' ? 'currentColor' : 'none');
+            icon.setAttribute('fill-opacity', level === 'medium' ? '0.4' : '1');
+        }
         return true;
     }
 
-    function createCustomModelOptions(rawModels, fallbackOption) {
-        const modelIds = String(rawModels || '')
-            .split(',')
-            .map((modelId) => modelId.trim())
-            .filter(Boolean);
+    function createCustomModelOptions(rawModels, fallbackOption, provider) {
+        const modelIds = getConfig().parseConfiguredModels(rawModels);
 
         if (modelIds.length === 0) return [fallbackOption];
-        return modelIds.map((modelId) => ({ value: modelId, label: modelId }));
+        return modelIds.map((value) => ({
+            value,
+            label: getConfig().getApiModelLabel?.(provider, value) || value,
+        }));
     }
 
     class ToolbarUI {
@@ -472,12 +483,6 @@
             return this.provider;
         }
 
-        setSelectedModel(model) {
-            if (this.view) {
-                this.view.setSelectedModel(model);
-            }
-        }
-
         updateModelList(settings, currentModel) {
             const provider = settings.provider || (settings.useOfficialApi ? 'official' : 'web');
             this.provider = provider;
@@ -489,10 +494,14 @@
 
             if (provider === 'official') {
                 const defaultOfficialModel = getDefaultOfficialModel();
-                options = createCustomModelOptions(settings.officialModel, {
-                    value: defaultOfficialModel,
-                    label: defaultOfficialModel,
-                });
+                options = createCustomModelOptions(
+                    settings.officialModel || getConfig().DEFAULT_OFFICIAL_MODELS,
+                    {
+                        value: defaultOfficialModel,
+                        label: defaultOfficialModel,
+                    },
+                    provider
+                );
             } else if (provider === 'openai') {
                 options = createCustomModelOptions(settings.openaiModel, {
                     value: getDefaultOpenAIModel(),
@@ -534,10 +543,8 @@
             );
         }
 
-        setGrammarMode(enabled, sourceElement = null, selectionRange = null) {
-            if (this.grammarManager) {
-                this.grammarManager.setMode(enabled, sourceElement, selectionRange);
-            }
+        setGrammarMode(enabled) {
+            this.grammarManager?.setMode(enabled);
         }
 
         resetGrammarMode() {
@@ -550,12 +557,6 @@
             if (this.grammarManager) {
                 this.grammarManager.toggleButtons(show);
             }
-        }
-
-        getSourceInfo() {
-            return this.grammarManager
-                ? this.grammarManager.getSourceInfo()
-                : { element: null, range: null };
         }
 
         showGrammarButton(show) {

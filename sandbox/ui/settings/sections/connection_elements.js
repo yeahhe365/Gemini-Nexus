@@ -12,6 +12,7 @@ export function queryConnectionElements(getElement = getSettingsElement) {
         officialBaseUrl: getElement(DOM_IDS.OFFICIAL_BASE_URL),
         apiKeyInput: getElement(DOM_IDS.OFFICIAL_API_KEY),
         officialModel: getElement(DOM_IDS.OFFICIAL_MODEL),
+        officialAddPresets: getElement(DOM_IDS.OFFICIAL_ADD_PRESETS),
         thinkingLevelSelect: getElement(DOM_IDS.OFFICIAL_THINKING_LEVEL),
         officialWebSearchEnabled: getElement(DOM_IDS.OFFICIAL_WEB_SEARCH),
 
@@ -27,6 +28,7 @@ export function queryConnectionElements(getElement = getSettingsElement) {
         dedicatedApiBaseUrl: getElement(DOM_IDS.DEDICATED_API_BASE_URL),
         dedicatedApiKey: getElement(DOM_IDS.DEDICATED_API_API_KEY),
         dedicatedApiModel: getElement(DOM_IDS.DEDICATED_API_MODEL),
+        dedicatedApiAddPresets: getElement(DOM_IDS.DEDICATED_API_ADD_PRESETS),
         dedicatedApiRefreshModels: getElement(DOM_IDS.DEDICATED_API_REFRESH_MODELS),
         dedicatedApiModelListStatus: getElement(DOM_IDS.DEDICATED_API_MODEL_LIST_STATUS),
         dedicatedApiThinkingLevel: getElement(DOM_IDS.DEDICATED_API_THINKING_LEVEL),

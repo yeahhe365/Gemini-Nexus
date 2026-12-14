@@ -3,26 +3,11 @@ import {
     DEFAULT_CONTEXT_RECENT_TURNS,
     DEFAULT_SIDE_PANEL_SCOPE,
     normalizeShortcutDefaults,
-    normalizeContextRecentTurns,
 } from '../shared/config/constants.js';
 import { getRuntimeLastError } from '../shared/logging/runtime_error.js';
-import {
-    createConnectionSettingsPayload,
-    createConnectionStorageUpdate,
-} from '../shared/settings/connection.js';
-import {
-    CUSTOM_SELECTION_TOOLS_STORAGE_KEY,
-    normalizeCustomSelectionTools,
-} from '../shared/settings/selection_tools.js';
-import {
-    normalizeAccountIndicesSetting,
-    normalizeBlacklistSetting,
-    normalizeLanguageSetting,
-    normalizeSidebarBehaviorSetting,
-    normalizeSidePanelScopeSetting,
-    normalizeThemeSetting,
-    normalizeToggleEnabled,
-} from '../shared/settings/save_normalize.js';
+import { createConnectionSettingsPayload } from '../shared/settings/connection.js';
+import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../shared/settings/selection_tools.js';
+import { createSettingsStorageUpdate } from '../shared/settings/save_normalize.js';
 import {
     HISTORY_STORAGE_KEYS,
     SETTINGS_STORAGE_KEYS,
@@ -87,13 +72,6 @@ function setLocalStorageDataAsync(storageUpdate) {
             reject(error);
         }
     });
-}
-
-function normalizeContextSettings(payload) {
-    return {
-        mode: payload?.mode === 'recent' ? 'recent' : DEFAULT_CONTEXT_MODE,
-        recentTurns: normalizeContextRecentTurns(payload?.recentTurns),
-    };
 }
 
 export class StandaloneSettingsBridge {
@@ -166,79 +144,17 @@ export class StandaloneSettingsBridge {
         }
 
         const { action, payload } = event.data || {};
+        const update = createSettingsStorageUpdate(action, payload);
+        if (update) {
+            if (action === 'SAVE_THEME') localStorage.setItem('geminiTheme', update.geminiTheme);
+            if (action === 'SAVE_LANGUAGE')
+                localStorage.setItem('geminiLanguage', update.geminiLanguage);
+            setLocalStorageData(update);
+            return;
+        }
         switch (action) {
             case 'FORWARD_TO_BACKGROUND':
                 this.forwardToBackground(payload);
-                return;
-            case 'SAVE_SHORTCUTS':
-                setLocalStorageData({ geminiShortcuts: normalizeShortcutDefaults(payload) });
-                return;
-            case 'SAVE_THEME': {
-                const theme = normalizeThemeSetting(payload);
-                localStorage.setItem('geminiTheme', theme);
-                setLocalStorageData({ geminiTheme: theme });
-                return;
-            }
-            case 'SAVE_LANGUAGE': {
-                const language = normalizeLanguageSetting(payload);
-                localStorage.setItem('geminiLanguage', language);
-                setLocalStorageData({ geminiLanguage: language });
-                return;
-            }
-            case 'SAVE_TEXT_SELECTION':
-                setLocalStorageData({
-                    geminiTextSelectionEnabled: normalizeToggleEnabled(payload),
-                });
-                return;
-            case 'SAVE_TEXT_SELECTION_BLACKLIST':
-                setLocalStorageData({
-                    geminiTextSelectionBlacklist: normalizeBlacklistSetting(payload),
-                });
-                return;
-            case 'SAVE_CUSTOM_SELECTION_TOOLS':
-                setLocalStorageData({
-                    [CUSTOM_SELECTION_TOOLS_STORAGE_KEY]: normalizeCustomSelectionTools(payload),
-                });
-                return;
-            case 'SAVE_IMAGE_TOOLS':
-                setLocalStorageData({ geminiImageToolsEnabled: normalizeToggleEnabled(payload) });
-                return;
-            case 'SAVE_IMAGE_TOOLS_BLACKLIST':
-                setLocalStorageData({
-                    geminiImageToolsBlacklist: normalizeBlacklistSetting(payload),
-                });
-                return;
-            case 'SAVE_GENERATED_IMAGE_WATERMARK_REMOVAL':
-                setLocalStorageData({
-                    geminiGeneratedImageWatermarkRemovalEnabled: normalizeToggleEnabled(payload),
-                });
-                return;
-            case 'SAVE_SIDEBAR_BEHAVIOR':
-                setLocalStorageData({
-                    geminiSidebarBehavior: normalizeSidebarBehaviorSetting(payload),
-                });
-                return;
-            case 'SAVE_SIDE_PANEL_SCOPE':
-                setLocalStorageData({
-                    geminiSidePanelScope: normalizeSidePanelScopeSetting(payload),
-                });
-                return;
-            case 'SAVE_ACCOUNT_INDICES':
-                setLocalStorageData({
-                    geminiAccountIndices: normalizeAccountIndicesSetting(payload),
-                });
-                return;
-            case 'SAVE_CONTEXT_SETTINGS':
-                {
-                    const context = normalizeContextSettings(payload);
-                    setLocalStorageData({
-                        geminiContextMode: context.mode,
-                        geminiContextRecentTurns: context.recentTurns,
-                    });
-                }
-                return;
-            case 'SAVE_CONNECTION_SETTINGS':
-                setLocalStorageData(createConnectionStorageUpdate(payload));
                 return;
             case 'EXPORT_HISTORY_DATA':
                 this.exportHistoryData();

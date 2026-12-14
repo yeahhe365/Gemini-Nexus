@@ -9,7 +9,7 @@ import { ToolExecutor } from './prompt/tool_executor.js';
 import {
     buildNarrationNudgePrompt,
     buildToolContinuationPrompt,
-    createNarrationIntermediateAiResult,
+    createIntermediateAiResult,
     detectPromptLanguage,
     executePendingToolResult,
     getToolResultsFiles,
@@ -18,7 +18,6 @@ import {
     persistToolOutputMessages,
     updateBrowserControlFunctionResponses,
 } from './prompt/tool_loop.js';
-import { toControlTabSummary } from '../../control/tabs.js';
 import { classifyProviderError } from '../../managers/session/error_classifier.js';
 
 // One free retry when the model narrates a browser step without tool JSON.
@@ -107,7 +106,13 @@ export class PromptHandler {
     }
 
     isRunCancelled(run) {
-        return !run || run.cancelled || this.activeRun !== run;
+        if (!run || run.cancelled || this.activeRun !== run) return true;
+        if (run.controlEpoch === undefined) return false;
+        // Before activation the manager may still be stopped from a prior run.
+        // Only a change of epoch invalidates a prompt awaiting history writes.
+        return run.controlReady
+            ? !this.controlManager.isControlEpochCurrent(run.controlEpoch)
+            : this.controlManager.getControlEpoch() !== run.controlEpoch;
     }
 
     handle(request, sendResponse) {
@@ -116,6 +121,10 @@ export class PromptHandler {
         const run = {
             request,
             cancelled: false,
+            controlEpoch: request.enableBrowserControl
+                ? this.controlManager?.getControlEpoch?.()
+                : undefined,
+            controlReady: false,
             id: `sidepanel_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
         };
         this.activeRun = run;
@@ -128,7 +137,9 @@ export class PromptHandler {
         });
 
         (async () => {
+            const isCancelled = () => this.isRunCancelled(run);
             const onUpdate = (partialText, partialThoughts) => {
+                if (isCancelled()) return;
                 // Catch errors if receiver (UI) is closed/unavailable.
                 // Tag with source='sidepanel' + a per-run requestId so the
                 // broadcast cannot be mistaken for a toolbar quick-ask stream
@@ -152,10 +163,12 @@ export class PromptHandler {
             try {
                 if (request.sessionSnapshot) {
                     const provider = await getStoredProvider();
+                    if (isCancelled()) return;
                     if (provider === 'web') {
                         throw new Error('History editing is not supported for Gemini Web Client.');
                     }
                     const snapshotSaved = await replaceSessionSnapshot(request.sessionSnapshot);
+                    if (isCancelled()) return;
                     if (!snapshotSaved) {
                         throw new Error('Could not save edited session before sending prompt.');
                     }
@@ -170,40 +183,37 @@ export class PromptHandler {
                     }
                 }
 
-                // AUTO-LOCK: If browser control enabled and no tab locked, lock to active tab
-                if (request.enableBrowserControl && this.controlManager) {
-                    const targetSidePanelTabId = request.sidePanelTabId || null;
-                    this.controlManager.setOwnerSidePanelTabId(targetSidePanelTabId);
-                    this.controlManager.setControlTaskTitle(
-                        getBrowserControlTaskTitle(request.text)
-                    );
-                    const currentLock = this.controlManager.getTargetTabId();
-                    if (!currentLock) {
-                        await this.controlManager.enableControl({
-                            createDefaultTab: request.hostIsTab === true && !targetSidePanelTabId,
+                if (isCancelled()) return;
+                if (request.enableBrowserControl) {
+                    const manager = this.controlManager;
+                    if (!manager) throw new Error('Browser control is unavailable.');
+                    if (request.sidePanelTabId)
+                        manager.setOwnerSidePanelTabId(request.sidePanelTabId);
+                    manager.setControlTaskTitle(getBrowserControlTaskTitle(request.text));
+                    if (!manager.getTargetTabId()) {
+                        // enableControl starts a fresh epoch synchronously. Capture it
+                        // before yielding so stop/re-enable cannot revive this request.
+                        const enabling = manager.enableControl({
+                            createDefaultTab: request.hostIsTab === true && !request.sidePanelTabId,
+                            isCancelled: () => run.cancelled || this.activeRun !== run,
                         });
-                        const lockedTabId = this.controlManager.getTargetTabId();
-                        if (lockedTabId) {
-                            try {
-                                const tab = await chrome.tabs.get(lockedTabId);
-                                // Notify UI to update the Tab Switcher icon so user knows which tab is locked
-                                chrome.runtime
-                                    .sendMessage({
-                                        action: 'TAB_LOCKED',
-                                        tabId: targetSidePanelTabId,
-                                        tab: toControlTabSummary(tab),
-                                    })
-                                    .catch(() => {});
-                            } catch {
-                                // 静默降级:locked tab 已关闭时跳过通知
-                            }
+                        run.controlEpoch = manager.getControlEpoch?.();
+                        if ((await enabling) === false) {
+                            if (isCancelled()) return;
+                            throw new Error(
+                                manager.lastControlError || 'Browser control could not be enabled.'
+                            );
                         }
                     }
+                    run.controlReady = true;
+                    if (isCancelled()) return;
                 }
 
-                // Build the user prompt and separate system instruction.
-                const buildResult = await this.builder.build(request);
-                const systemInstruction = buildResult.systemInstruction;
+                // Keep callbacks out of serialized provider requests and history.
+                const options = { controlEpoch: run.controlEpoch, isCancelled };
+                const buildResult = await this.builder.build(request, options);
+                if (isCancelled()) return;
+                let systemInstruction = buildResult.systemInstruction;
                 let currentPromptText = buildResult.userPrompt;
                 let currentHistoryText = request.text;
                 const continuationLanguage = detectPromptLanguage(request.text);
@@ -259,12 +269,14 @@ export class PromptHandler {
                         request,
                         loopCount,
                         toolExecutor: this.toolExecutor,
-                        onUpdate,
+                        options,
                     });
 
                     if (this.isRunCancelled(run)) break;
 
                     if (toolResult) {
+                        systemInstruction =
+                            buildResult.continuationSystemInstruction ?? systemInstruction;
                         // Feed tool output back to the model and continue the loop.
                         loopCount++;
                         const allToolFiles = getToolResultsFiles(
@@ -281,7 +293,9 @@ export class PromptHandler {
                                 officialFunctionResponseBatchId: mutableBatchId,
                             },
                             controlManager: this.controlManager,
+                            options,
                         });
+                        if (isCancelled()) break;
 
                         const isOfficialFunctionResponse =
                             Array.isArray(toolResult.officialResponseParts) &&
@@ -311,13 +325,14 @@ export class PromptHandler {
                             loopCount,
                             pendingNativeCalls,
                             sendRuntimeMessage,
+                            isCancelled,
                         });
+                        if (isCancelled()) break;
                         if (persistedHistoryText !== null) {
                             currentHistoryText = persistedHistoryText;
                         }
 
                         if (isOfficialFunctionResponse) {
-                            currentFiles = [];
                             mutableOfficialParts = nextToolResult.officialResponseParts;
                             mutableBatchId = nextToolResult.officialResponseBatchId;
                         } else {
@@ -340,10 +355,11 @@ export class PromptHandler {
                         narrationNudges++;
                         loopCount++;
 
-                        const intermediate = createNarrationIntermediateAiResult(result);
+                        const intermediate = createIntermediateAiResult(result);
                         if (request.sessionId) {
                             await appendAiMessageIfDisplayable(request.sessionId, intermediate);
                         }
+                        if (isCancelled()) break;
                         chrome.runtime
                             .sendMessage({
                                 action: 'AGENT_INTERMEDIATE_MESSAGE',
@@ -371,6 +387,7 @@ export class PromptHandler {
                             await appendAiMessage(request.sessionId, result);
                         }
 
+                        if (isCancelled()) break;
                         chrome.runtime.sendMessage(result).catch(() => {});
                         keepLooping = false;
                     }
@@ -379,7 +396,7 @@ export class PromptHandler {
                 // If the loop exhausted the step cap without the model emitting a
                 // final (tool-free) answer, surface a clear error instead of
                 // silently finalizing with whatever the last intermediate state was.
-                if (keepLooping && loopCount >= MAX_LOOPS) {
+                if (!isCancelled() && keepLooping && loopCount >= MAX_LOOPS) {
                     throw new Error(
                         'Browser-control tool loop reached the maximum number of steps (' +
                             MAX_LOOPS +
@@ -403,6 +420,10 @@ export class PromptHandler {
                 }
             } finally {
                 if (this.activeRun === run) {
+                    // Explicit cancellation and supersession already notify the UI.
+                    if (!run.cancelled && isCancelled()) {
+                        void sendRuntimeMessage(this.createCancellationReply(request));
+                    }
                     this.activeRun = null;
                 }
                 sendResponse({ status: 'completed' });

@@ -34,37 +34,16 @@ export class ChatController {
             const trigger = event.target.closest('[data-empty-action]');
             if (!trigger) return;
             const action = trigger.getAttribute('data-empty-action');
-            if (action === 'page-context') {
-                const button = document.getElementById('page-context-btn');
-                if (button) {
-                    if (button.getAttribute('aria-pressed') !== 'true') button.click();
-                    else this.inputFn?.focus();
-                }
-            } else if (action === 'capture') {
-                const button = document.getElementById('capture-menu-btn');
-                // Open the Capture dropdown directly — tool_button_events handles toggleMenu
-                if (button) button.click();
-            } else if (action === 'browser-control') {
-                const button = document.getElementById('browser-control-btn');
-                if (button) {
-                    if (button.getAttribute('aria-pressed') !== 'true') button.click();
-                    else this.inputFn?.focus();
-                }
-            } else if (action === 'github-star') {
-                const browserButton = document.getElementById('browser-control-btn');
-                if (browserButton?.getAttribute('aria-pressed') !== 'true') browserButton?.click();
-                setTimeout(() => {
-                    if (!this.inputFn || !this.sendBtn) return;
-                    const prompt = t('githubStarPrompt');
-                    this.inputFn.value = prompt;
-                    this.inputFn.dispatchEvent(new Event('input', { bubbles: true }));
-                    this.inputFn.style.height = 'auto';
-                    this.inputFn.style.height = `${this.inputFn.scrollHeight}px`;
-                    this.updateFooterOffset?.();
-                    this.syncSendEnabled?.();
-                    this.inputFn.focus();
-                    setTimeout(() => this.sendBtn?.click(), 120);
-                }, 450);
+            if (action === 'capture') {
+                // The document's outside-click listener would close the menu again.
+                event.stopPropagation();
+                document.getElementById('capture-menu-btn')?.click();
+            } else if (action === 'upload') {
+                document.getElementById('image-input')?.click();
+            } else if (action === 'page-context' || action === 'browser-control') {
+                const button = document.getElementById(`${action}-btn`);
+                if (button?.getAttribute('aria-pressed') === 'true') this.inputFn?.focus();
+                else button?.click();
             }
         });
     }
@@ -282,7 +261,10 @@ export class ChatController {
             this.inputFn.value = '';
             this.inputFn.style.height = 'auto';
             this.updateFooterOffset();
-            this.inputFn.focus();
+            // Chrome blocks focus in a sandbox until the user interacts with it.
+            if (window.parent === window || navigator.userActivation?.hasBeenActive !== false) {
+                this.inputFn.focus();
+            }
         }
         this.syncSendEnabled();
     }
@@ -331,26 +313,16 @@ export class ChatController {
     }
 
     setLoading(isLoading) {
-        if (isLoading) {
-            this.updateStatus(''); // Clear status text, only show spinner
-            if (this.statusDiv) this.statusDiv.classList.add('thinking');
+        this.updateStatus('');
+        this.statusDiv?.classList.toggle('thinking', isLoading);
+        if (!this.sendBtn) return;
 
-            if (this.sendBtn) {
-                this.sendBtn.innerHTML = TemplateIcons.STOP;
-                this.sendBtn.title = t('stopGenerating');
-                this.sendBtn.classList.add('generating');
-                this.sendBtn.disabled = false;
-            }
-        } else {
-            this.updateStatus('');
-            if (this.statusDiv) this.statusDiv.classList.remove('thinking');
-
-            if (this.sendBtn) {
-                this.sendBtn.innerHTML = TemplateIcons.SEND;
-                this.sendBtn.title = t('sendMessage');
-                this.sendBtn.classList.remove('generating');
-            }
-            this.syncSendEnabled();
-        }
+        const titleKey = isLoading ? 'stopGenerating' : 'sendMessageTooltip';
+        this.sendBtn.innerHTML = isLoading ? TemplateIcons.STOP : TemplateIcons.SEND;
+        this.sendBtn.dataset.i18nTitle = titleKey;
+        this.sendBtn.title = isLoading ? t('stopGenerating') : t('sendMessageTooltip');
+        this.sendBtn.setAttribute('aria-label', this.sendBtn.title);
+        this.sendBtn.classList.toggle('generating', isLoading);
+        this.syncSendEnabled();
     }
 }

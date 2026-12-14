@@ -92,6 +92,24 @@ describe('model picker', () => {
         expect(document.getElementById('model-picker-menu').hidden).toBe(true);
     });
 
+    it('moves the active row in place and lets Tab dismiss without changing the model', () => {
+        const select = document.getElementById('model-select');
+        initModelPicker(select);
+        const trigger = document.getElementById('model-picker-trigger');
+        trigger.click();
+        const last = document.querySelectorAll('.model-picker-option')[1];
+        expect(last.tabIndex).toBe(-1);
+        last.scrollIntoView = vi.fn();
+        trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+        expect(last.classList.contains('is-active')).toBe(true);
+        expect(last.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+        const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+        trigger.dispatchEvent(tab);
+        expect(tab.defaultPrevented).toBe(false);
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+        expect(select.selectedIndex).toBe(0);
+    });
+
     it('does not steal keyboard activation from the adjacent thinking toggle', () => {
         const select = document.getElementById('model-select');
         initModelPicker(select);
@@ -115,5 +133,24 @@ describe('model picker', () => {
 
         expect(document.querySelector('.model-picker-current').textContent).toBe('GPT-5');
         expect(document.querySelectorAll('.model-picker-option')).toHaveLength(1);
+    });
+
+    it('lets keyboard users reach provider settings and return without changing the model', () => {
+        const select = document.getElementById('model-select');
+        const button = document.createElement('button');
+        button.id = 'model-provider-settings';
+        document.getElementById('model-picker-menu').appendChild(button);
+        const controller = initModelPicker(select);
+        controller.trigger.click();
+        controller.trigger.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+        );
+        expect(document.activeElement).toBe(button);
+        button.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
+        expect(document.activeElement).toBe(controller.trigger);
+        expect(controller.isOpen).toBe(false);
+        expect(select.selectedIndex).toBe(0);
     });
 });

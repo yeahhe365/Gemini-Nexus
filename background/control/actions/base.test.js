@@ -15,6 +15,19 @@ describe('BaseActionHandler.bringPageToFront', () => {
         vi.restoreAllMocks();
     });
 
+    it.each([
+        'Input.insertText',
+        'DOM.setFileInputFiles',
+        'Runtime.callFunctionOn',
+        'Page.captureScreenshot',
+        'Input.dispatchMouseEvent',
+    ])('prevents pending %s commands on stop', async (method) => {
+        const { handler, connection } = createHandler();
+        connection.isActionCancelled = () => true;
+        await expect(handler.cmd(method, { type: 'mouseWheel' })).rejects.toThrow(/cancelled/);
+        expect(connection.sendCommand).not.toHaveBeenCalled();
+    });
+
     it('sends Page.bringToFront when BACKGROUND_INTERACTION_ENABLED is unset (default false)', async () => {
         const { handler, connection } = createHandler();
         await handler.bringPageToFront();
@@ -52,7 +65,6 @@ describe('BaseActionHandler.bringPageToFront', () => {
 describe('BaseActionHandler.getObjectIdFromUid recovery', () => {
     it('refreshes snapshot once and retries the same UID', async () => {
         const snapshotManager = {
-            snapshotMap: new Map(),
             getBackendNodeId: vi
                 .fn()
                 .mockImplementationOnce(() => {

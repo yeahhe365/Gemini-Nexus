@@ -108,21 +108,10 @@ describe('ToolbarUI renderer bridge lifecycle', () => {
             resetOffset() {},
         };
 
-        window.GeminiNexusWebModelCatalog = {
-            DEFAULT_WEB_MODEL: '56fdd199312815e2',
-            createWebModelOptions: () => [
-                { value: '56fdd199312815e2', label: '4 Hydrogen' },
-                { value: 'argon', label: '4 Argon' },
-            ],
-            normalizeWebModel: (model) =>
-                ({ '95a4c0abcba24364': 'argon' })[model] || model || '56fdd199312815e2',
-        };
-        window.GeminiWebModels = {
-            DEFAULT_WEB_MODEL: '56fdd199312815e2',
-            createOptions: () => window.GeminiNexusWebModelCatalog.createWebModelOptions(),
-            normalizeModel: (model) => window.GeminiNexusWebModelCatalog.normalizeWebModel(model),
-        };
-
+        await import('../../../shared/config/constants_global.js');
+        await import('../../../shared/models/web_model_catalog.js');
+        await import('../../../shared/models/web_thinking_global.js');
+        await import('../model_options.js');
         await import('./toolbar_ui.js');
     });
 
@@ -141,6 +130,8 @@ describe('ToolbarUI renderer bridge lifecycle', () => {
         delete window.GeminiDragController;
         delete window.GeminiToolbarEvents;
         delete window.GeminiViewLayout;
+        delete window.GeminiNexusWebThinking;
+        delete window.GeminiNexusConfig;
         delete window.GeminiNexusWebModelCatalog;
         delete window.GeminiWebModels;
     });
@@ -209,23 +200,60 @@ describe('ToolbarUI renderer bridge lifecycle', () => {
         }
     });
 
-    it('restores a saved Web hash using the current catalog value', () => {
+    it('restores a saved Web choice using the current catalog value', () => {
         const ui = Object.create(window.GeminiToolbarUI.prototype);
         ui.view = {
             elements: {},
-            getSelectedModel: () => 'argon',
+            getSelectedModel: () => 'neon',
             setSelectedProvider: vi.fn(),
             updateModelOptions: vi.fn(),
         };
 
         ui.updateModelList({ provider: 'web' }, '95a4c0abcba24364');
+        expect(ui.view.updateModelOptions).toHaveBeenCalledWith(
+            window.GeminiWebModels.createOptions(),
+            'neon'
+        );
+    });
 
+    it('shows each configured model once and preserves the saved selection', () => {
+        const ui = new window.GeminiToolbarUI();
+        ui.view = {
+            elements: {},
+            getSelectedModel: () => 'second',
+            setSelectedProvider: vi.fn(),
+            updateModelOptions: vi.fn(),
+        };
+        ui.updateModelList({ provider: 'openai', openaiModel: 'first, second, first' }, 'second');
         expect(ui.view.updateModelOptions).toHaveBeenCalledWith(
             [
-                { value: '56fdd199312815e2', label: '4 Hydrogen' },
-                { value: 'argon', label: '4 Argon' },
+                { value: 'first', label: 'first' },
+                { value: 'second', label: 'second' },
             ],
-            'argon'
+            'second'
         );
+    });
+
+    it('distinguishes medium from high in the icon-only toolbar and hides the toggle in Auto', () => {
+        const ui = Object.create(window.GeminiToolbarUI.prototype);
+        const button = document.createElement('button');
+        button.innerHTML = '<svg></svg>';
+        ui.provider = 'web';
+        ui.view = {
+            elements: { askThinkingToggle: button },
+            getSelectedModel: vi.fn(() => 'neon'),
+        };
+        ui.setWebThinkingLevel('medium');
+        expect(button.hidden).toBe(false);
+        expect(button.dataset.thinkingLevel).toBe('medium');
+        expect(button.getAttribute('aria-label')).toContain('Medium');
+        expect(button.querySelector('svg').getAttribute('fill-opacity')).toBe('0.4');
+        ui.setWebThinkingLevel('high');
+        expect(button.getAttribute('aria-label')).toContain('High');
+        expect(button.querySelector('svg').getAttribute('fill')).toBe('none');
+        ui.view.getSelectedModel.mockReturnValue('auto');
+        ui.updateWebThinkingToggle();
+        expect(button.hidden).toBe(true);
+        expect(ui.getWebThinkingLevel()).toBe('high');
     });
 });

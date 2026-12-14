@@ -70,6 +70,16 @@ describe('MessageBridge model persistence', () => {
         expect(state.save).not.toHaveBeenCalledWith('geminiModel', 'gpt-5');
     });
 
+    it.each([
+        ['web', 'geminiWebSelectedModel', '8c46e95b1a07cecc'],
+        ['official', 'geminiOfficialSelectedModel', 'gemini-4-neon'],
+    ])('isolates %s picker saves from other providers', (provider, key, model) => {
+        const frame = createFrame();
+        const state = createState();
+        new MessageBridge(frame, state).saveSelectedModel({ provider, model });
+        expect(state.save).toHaveBeenCalledExactlyOnceWith(key, model);
+    });
+
     it('keeps legacy string model saves on the global Gemini model key', () => {
         const frame = createFrame();
         const state = createState();

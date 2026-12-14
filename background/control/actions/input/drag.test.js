@@ -73,6 +73,19 @@ describe('DragActions.dragElement', () => {
         vi.restoreAllMocks();
     });
 
+    it('releases the mouse outside the target when interrupted mid-drag', async () => {
+        const { actions, connection } = createActions();
+        connection.isActionCancelled = () =>
+            mouseEvents(connection).some((event) => event.type === 'mousePressed');
+        await expect(actions.dragElement({ uid: '1_1', dx: 100 })).rejects.toThrow(/cancelled/);
+        expect(mouseEvents(connection).map((event) => event.type)).toEqual([
+            'mouseMoved',
+            'mousePressed',
+            'mouseReleased',
+        ]);
+        expect(mouseEvents(connection).at(-1)).toMatchObject({ x: -1, y: -1 });
+    });
+
     it('emits the full BCB drag CDP sequence for a dx/dy offset', async () => {
         const { actions, connection } = createActions();
         // start (10,20), end (106,20); distance 96 -> 2 steps -> midpoints (58,20),(106,20)

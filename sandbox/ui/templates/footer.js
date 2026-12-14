@@ -3,22 +3,19 @@ import { TemplateIcons } from './icons.js';
 export const FooterTemplate = `
     <!-- FOOTER -->
     <div class="footer">
-        <div id="status"></div>
+        <div id="status" role="status" aria-atomic="true"></div>
 
         <div class="input-wrapper">
             <!-- Dynamic Image Preview Container -->
             <div id="image-preview" class="image-preview"></div>
 
             <div class="composer-textarea-shell">
-                <textarea id="prompt" data-i18n-placeholder="askPlaceholder" rows="1"></textarea>
+                <label class="visually-hidden" for="prompt" data-i18n="sendMessage">Send message</label>
+                <textarea id="prompt" data-i18n-placeholder="imagePlaceholder" rows="1"></textarea>
             </div>
 
             <div class="composer-actions">
                 <div class="composer-actions-left">
-                    <button id="new-chat-composer-btn" type="button" data-i18n-title="newChatTooltip" title="New Chat (Alt+N)" aria-label="New Chat">
-                        ${TemplateIcons.NEW_CHAT}
-                    </button>
-
                     <label id="upload-btn" tabindex="0" role="button" data-i18n-title="uploadImageTooltip" title="Upload File" aria-label="Upload File">
                         ${TemplateIcons.PAPERCLIP}
                         <input type="file" id="image-input" class="file-input-hidden" tabindex="-1" multiple accept="image/*, .pdf, .txt, .js, .py, .html, .css, .json, .csv, .md">
@@ -41,23 +38,10 @@ export const FooterTemplate = `
                             </button>
                         </div>
 
-                        <!-- Secondary actions -->
-                        <div class="tools-more-dropdown" id="tools-more-dropdown">
-                            <button id="tools-more-btn" class="tool-btn" data-i18n-title="toolsMoreTooltip" title="More tools" aria-haspopup="menu" aria-expanded="false" aria-controls="tools-more-menu">
-                                ${TemplateIcons.MORE_HORIZONTAL}
-                                <span data-i18n="toolsMore">More</span>
-                            </button>
-                            <div id="tools-more-menu" class="tools-menu" role="menu" hidden>
-                                <button id="quote-btn" class="tools-menu-item context-aware" role="menuitem" data-i18n-title="quoteTooltip" title="Quote selected text from page">
-                                    ${TemplateIcons.QUOTE}
-                                    <span data-i18n="quote">Quote</span>
-                                </button>
-                                <button id="screen-capture-btn" class="tools-menu-item" role="menuitem" data-i18n-title="screenCaptureTooltip" title="Capture another screen or app window">
-                                    ${TemplateIcons.SCREEN_CAPTURE}
-                                    <span data-i18n="screenCapture">Screen</span>
-                                </button>
-                            </div>
-                        </div>
+                        <button id="quote-btn" type="button" class="tool-btn context-aware" data-i18n-title="quoteTooltip" title="Quote selected text from page">
+                            ${TemplateIcons.QUOTE}
+                            <span data-i18n="quote">Quote</span>
+                        </button>
 
                         <div class="capture-dropdown" id="capture-dropdown">
                             <button id="capture-menu-btn" class="tool-btn" data-i18n-title="captureMenuTooltip" title="Capture area of the page" aria-haspopup="menu" aria-expanded="false" aria-controls="capture-menu">
@@ -65,7 +49,7 @@ export const FooterTemplate = `
                                 <span data-i18n="captureMenu">Capture</span>
                                 ${TemplateIcons.CHEVRON_DOWN}
                             </button>
-                            <div id="capture-menu" class="tools-menu capture-menu" role="menu" hidden>
+                            <div id="capture-menu" class="tools-menu capture-menu" role="menu" aria-labelledby="capture-menu-btn" hidden>
                                 <button id="ocr-btn" class="tools-menu-item" role="menuitem" data-i18n-title="ocrTooltip" title="Capture area and extract text">
                                     ${TemplateIcons.OCR}
                                     <span data-i18n="ocrLabel">Extract text (OCR)</span>
@@ -77,6 +61,10 @@ export const FooterTemplate = `
                                 <button id="snip-btn" class="tools-menu-item" role="menuitem" data-i18n-title="snipTooltip" title="Capture area to input (Alt+S)">
                                     ${TemplateIcons.CAPTURE_IMAGE}
                                     <span data-i18n="snipLabel">Capture as image</span>
+                                </button>
+                                <button id="screen-capture-btn" class="tools-menu-item" role="menuitem" data-i18n-title="screenCaptureTooltip" title="Capture another screen or app window">
+                                    ${TemplateIcons.SCREEN_CAPTURE}
+                                    <span data-i18n="screenCapture">Screen or window</span>
                                 </button>
                             </div>
                         </div>

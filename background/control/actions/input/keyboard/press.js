@@ -170,28 +170,33 @@ export async function handlePressKey(handler, { key }) {
             const mainKey = tokens[tokens.length - 1];
             const modifiers = tokens.slice(0, -1);
             let modifierBits = 0;
-
-            for (const modifier of modifiers) {
-                if (!(modifier in MODIFIER_BITS)) {
+            const definitions = modifiers.map((modifier) => {
+                if (!Object.hasOwn(MODIFIER_BITS, modifier)) {
                     throw new Error(`Modifier '${modifier}' not supported.`);
                 }
                 modifierBits |= MODIFIER_BITS[modifier];
-                const definition = getKeyDefinition(modifier, modifierBits);
-                await handler.cmd('Input.dispatchKeyEvent', { type: 'keyDown', ...definition });
-            }
-
+                return getKeyDefinition(modifier, modifierBits);
+            });
             const mainDef = getKeyDefinition(mainKey, modifierBits);
-            if (!mainDef) {
-                throw new Error(`Key '${key}' not supported.`);
-            }
+            if (!mainDef) throw new Error(`Key '${key}' not supported.`);
 
-            await handler.cmd('Input.dispatchKeyEvent', { type: 'keyDown', ...mainDef });
-            await handler.cmd('Input.dispatchKeyEvent', { type: 'keyUp', ...mainDef });
-
-            for (const modifier of [...modifiers].reverse()) {
-                modifierBits &= ~MODIFIER_BITS[modifier];
-                const definition = getKeyDefinition(modifier, modifierBits);
-                await handler.cmd('Input.dispatchKeyEvent', { type: 'keyUp', ...definition });
+            const tabId = handler.connection?.currentTabId;
+            const held = [];
+            try {
+                for (const definition of [...definitions, mainDef]) {
+                    await handler.cmd('Input.dispatchKeyEvent', { type: 'keyDown', ...definition });
+                    held.push(definition);
+                }
+            } finally {
+                for (const definition of held.reverse()) {
+                    if (handler.connection?.currentTabId !== tabId) break;
+                    if (definition !== mainDef) modifierBits &= ~MODIFIER_BITS[definition.key];
+                    await handler.cmd('Input.dispatchKeyEvent', {
+                        type: 'keyUp',
+                        ...definition,
+                        modifiers: modifierBits,
+                    });
+                }
             }
         });
 

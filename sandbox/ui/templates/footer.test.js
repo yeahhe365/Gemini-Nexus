@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { FooterTemplate } from './footer.js';
 
 describe('FooterTemplate', () => {
-    it('renders an AMC-style composer shell with textarea above the action row', () => {
+    it('renders a composer shell with textarea above the action row', () => {
         document.body.innerHTML = FooterTemplate;
 
         const inputWrapper = document.querySelector('.input-wrapper');
@@ -19,14 +19,7 @@ describe('FooterTemplate', () => {
         expect(uploadBtn).not.toBeNull();
         expect(uploadBtn.getAttribute('tabindex')).toBe('0');
         expect(uploadBtn.getAttribute('role')).toBe('button');
-        const newChatBtn = leftActions.querySelector('#new-chat-composer-btn');
-        expect(newChatBtn).not.toBeNull();
-        expect(newChatBtn.getAttribute('type')).toBe('button');
-        expect(newChatBtn.getAttribute('data-i18n-title')).toBe('newChatTooltip');
-        // AMC-style placement: new chat is the first icon in the composer action row.
-        expect(
-            newChatBtn.compareDocumentPosition(uploadBtn) & Node.DOCUMENT_POSITION_FOLLOWING
-        ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(leftActions.querySelector('#new-chat-composer-btn')).toBeNull();
         expect(leftActions.querySelector('.tools-container')).not.toBeNull();
         expect(leftActions.querySelector('#live-artifacts-btn')).not.toBeNull();
         expect(leftActions.querySelector('#youtube-summary-btn')).toBeNull();
@@ -45,7 +38,7 @@ describe('FooterTemplate', () => {
         ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     });
 
-    it('keeps mode toggles primary and secondary actions under More / Capture', () => {
+    it('puts quote on the toolbar and groups screen capture with area captures', () => {
         document.body.innerHTML = FooterTemplate;
 
         const primary = document.querySelector('.tools-primary');
@@ -58,17 +51,11 @@ describe('FooterTemplate', () => {
             expect(btn.getAttribute('aria-pressed')).toBe('false');
         });
 
-        // Secondary actions live in menus — not on the primary bar.
-        expect(primary.querySelector('#quote-btn')).toBeNull();
-        expect(primary.querySelector('#screen-capture-btn')).toBeNull();
-
-        const moreMenu = document.getElementById('tools-more-menu');
-        expect(moreMenu.querySelector('#quote-btn')).not.toBeNull();
-        expect(moreMenu.querySelector('#screen-capture-btn')).not.toBeNull();
-        expect(document.getElementById('quote-btn').classList.contains('context-aware')).toBe(true);
-
-        // Capture tools stay in the capture dropdown.
+        const quote = document.getElementById('quote-btn');
+        expect(quote.classList.contains('context-aware')).toBe(true);
+        expect(quote.closest('[role="menu"]')).toBeNull();
         const captureMenu = document.getElementById('capture-menu');
+        expect(captureMenu.querySelector('#screen-capture-btn')).not.toBeNull();
         ['ocr-btn', 'screenshot-translate-btn', 'snip-btn'].forEach((buttonId) => {
             expect(captureMenu.querySelector(`#${buttonId}`)).not.toBeNull();
             expect(document.getElementById(buttonId).classList.contains('context-aware')).toBe(

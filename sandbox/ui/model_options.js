@@ -1,7 +1,9 @@
 import {
-    DEFAULT_OFFICIAL_MODEL,
+    DEFAULT_OFFICIAL_MODELS,
+    getApiModelLabel,
     DEFAULT_OPENAI_MODEL,
     DEFAULT_PROVIDER,
+    parseConfiguredModels,
 } from '../../shared/config/constants.js';
 import {
     getDedicatedApiDefaultModel,
@@ -11,15 +13,8 @@ import {
 import { createWebModelOptions, normalizeWebModel } from '../../shared/models/web_models.js';
 import { t } from '../core/i18n.js';
 
-function getModelProvider(settings) {
+export function getModelProvider(settings) {
     return settings.provider || (settings.useOfficialApi === true ? 'official' : DEFAULT_PROVIDER);
-}
-
-function parseConfiguredModels(rawModels) {
-    return String(rawModels || '')
-        .split(',')
-        .map((model) => model.trim())
-        .filter(Boolean);
 }
 
 export function createModelOptions(settings) {
@@ -27,9 +22,9 @@ export function createModelOptions(settings) {
 
     if (provider === 'official') {
         const models = parseConfiguredModels(settings.officialModel);
-        return models.length > 0
-            ? models.map((model) => ({ value: model, label: model }))
-            : [{ value: DEFAULT_OFFICIAL_MODEL, label: DEFAULT_OFFICIAL_MODEL }];
+        return (models.length ? models : parseConfiguredModels(DEFAULT_OFFICIAL_MODELS)).map(
+            (value) => ({ value, label: getApiModelLabel(provider, value) })
+        );
     }
 
     if (provider === 'openai') {
@@ -43,9 +38,10 @@ export function createModelOptions(settings) {
         const providerSettings = getDedicatedApiRuntimeSettings(settings, provider);
         const models = parseConfiguredModels(providerSettings?.model);
         const fallback = getDedicatedApiDefaultModel(provider);
-        return models.length > 0
-            ? models.map((model) => ({ value: model, label: model }))
-            : [{ value: fallback, label: fallback || t('customModel') }];
+        return (models.length ? models : [fallback]).map((value) => ({
+            value,
+            label: getApiModelLabel(provider, value),
+        }));
     }
 
     return createWebModelOptions();

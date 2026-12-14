@@ -53,14 +53,6 @@
             font-weight: 500;
         }
 
-        .footer-btn.text-btn.primary {
-            background: var(--gnx-primary);
-            color: var(--gnx-on-primary);
-        }
-        .footer-btn.text-btn.primary:hover {
-            background: var(--gnx-primary-hover);
-        }
-
         #btn-insert, #btn-replace {
             background: var(--gnx-chip-bg);
             color: var(--gnx-primary);

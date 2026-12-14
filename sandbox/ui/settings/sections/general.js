@@ -139,12 +139,6 @@ export class GeneralSection {
         }
     }
 
-    setImageToolsBlacklist(value) {
-        if (this.elements.imageToolsBlacklistInput) {
-            this.elements.imageToolsBlacklistInput.value = value || '';
-        }
-    }
-
     setTextSelectionBlacklist(value) {
         if (this.elements.textSelectionBlacklistInput) {
             this.elements.textSelectionBlacklistInput.value = value || '';

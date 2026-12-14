@@ -107,7 +107,7 @@ export class BrowserActions {
         return this.observation.waitForDownload(args);
     }
 
-    async runSteps(args) {
-        return this.composite.runSteps(args);
+    async runSteps(args, options) {
+        return this.composite.runSteps(args, options);
     }
 }

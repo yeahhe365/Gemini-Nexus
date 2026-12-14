@@ -31,11 +31,13 @@ describe('settings layout styles', () => {
             /\.settings-content\.split-layout\s*{[^}]*width:\s*min\(920px,\s*calc\(100vw - 32px\)\)/s
         );
         expect(settingsCss).toMatch(
-            /\.settings-content\.split-layout\s*{[^}]*border-radius:\s*var\(--radius-md\)/s
+            /\.settings-content\.split-layout\s*{[^}]*border-radius:\s*var\(--radius-lg\)/s
         );
         expect(settingsCss).toMatch(/\.settings-page\s*{[^}]*align-items:\s*center/s);
         expect(settingsCss).toMatch(/\.settings-page\s*{[^}]*padding:\s*24px/s);
-        expect(settingsCss).toMatch(/\.settings-page\s*{[^}]*background:\s*var\(--bg-body\)/s);
+        expect(settingsCss).toMatch(
+            /\.settings-page\s*{[^}]*background:\s*var\(--bg-setting-panel\)/s
+        );
         expect(settingsCss).toMatch(
             /\.settings-page\s+\.settings-content\s*{[^}]*min-height:\s*0/s
         );
@@ -44,12 +46,15 @@ describe('settings layout styles', () => {
         expect(settingsCss).toMatch(
             /\.settings-main\s+\.settings-header\s*{[^}]*position:\s*sticky/s
         );
-        expect(settingsCss).toMatch(/\.settings-sidebar\s*{[^}]*width:\s*232px/s);
+        expect(settingsCss).toMatch(/\.settings-sidebar\s*{[^}]*width:\s*216px/s);
         expect(controlsCss).toMatch(/\.setting-panel\s*{[^}]*border-radius:\s*var\(--radius-sm\)/s);
         expect(controlsCss).not.toMatch(/\.setting-panel\s*{[^}]*transform:/s);
         // Section groups read as soft cards
         expect(settingsCss).toMatch(/\.setting-group\s*{[^}]*border-radius:\s*var\(--radius-md\)/s);
-        expect(settingsCss).toMatch(/\.data-management-card-danger/s);
+        expect(settingsCss).toMatch(
+            /\.data-action-btn\.data-action-btn-danger\s*{[^}]*color:\s*var\(--danger\)/s
+        );
+        expect(settingsCss).toContain('.data-action-btn.data-action-btn-danger:focus-visible');
     });
 
     it('keeps the settings surface quiet instead of framed by many divider lines', async () => {
@@ -63,7 +68,9 @@ describe('settings layout styles', () => {
         expect(settingsCss).toMatch(
             /\.settings-content\.split-layout\s*{[^}]*border:\s*1px solid/s
         );
-        expect(settingsCss).toMatch(/\.settings-sidebar\s*{[^}]*border-right:\s*none/s);
+        expect(settingsCss).toMatch(
+            /\.settings-sidebar\s*{[^}]*border-right:\s*1px solid var\(--border-color\)/s
+        );
         expect(settingsCss).toMatch(/\.settings-sidebar-header\s*{[^}]*border-bottom:\s*none/s);
         expect(settingsCss).toMatch(
             /\.settings-main\s+\.settings-header\s*{[^}]*border-bottom:\s*none/s
@@ -84,7 +91,7 @@ describe('settings layout styles', () => {
         const settingsCss = await readCss('./settings.css');
 
         expect(settingsCss).toMatch(
-            /@media\s*\(max-width:\s*720px\)[\s\S]*\.settings-sidebar\s*{[^}]*padding:\s*10px 12px/s
+            /@media\s*\(max-width:\s*720px\)[\s\S]*\.settings-sidebar\s*{[^}]*padding:\s*7px 10px/s
         );
         expect(settingsCss).toMatch(
             /@media\s*\(max-width:\s*720px\)[\s\S]*\.settings-main\s+\.settings-body\s*{[^}]*padding:\s*16px/s

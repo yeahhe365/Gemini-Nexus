@@ -12,11 +12,6 @@
             this.tools = Array.isArray(tools) ? tools : [];
         }
 
-        setElements(elements = {}) {
-            this.elements = elements;
-            this.render();
-        }
-
         setTools(tools) {
             this.tools = Array.isArray(tools) ? tools : [];
             this.render();
@@ -41,38 +36,29 @@
             customSelectionMoreMenu.replaceChildren();
 
             const enabledTools = this.getEnabledTools();
-            const directTools = enabledTools.slice(0, 2);
-            const menuTools = enabledTools.slice(2);
-
-            directTools.forEach((tool) => {
+            enabledTools.forEach((tool, index) => {
+                const direct = index < 2;
                 const button = document.createElement('button');
                 button.type = 'button';
-                button.className = 'btn custom-selection-tool-btn';
-                button.title = tool.name;
-                button.setAttribute('aria-label', tool.name);
-                button.textContent = getToolButtonLabel(tool.name);
-                button.addEventListener('mousedown', (event) => {
+                if (direct) {
+                    button.className = 'btn custom-selection-tool-btn';
+                    button.title = tool.name;
+                    button.setAttribute('aria-label', tool.name);
+                    button.textContent = getToolButtonLabel(tool.name);
+                } else {
+                    button.className = 'custom-selection-more-item';
+                    button.textContent = tool.name;
+                }
+                button.addEventListener(direct ? 'mousedown' : 'click', (event) => {
                     event.preventDefault();
                     event.stopPropagation();
                     this.onAction('custom_selection_tool', tool);
                 });
-                customSelectionTools.appendChild(button);
+                const parent = direct ? customSelectionTools : customSelectionMoreMenu;
+                parent.appendChild(button);
             });
 
-            menuTools.forEach((tool) => {
-                const menuItemButton = document.createElement('button');
-                menuItemButton.type = 'button';
-                menuItemButton.className = 'custom-selection-more-item';
-                menuItemButton.textContent = tool.name;
-                menuItemButton.addEventListener('click', (event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    this.onAction('custom_selection_tool', tool);
-                });
-                customSelectionMoreMenu.appendChild(menuItemButton);
-            });
-
-            customSelectionMore.classList.toggle('hidden', menuTools.length === 0);
+            customSelectionMore.classList.toggle('hidden', enabledTools.length <= 2);
         }
     }
 

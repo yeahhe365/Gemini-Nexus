@@ -72,19 +72,20 @@ export function handleGetOpenTabs(context, request, sender, sendResponse) {
 export function handleSwitchTab(context, request, sender, sendResponse) {
     respondWithUiTask(sendResponse, async () => {
         const tabId = request.tabId || null;
-        if (
-            tabId &&
-            context.controlManager?.isTabControllable &&
-            !(await context.controlManager.isTabControllable(tabId))
-        ) {
-            return { status: 'error', error: 'Tab cannot be controlled.' };
+        const manager = context.controlManager;
+        const epoch = manager?.getControlEpoch?.();
+        const stale = () => manager?.isControlEpochCurrent?.(epoch) === false;
+        if (stale()) return { status: 'cancelled' };
+        if (tabId && manager?.isTabControllable) {
+            const controllable = await manager.isTabControllable(tabId);
+            // Stop, restart or a manual switch may have overtaken the lookup.
+            if (stale()) return { status: 'cancelled' };
+            if (!controllable) return { status: 'error', error: 'Tab cannot be controlled.' };
         }
 
-        if (context.controlManager) {
-            context.controlManager.setOwnerSidePanelTabId?.(
-                context.getTargetSidePanelTabId(request, sender)
-            );
-            context.controlManager.setTargetTab(tabId);
+        if (manager) {
+            manager.setOwnerSidePanelTabId?.(context.getTargetSidePanelTabId(request, sender));
+            manager.setTargetTab(tabId);
         }
         if (tabId && request.switchVisual !== false) {
             chrome.tabs

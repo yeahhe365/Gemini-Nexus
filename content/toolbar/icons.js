@@ -3,9 +3,9 @@
     try {
         const pageGuard = window.GeminiNexusPageGuard;
         if (pageGuard?.safeGetURL) {
-            logoUrl = pageGuard.safeGetURL('logo.png');
+            logoUrl = pageGuard.safeGetURL('assets/icons/nexus.svg');
         } else if (typeof chrome !== 'undefined' && typeof chrome.runtime?.getURL === 'function') {
-            logoUrl = chrome.runtime.getURL('logo.png');
+            logoUrl = chrome.runtime.getURL('assets/icons/nexus.svg');
         }
     } catch {
         // Context invalidated
@@ -20,7 +20,7 @@
 
     window.GeminiToolbarIcons = {
         LOGO: markup`
-            <img src="${logoUrl}" class="toolbar-logo" alt="Gemini">
+            <img src="${logoUrl}" class="toolbar-logo" alt="Gemini Nexus">
         `,
         DRAG: markup`
             <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" stroke="none">

@@ -349,10 +349,15 @@ async function generateCompressedMessage(compressionPrompt, settings, signal) {
                 model: targetModel,
                 reasoningEffort: getDedicatedApiReasoningEffort(
                     settings.provider,
-                    providerSettings.thinkingLevel
+                    providerSettings.thinkingLevel,
+                    targetModel
                 ),
                 useResponsesApi: providerConfig?.transport === 'openai-responses',
-                chatPayload: createDedicatedApiChatPayload(settings.provider, providerSettings),
+                chatPayload: createDedicatedApiChatPayload(
+                    settings.provider,
+                    providerSettings,
+                    targetModel
+                ),
                 headers: getDedicatedApiHeaders(settings.provider),
             },
             [],

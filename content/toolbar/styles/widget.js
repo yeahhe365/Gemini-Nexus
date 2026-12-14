@@ -78,6 +78,7 @@
         }
 
         .toolbar-logo {
+            color-scheme: light dark;
             width: 20px;
             height: 20px;
             display: block;
@@ -339,8 +340,7 @@
         }
 
         .menu-item.has-submenu:hover .submenu,
-        .menu-item.has-submenu:focus-within .submenu,
-        .menu-item.has-submenu.submenu-open .submenu {
+        .menu-item.has-submenu:focus-within .submenu {
             display: flex;
         }
     `;

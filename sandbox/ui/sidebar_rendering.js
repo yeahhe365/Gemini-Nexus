@@ -1,5 +1,23 @@
 import { t } from '../core/i18n.js';
 import { TemplateIcons } from './templates/icons.js';
+import { HistoryIllustration } from './templates/sidebar.js';
+import { createMenuTrigger } from './sidebar_menus.js';
+
+export function createHistoryEmptyState(isSearching) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-list-state';
+    empty.setAttribute('role', 'status');
+    empty.innerHTML = isSearching ? TemplateIcons.SEARCH : HistoryIllustration;
+    empty.querySelector('svg').setAttribute('aria-hidden', 'true');
+    const title = document.createElement('strong');
+    const hint = document.createElement('span');
+    title.dataset.i18n = isSearching ? 'historyNoMatches' : 'noConversations';
+    hint.dataset.i18n = isSearching ? 'historySearchHint' : 'historyEmptyHint';
+    title.textContent = isSearching ? t('historyNoMatches') : t('noConversations');
+    hint.textContent = isSearching ? t('historySearchHint') : t('historyEmptyHint');
+    empty.append(title, hint);
+    return empty;
+}
 
 export function createSessionSection(controller, title, sessions) {
     const section = document.createElement('section');
@@ -50,35 +68,13 @@ export function createGroupElement(controller, group, sessions) {
         const titleElement = document.createElement('span');
         titleElement.className = 'history-group-title';
         titleElement.textContent = group.title;
+        titleElement.title = group.title;
         titleWrap.appendChild(titleElement);
     }
 
-    const menuButton = document.createElement('button');
-    menuButton.type = 'button';
-    menuButton.className = 'history-menu-trigger history-group-menu-trigger';
-    menuButton.innerHTML = TemplateIcons.MORE_HORIZONTAL;
-    menuButton.title = t('moreOptions');
-    menuButton.setAttribute('aria-label', t('moreOptions'));
-    menuButton.setAttribute('aria-haspopup', 'menu');
-    menuButton.setAttribute('aria-expanded', isMenuOpen ? 'true' : 'false');
-    menuButton.onclick = (clickEvent) => {
-        clickEvent.preventDefault();
-        clickEvent.stopPropagation();
-        if (isMenuOpen) {
-            controller.closeItemMenu();
-            return;
-        }
-        controller.openGroupMenu(group.id);
-    };
-    menuButton.onkeydown = (keyboardEvent) => keyboardEvent.stopPropagation();
-
     summary.appendChild(titleWrap);
-    summary.appendChild(menuButton);
+    summary.appendChild(createMenuTrigger(controller, 'group', group.id, isMenuOpen));
     details.appendChild(summary);
-
-    if (isMenuOpen) {
-        details.appendChild(controller.createGroupItemMenu(group));
-    }
 
     const groupSessions = document.createElement('div');
     groupSessions.className = 'history-group-sessions';
@@ -86,6 +82,10 @@ export function createGroupElement(controller, group, sessions) {
     details.appendChild(groupSessions);
 
     groupElement.appendChild(details);
+    // Closed details hide all descendants except the summary, including an open menu.
+    if (isMenuOpen) {
+        groupElement.appendChild(controller.createGroupItemMenu(group));
+    }
     return groupElement;
 }
 
@@ -105,6 +105,7 @@ export function createSessionRow(controller, session) {
         .filter(Boolean)
         .join(' ');
     sessionRow.setAttribute('role', 'button');
+    if (session.id === controller.currentSessionId) sessionRow.setAttribute('aria-current', 'true');
     sessionRow.draggable = true;
     sessionRow.tabIndex = 0;
 
@@ -119,6 +120,7 @@ export function createSessionRow(controller, session) {
 
     sessionRow.onclick = handleSelect;
     sessionRow.onkeydown = (keyboardEvent) => {
+        if (keyboardEvent.target !== sessionRow) return;
         if (keyboardEvent.key !== 'Enter' && keyboardEvent.key !== ' ') return;
 
         keyboardEvent.preventDefault();
@@ -126,7 +128,7 @@ export function createSessionRow(controller, session) {
     };
     sessionRow.oncontextmenu = (mouseEvent) => {
         mouseEvent.preventDefault();
-        controller.openItemMenu(session.id);
+        if (!isMenuOpen) menuButton.click();
     };
     sessionRow.ondragstart = (dragEvent) => {
         dragEvent.stopPropagation();
@@ -160,36 +162,19 @@ export function createSessionRow(controller, session) {
         const titleSpan = document.createElement('span');
         titleSpan.className = 'history-title';
         titleSpan.textContent = session.title;
+        titleSpan.title = session.title;
         titleWrap.appendChild(titleSpan);
     }
 
-    const spinner = document.createElement('span');
-    spinner.className = 'history-generating-spinner';
-    spinner.title = t('generating');
-    spinner.setAttribute('aria-label', t('generating'));
-
-    const menuButton = document.createElement('button');
-    menuButton.type = 'button';
-    menuButton.className = 'history-menu-trigger';
-    menuButton.innerHTML = TemplateIcons.MORE_HORIZONTAL;
-    menuButton.title = t('moreOptions');
-    menuButton.setAttribute('aria-label', t('moreOptions'));
-    menuButton.setAttribute('aria-haspopup', 'menu');
-    menuButton.setAttribute('aria-expanded', isMenuOpen ? 'true' : 'false');
-    menuButton.onclick = (clickEvent) => {
-        clickEvent.stopPropagation();
-        if (isMenuOpen) {
-            controller.closeItemMenu();
-            return;
-        }
-        controller.openItemMenu(session.id);
-    };
-    menuButton.onkeydown = (keyboardEvent) => keyboardEvent.stopPropagation();
-
     sessionRow.appendChild(titleWrap);
     if (isGeneratingSession) {
+        const spinner = document.createElement('span');
+        spinner.className = 'history-generating-spinner';
+        spinner.title = t('generating');
+        spinner.setAttribute('aria-label', t('generating'));
         sessionRow.appendChild(spinner);
     }
+    const menuButton = createMenuTrigger(controller, 'session', session.id, isMenuOpen);
     sessionRow.appendChild(menuButton);
 
     if (isMenuOpen) {

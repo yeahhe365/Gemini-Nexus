@@ -10,7 +10,7 @@ describe('input layout styles', () => {
 
         expect(baseCss).toMatch(/--sidebar-width:\s*16\.2rem/);
         expect(baseCss).toMatch(/--sidebar-collapsed-width:\s*52\.2px/);
-        expect(baseCss).toMatch(/--composer-max-width:\s*40\.32rem/);
+        expect(baseCss).toMatch(/--composer-max-width:\s*45rem/);
 
         expect(inputCss).toMatch(/\.footer\s*{[^}]*box-sizing:\s*border-box/s);
         expect(inputCss).toMatch(
@@ -37,14 +37,9 @@ describe('input layout styles', () => {
         expect(inputCss).toMatch(/\.composer-actions\s*{[^}]*justify-content:\s*space-between/s);
         expect(inputCss).toMatch(/\.composer-textarea-shell\s*{[^}]*cursor:\s*text/s);
         expect(inputCss).toMatch(/#prompt\s*{[^}]*min-height:\s*26px/s);
-        expect(inputCss).toMatch(
-            /#upload-btn,\s*#new-chat-composer-btn,\s*#send\s*{[^}]*width:\s*40px/s
-        );
-        // Composer new-chat button shares the upload button's icon-button treatment.
-        expect(inputCss).toMatch(
-            /#upload-btn,\s*#new-chat-composer-btn\s*{[^}]*color:\s*var\(--text-secondary\)/s
-        );
-        expect(inputCss).toMatch(/#new-chat-composer-btn svg\s*{[^}]*width:\s*20px/s);
+        expect(inputCss).toMatch(/#upload-btn,\s*#send\s*{[^}]*width:\s*36px/s);
+        expect(inputCss).toMatch(/#upload-btn\s*{[^}]*color:\s*var\(--text-secondary\)/s);
+        expect(inputCss).toMatch(/#upload-btn svg\s*{[^}]*width:\s*18px/s);
         expect(inputCss).not.toContain('.input-row');
 
         expect(attachmentsCss).toMatch(/\.image-preview\s*{[^}]*padding:\s*0 4px 8px/s);
@@ -80,27 +75,24 @@ describe('input layout styles', () => {
         expect(inputCss).toMatch(/\.tool-btn:focus-visible\s*{/s);
         // Narrow sidepanel hides text labels only — not the mask-based icon span.
         expect(inputCss).toMatch(
-            /@media\s*\(max-width:\s*600px\)[\s\S]*\.tools-primary\s+\.tool-btn\s+span:not\(\.tool-icon-img\)/s
+            /@container\s*\(max-width:\s*585px\)[\s\S]*\.tools-primary\s+\.tool-btn\s+span:not\(\.tool-icon-img\)/s
         );
         expect(inputCss).not.toMatch(
-            /@media\s*\(max-width:\s*600px\)[\s\S]*\.tools-primary\s+\.tool-btn\s+span\s*,/s
+            /@container\s*\(max-width:\s*585px\)[\s\S]*\.tools-primary\s+\.tool-btn\s+span\s*,/s
         );
     });
 
-    it('matches AMC send button styles and generating states', async () => {
+    it('uses theme colors for the send button and a distinct generating state', async () => {
         const inputCss = await readCss('input.css');
         const statesCss = await readCss('input_states.css');
 
         expect(inputCss).toMatch(/#send\s*{[^}]*width:\s*36px[^}]*height:\s*36px/is);
-        expect(inputCss).toMatch(/#send\s*{[^}]*background:\s*#3964fe/is);
+        expect(inputCss).toMatch(/#send\s*{[^}]*background:\s*var\(--primary\)/is);
+        expect(inputCss).toMatch(/#send\s*{[^}]*color:\s*var\(--on-primary\)/is);
+        expect(inputCss).toMatch(/#send:hover\s*{[^}]*background:\s*var\(--primary-hover\)/is);
         expect(inputCss).toMatch(
-            /\[data-theme=['"]dark['"]\]\s+#send\s*{[^}]*background:\s*#679efe/is
+            /#send\.is-empty:not\(\.generating\)\s*{[^}]*color:\s*var\(--text-tertiary\)/s
         );
-        expect(inputCss).toMatch(/#send:hover\s*{[^}]*background:\s*#3358e0/is);
-        expect(inputCss).toMatch(
-            /\[data-theme=['"]dark['"]\]\s+#send:hover\s*{[^}]*background:\s*#5a8de0/is
-        );
-        expect(inputCss).toMatch(/#send\.is-empty:not\(\.generating\)\s*{[^}]*opacity:\s*0\.4/s);
         expect(inputCss).toMatch(/#send svg\s*{[^}]*width:\s*16px[^}]*height:\s*16px/s);
 
         expect(statesCss).toMatch(

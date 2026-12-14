@@ -41,6 +41,34 @@ export class ScrollActions extends BaseActionHandler {
             deltaY,
         });
 
+        // CDP acknowledges the wheel before Chromium has applied its scroll
+        // step and fired scroll listeners. Wait for a quiet period across
+        // document and nested scrolls, including smooth animations.
+        try {
+            await this.cmd('Runtime.evaluate', {
+                expression: `new Promise(resolve => {
+                    let quiet;
+                    const finish = () => {
+                        clearTimeout(quiet);
+                        clearTimeout(deadline);
+                        document.removeEventListener('scroll', onScroll, true);
+                        resolve();
+                    };
+                    const onScroll = () => {
+                        clearTimeout(quiet);
+                        quiet = setTimeout(finish, 75);
+                    };
+                    const deadline = setTimeout(finish, 1000);
+                    document.addEventListener('scroll', onScroll, true);
+                    onScroll();
+                })`,
+                awaitPromise: true,
+            });
+        } catch {
+            // Restricted or newly navigated pages may not expose a runtime.
+        }
+        await this.waitHelper.waitForStableDOM?.(1000, 100);
+
         return `Scrolled (${deltaX},${deltaY}) at ${Math.round(x)},${Math.round(y)}${where}`;
     }
 }

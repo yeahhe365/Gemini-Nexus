@@ -1,56 +1,48 @@
-<p align="center">
-  <a href="./README.md">English</a> | <a href="./README.zh-CN.md">中文</a>
-</p>
-
 <div align="center">
-  <a href="https://github.com/yeahhe365/Gemini-Nexus">
-    <img src="logo.png" width="160" height="160" alt="Gemini Nexus Logo">
-  </a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/refraction-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/refraction.svg">
+    <img src="logo.png" width="84" height="84" alt="">
+  </picture>
 
 # Gemini Nexus
 
-### 赋予浏览器原生 AI 灵魂
-
+  <p>在 Chrome 里边读边问，随手翻译截图、提炼网页要点或查阅 PDF。</p>
   <p>
-    <img src="https://img.shields.io/badge/Google_Gemini-8E75B2?style=for-the-badge&logo=googlegemini&logoColor=white" alt="Gemini">
-    <img src="https://img.shields.io/badge/Chrome_Extension-MV3-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Chrome Extension">
-    <img src="https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white" alt="Vite">
+    <a href="./README.md" lang="en">English</a> · <strong>中文</strong> ·
+    <a href="#快速开始">快速开始</a> · <a href="#多驱动核心对比">模型服务对比</a> ·
+    <a href="https://github.com/yeahhe365/Gemini-Nexus/releases">下载发布版</a>
   </p>
-
-  <p>
-    <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript">
-    <img src="https://img.shields.io/badge/JavaScript-F7DF1E?style=flat-square&logo=javascript&logoColor=black" alt="JavaScript">
-    <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License">
-  </p>
-
-  <p>
-    <a href="README.md">English README</a>
-  </p>
-
----
-
 </div>
+
+> **v5.8.3** 精简了网页控制快照和安装包。侧栏和独立设置页共用保存规则，网页工具栏只读取显示模型所需的配置。
+
+![Chrome 中的 Gemini Nexus，包含模型选择器、对话输入框和三个快捷入口](docs/images/nexus-zh.webp)
 
 ### 项目简介
 
-**Gemini Nexus** 赋予浏览器原生 AI 灵魂,是一款集成 Gemini Web、Google Gemini API、OpenAI Compatible API 以及多个第三方专门 API 渠道的 Chrome 扩展程序。它不仅仅是一个侧边栏插件,而是通过注入式的**悬浮工具栏**、图像与截图输入、基于 Chrome DevTools Protocol 的**浏览器控制工具**以及可选的**外部 MCP 工具**,将 AI 的触角伸向网页浏览的每一个交互细节。
+在 Chrome 侧边栏或独立标签页打开 Gemini Nexus，选好模型，就可以选中网页文字、框选屏幕区域或上传文件来提问。分析 PDF 和文本文档时，请使用 Gemini API。
 
-### 逆向工程与数据流向披露
+关联网页后，点「阅读网页」可以提炼要点，也可以选中文字后点「引用」。在独立标签页中，首个入口会根据模型来源显示「分析图片」或「分析文件」。点「截图」可提取文字、翻译截图、截取区域或整个窗口。用方向键选择，按 **Esc** 关闭菜单并保留草稿。
 
-**Gemini Web 渠道**: 本扩展通过逆向工程访问 Google Gemini Web (gemini.google.com),提取页面 HTML 中的认证 token (`atValue`、`blValue`、`f.sid`) 并模仿浏览器请求,从而无需官方 API key 即可使用 Gemini Web。**这种方式很可能违反 Google 服务条款**,可能构成未授权访问。请求会携带您的会话凭证发送至 Google 服务器 (`gemini.google.com`、`push.clients6.google.com`)。
+宽屏右上角可以查看快捷键、切换浅色和深色模式，或跟随系统。窄侧栏的「新对话」在右上角，设置和 GitHub 入口在历史记录底部。在「设置 → API」中，点「已选」可只看勾选的模型。批量粘贴模型 ID 时可以每行一个，也可以用逗号分隔。
 
-**水印移除功能**: 对于 Gemini 生成的图片,本扩展会移除嵌入的水印(元数据标记)以便直接下载。这会移除 AI 生成内容的署名/签名。用户需注意版权 implications 和 Google 关于生成内容使用的政策。
+### 数据流向与使用风险
 
-**数据流向**: 用户文本、图片、上传文件会发送至所选 provider 的 API endpoint。Gemini Web 时数据流向 Google 服务器;其他 provider 时流向各自 endpoint(含用户配置的 MCP server)。API key 本地存储在 Chrome 扩展 storage,除所选 provider 外不传向任何第三方。
+使用 **Gemini 网页版** 聊天无需 API 密钥。每次发送时，扩展都会在后台新建一个 [Gemini 官网](https://gemini.google.com/app)标签页，通过页面上的控件选择模型，向 Google 发送本次消息和扩展中当前对话的本地上下文。扩展会读取网页显示的回答，完成后自动关闭该标签页。关闭标签页不会删除 Google 账号中的对话。
 
-**风险自负**: 使用 Gemini Web 或水印移除功能即意味着您承认潜在的服务条款违反,并承担相应后果。扩展作者提供这些功能仅用于研究/实验目的,不对滥用行为承担责任。
+**Gemini 网页朗读**等功能仍可能通过未公开的接口向 Google 发送所选文字，并在本地保存和使用 Google 账号的会话凭证。使用这些接口可能违反 Google 服务条款。常规网页聊天已停用旧版逆向请求。
+
+使用 **API 渠道** 时，所选服务会收到消息、附件及随消息发送的网页内容。扩展将 API 密钥保存在 Chrome 本地存储中，只向配置的服务地址发送对应的密钥。启用外部 MCP 工具后，相应的服务器也可能收到工具调用所需的数据。
+
+**移除水印**会去掉 Gemini 生成图片中的来源标记。使用前请查阅 Google 的相关政策并确认你有权处理该图片。网页接入和水印移除功能仅供研究与实验，使用者须自行承担相关风险和责任。
 
 ### 能力概览
 
 Gemini Nexus 当前围绕浏览器内 AI 工作流提供以下能力：
 
 - **Gemini Web**、**Gemini API**、**OpenAI Compatible API**、**OpenAI 官方 API**、**DeepSeek API**、**OpenRouter API**、**通义 / DashScope API**、**Anthropic API** 与 **智谱 API** 多提供方切换，支持按渠道配置 `Base URL`、`API Key` 与 `Model IDs`。
-- **Gemini Web 临时对话** 开关，可让 Web 渠道请求不进入 Gemini 近期对话。
+- 启用 **Gemini 网页版临时对话** 后，扩展只在官网确认已进入临时模式时才会发送消息。扩展仍会保留本地对话记录。
 - **Gemini API Google Search grounding** 支持，并在回复中展示联网来源。
 - **OpenAI Compatible API 联网搜索** 支持，可按当前接口使用 Responses API `web_search` 或 Chat Completions `web_search_options`。
 - **侧边栏按标签页显示范围控制**，支持减少在不需要标签页中的干扰。
@@ -64,17 +56,40 @@ Gemini Nexus 当前围绕浏览器内 AI 工作流提供以下能力：
 
 项目内置了多种驱动方案，位于 `services/providers`，并通过代码逻辑动态适配不同的使用场景：
 
-| 驱动方案              | 逻辑入口               | 支持模型                                     | 核心优势                                                            | 使用前提                |
-| :-------------------- | :--------------------- | :------------------------------------------- | :------------------------------------------------------------------ | :---------------------- |
-| **Web Client**        | `web.js`               | 当前 Gemini Web 聊天模式                     | **免 API Key**，复用 Gemini 网页版会话，支持可选临时对话            | 需保持 Google 账号登录  |
-| **Official API**      | `official.js`          | Gemini 4 Hydrogen / 4 Argon / 3.5 Flash-Lite | **极速响应**，支持 **Thinking** 与 Google Search grounding          | 需 Google AI Studio Key |
-| **OpenAI Compatible** | `openai_compatible.js` | GPT/Claude/兼容模型                          | **高扩展性**，支持 Chat Completions / Responses API 与可选联网搜索  | 需第三方服务密钥        |
-| **OpenAI 官方 API**   | `openai_compatible.js` | GPT 推理/搜索模型                            | 专门走 Responses API，支持 reasoning summary 与可选联网搜索         | 需 OpenAI API Key       |
-| **DeepSeek API**      | `openai_compatible.js` | DeepSeek 对话/推理模型                       | DeepSeek Chat Completions 默认端点，并显示 `reasoning_content`      | 需 DeepSeek API Key     |
-| **OpenRouter API**    | `openai_compatible.js` | OpenRouter 模型 ID                           | 可拉取 `/models`，支持 provider routing JSON 与原生 `reasoning`     | 需 OpenRouter API Key   |
-| **通义 / DashScope**  | `openai_compatible.js` | Qwen 文本与 VL 模型                          | 专门 DashScope 兼容端点，发送 `enable_thinking` 并支持 VL 图片输入  | 需 DashScope API Key    |
-| **Anthropic API**     | `anthropic.js`         | Claude 模型                                  | 原生 Messages API，支持图片输入与 extended thinking 流式显示        | 需 Anthropic API Key    |
-| **智谱 API**          | `openai_compatible.js` | GLM 模型                                     | 专门 GLM Chat Completions profile，并发送原生 thinking 开关 payload | 需智谱 API Key          |
+| 驱动方案              | 逻辑入口               | 支持模型                                           | 核心优势                                                           | 使用前提                |
+| :-------------------- | :--------------------- | :------------------------------------------------- | :----------------------------------------------------------------- | :---------------------- |
+| **Web Client**        | `web_tab.js`           | Auto / 4 Hydrogen / 4 Neon / 4 Carbon              | 无需 API 密钥，可启用临时对话                                      | 取决于官网账号权限      |
+| **Official API**      | `official.js`          | Gemini 4 Hydrogen / Neon / Carbon / 3.5 Flash-Lite | **极速响应**，支持 **Thinking** 与 Google Search grounding         | 需 Google AI Studio Key |
+| **OpenAI Compatible** | `openai_compatible.js` | GPT/Claude/兼容模型                                | **高扩展性**，支持 Chat Completions / Responses API 与可选联网搜索 | 需第三方服务密钥        |
+| **OpenAI 官方 API**   | `openai_compatible.js` | GPT-6.1 Terra / 6.2 Sol / 6.3 Astra / 6 Luna       | 专门走 Responses API，支持 reasoning summary 与可选联网搜索        | 需 OpenAI API Key       |
+| **DeepSeek API**      | `openai_compatible.js` | DeepSeek V4.1 Flash / V4 Pro                       | DeepSeek Chat Completions 默认端点，并显示 `reasoning_content`     | 需 DeepSeek API Key     |
+| **OpenRouter API**    | `openai_compatible.js` | OpenRouter 模型 ID                                 | 可拉取 `/models`，支持 provider routing JSON 与原生 `reasoning`    | 需 OpenRouter API Key   |
+| **通义 / DashScope**  | `openai_compatible.js` | Qwen4 Max / 35B A3B / Qwen3.8 Flash                | 专门 DashScope 兼容端点，发送 `enable_thinking` 并支持 VL 图片输入 | 需 DashScope API Key    |
+| **Anthropic API**     | `anthropic.js`         | Claude Sonnet / Opus / Haiku 5.5 / Fable 5.2       | 原生 Messages API，支持图片输入与 extended thinking 流式显示       | 需 Anthropic API Key    |
+| **智谱 API**          | `openai_compatible.js` | GLM-5.4 / 5.3 Flash / 5.3 FlashX                   | GLM-5.4 与 5.3 系列保持思考开启，按档位调整强度                    | 需智谱 API Key          |
+
+在聊天顶部打开模型菜单，搜索模型名、来源或 ID。搜 `Neon` 可以看到 Gemini 网页版、Gemini API 和 OpenRouter 三个来源。选择其他来源会打开对应设置，核对服务地址、权限和费用后点 **保存更改**。直接关闭设置即可取消切换。网页版和官方 API 会分别记住你的选择。
+
+#### Gemini 网页版模型
+
+根据 [Google 的个人账号聊天说明](https://support.google.com/gemini/answer/18648722?hl=en)，各套餐可用的模型如下。实际选项取决于当前账号的权限和剩余额度，请以官网菜单为准。
+
+| 菜单选项         | 所需套餐              | 适用场景                      |
+| ---------------- | --------------------- | ----------------------------- |
+| **Auto**（默认） | 免费及以上            | Gemini 自动选择模型和思考深度 |
+| **4 Hydrogen**   | Google AI Plus 及以上 | 日常问答                      |
+| **4 Neon**       | Google AI Pro 及以上  | 深入分析                      |
+| **4 Carbon**     | Google AI Ultra       | 复杂编程任务                  |
+
+手动选择模型后，点击模型旁的按钮或按 **Alt+T**，可在快速（低）、均衡（中）和深度（高）之间切换。Auto 会隐藏此按钮并保留上次的手动档位。如果扩展无法确认所选模型、使用权限或手动思考档位，就会停止发送并提示原因。
+
+从旧版升级时，网页版保留 Hydrogen，将 Argon 迁移到 Neon，将 3.5 Flash-Lite 和 3.1 Pro 迁移到 Auto。若官网未开放已选模型，请手动选择 Auto 或账号可用的其他模型。
+
+#### API 模型
+
+**更新模型清单**　点 **切换模型来源**。Gemini API、OpenAI 官方、OpenAI 兼容、DeepSeek、Anthropic 和 OpenRouter 支持 **刷新**。刷新只请求所配置的模型清单，选中需要的项目后再保存。通义和智谱可用 **补充预设** 或手动填写 ID。自定义接口的清单可能包含无法对话的模型，实际权限由服务商决定。
+
+Google 已[公告弃用 Gemini API 的 Argon](https://ai.google.dev/gemini-api/docs/deprecations#gemini-4-models)。对于使用官方地址且未修改预设列表的 Gemini API 配置，扩展会将原先选中的 Argon 迁移到 Carbon。各模型费用可能不同，请在发送前核对。自定义地址及手动编辑的列表保持原样。
 
 ### 浏览器控制能力集
 
@@ -128,33 +143,40 @@ Gemini Nexus 可以选择连接到一个或多个外部 MCP 服务器（通过 *
     - **屏幕/窗口截图**：侧边栏可通过浏览器的 `display-capture` 能力选择其他屏幕或应用窗口作为图像输入。
     - **浮窗探测**：自动识别网页图片并生成悬浮 AI 分析按钮。
     - **生成图像展示**：展示拉取到的 Gemini 原图，不在本地重写图片像素。
-    - Gemini Web 逆向驱动当前支持图片附件；PDF、文本、文档类附件请使用 Gemini API 渠道。
+    - 网页版的附件功能取决于官网和账号权限。阅读 PDF、文本和其他文档时请使用 Gemini API。
 - **安全渲染**：所有 Markdown、LaTeX 公式及代码块均在 `sandbox` 隔离环境中渲染，确保主页面安全。
 
 ### Gemini Web 维护说明
 
-Gemini Web **依赖逆向协议**,在无官方授权的情况下访问 Google 内部 API,这很可能违反 Google 服务条款。契约可能随网站更新而变化,当前状态记录在 [`docs/gemini-web-reverse.md`](docs/gemini-web-reverse.md),包含已验证 token、RPC 路径、上传流程、模型 hash、临时对话标记、暂不支持的 image-preview 模型路由,以及手动漂移检查命令。
+官网界面更新可能会影响模型切换和回答读取。遇到问题时，请在[官网](https://gemini.google.com/app)核对当前账号的可用选项，再查看 `shared/models/web_model_catalog.js` 和 `services/providers/web_tab.js`。旧版协议的维护记录保存在 [`docs/gemini-web-reverse.md`](docs/gemini-web-reverse.md)。
 
 ### 快速开始
+
+#### 安装发布版
+
+1. 将 `gemini-nexus-v5.8.3.zip` 解压到准备长期保留的目录。如果已有解压好的文件夹，可跳过此步。公开发布的安装包可在 [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases) 的 **Assets** 中查看。
+2. 在 Chrome 地址栏打开 `chrome://extensions/`，开启右上角的**开发者模式**。
+3. 点击**加载已解压的扩展程序**，选择解压后包含 `manifest.json` 的文件夹。
+4. 打开 Gemini Nexus，在**设置 → API** 中选择模型服务。首次发送消息前，请了解所选服务会接收哪些数据。
+
+#### 更新已加载的扩展
+
+首次安装时才需要选择文件夹。更新前请保存草稿、关闭侧边栏，用新版文件替换原文件夹中的扩展文件，保持 `manifest.json` 的路径不变。在 `chrome://extensions/` 找到 Gemini Nexus，点击卡片上的**重新加载**，核对版本号。已打开的网页需要刷新才能使用新版划词工具。请保留已安装的扩展，卸载可能会清除本地对话和设置。
+
+#### 从源码构建与打包
+
+请在源码根目录下运行以下命令。项目的持续集成环境使用 Node.js 22。
+
+```bash
+npm ci
+npm run package:extension
+```
+
+按上面的第 2 至 4 步安装，第 3 步选择 `artifacts/chrome-extension`。打包命令会合并内容脚本并准备扩展清单。单独运行 `npm run build` 只会在 `dist/` 中生成界面文件。
 
 #### 仓库结构
 
 本仓库根目录就是可运行的 Chrome 扩展项目根目录。`package.json`、`manifest.json`、Vite 配置、源码、测试和打包脚本都位于根目录。跨运行域共享的工具代码位于 `shared/`，并按能力分组到 `shared/attachments/`、`shared/config/`、`shared/dom/`、`shared/logging/`、`shared/mcp/`、`shared/media/`、`shared/messaging/`、`shared/models/`、`shared/settings/`、`shared/text/`、`shared/ui/` 和 `shared/utils/`；不再保留顶层 `shared/*.js` 兼容入口。模块目录的聚合入口统一使用目录内 `index.js`，避免出现同级 `foo.js` 与 `foo/` 并存；运行域入口保留为各运行域根部的 `index.js`，例如 `background/index.js`、`content/index.js`、`sandbox/index.js`、`sidepanel/index.js`，以及独立设置页 `settings/index.js`。运行时代码文件使用 `snake_case`，仓库工具脚本和工作流文件可使用 `kebab-case`。
-
-#### 安装步骤
-
-1. 从 [Releases](https://github.com/yeahhe365/Gemini-Nexus/releases) 下载最新 ZIP 包并解压。
-2. Chrome 访问 `chrome://extensions/`，右上角开启 **“开发者模式”**。
-3. 点击 **“加载已解压的扩展程序”**，选择解压后的文件夹即可。
-
-#### 从源码构建与打包
-
-```bash
-npm install
-npm run package:extension
-```
-
-打包完成后，Chrome 的 **“加载已解压的扩展程序”** 应选择 `artifacts/chrome-extension`。开发调试时也可以直接加载仓库根目录，但发布或手动安装推荐使用打包目录；`npm run build` 生成的 `dist/` 只是 Vite UI 构建产物，不是完整扩展目录。发布包会把多个 content scripts 按 `manifest.json` 中的顺序合并为单个 `content/index.js`，并重写包内 manifest，避免发布产物依赖一长串手工脚本顺序。
 
 #### 发布到 Chrome Web Store
 

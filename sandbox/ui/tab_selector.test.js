@@ -5,25 +5,11 @@ import { TabSelectorTemplate } from './templates/tab_selector.js';
 import { HeaderTemplate } from './templates/header.js';
 import { TemplateIcons } from './templates/icons.js';
 import { TabSelectorController } from './tab_selector.js';
-
-vi.mock('../core/i18n.js', () => ({
-    t: (key) =>
-        ({
-            browserControlReady: 'Ready',
-            browserControlDebugging: 'Debugging',
-            browserControlNoTab: 'Choose a tab to control',
-            browserControlUnavailable: 'Unavailable',
-            browserControlUnavailableReason: 'Cannot control this page',
-            controlThisTab: 'Control this tab',
-            controlTabInBackground: 'Control without switching',
-            currentTab: 'Current',
-            selectTabTooltip: 'Select a tab to control',
-            noTabsFound: 'No open tabs found.',
-        })[key] || key,
-}));
+import { applyTranslations, setLanguagePreference } from '../core/i18n.js';
 
 describe('TabSelectorController browser control bar', () => {
     beforeEach(() => {
+        setLanguagePreference('en');
         document.body.innerHTML = HeaderTemplate + TabSelectorTemplate;
     });
 
@@ -80,6 +66,69 @@ describe('TabSelectorController browser control bar', () => {
         expect(
             document.getElementById('browser-control-bar').classList.contains('is-attached')
         ).toBe(true);
+    });
+
+    it('translates the connection status without replacing the controlled page title', () => {
+        const controller = new TabSelectorController();
+        const tab = { id: 8, title: 'Fixture', url: 'https://fixture.test/' };
+        controller.setControlVisible(true);
+        controller.updateControlState({ tab, attached: true });
+        setLanguagePreference('zh');
+        applyTranslations();
+        expect(controller.controlTitle.textContent).toBe('Fixture');
+        expect(controller.controlStatus.textContent).toBe('调试中');
+        expect(controller.controlMeta.textContent).toBe('fixture.test');
+        controller.updateControlState({ tab: { ...tab, controllable: false } });
+        setLanguagePreference('en');
+        applyTranslations();
+        expect(controller.controlStatus.textContent).toBe('Unavailable');
+        controller.updateControlState({ tab: null });
+        setLanguagePreference('zh');
+        applyTranslations();
+        expect(controller.controlTitle.textContent).toBe('选择要控制的标签页');
+        expect(controller.controlStatus.textContent).toBe('就绪');
+    });
+
+    it.each(['Enter', ' '])(
+        'leaves %j on the background lock button to its native click',
+        (key) => {
+            const controller = new TabSelectorController();
+            const onSelect = vi.fn();
+            controller.open([{ id: 5, title: 'Fixture' }], onSelect, 8);
+            const row = document.querySelector('[data-tab-id="5"]');
+            const lock = row.querySelector('.tab-lock-only-btn');
+            const keydown = () =>
+                new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+            lock.focus();
+            expect(lock.dispatchEvent(keydown())).toBe(true);
+            expect(onSelect).not.toHaveBeenCalled();
+            // JSDOM does not synthesize native button activation for keyboard events.
+            lock.click();
+            expect(onSelect).toHaveBeenCalledExactlyOnceWith(5, false);
+            row.focus();
+            expect(row.dispatchEvent(keydown())).toBe(false);
+            expect(onSelect).toHaveBeenLastCalledWith(5, true);
+        }
+    );
+
+    it('consumes Escape in the selector and clears stale choices when control stops', () => {
+        const controller = new TabSelectorController();
+        controller.setControlVisible(true);
+        const onSelect = vi.fn();
+        controller.open([{ id: 5, title: 'Fixture' }], onSelect, 8);
+        const esc = new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+        });
+        document.dispatchEvent(esc);
+        expect(esc.defaultPrevented).toBe(true);
+        expect(controller.modal.classList.contains('visible')).toBe(false);
+        controller.open([{ id: 5, title: 'Fixture' }], onSelect, 8);
+        controller.setControlVisible(false);
+        expect(controller.modal.classList.contains('visible')).toBe(false);
+        expect(controller.listEl.childElementCount).toBe(0);
+        expect(controller.onSelect).toBeNull();
     });
 
     it('renders unavailable tabs disabled and keeps lock-only action separate', () => {

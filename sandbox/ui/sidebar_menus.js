@@ -1,9 +1,75 @@
 import { t } from '../core/i18n.js';
 import { TemplateIcons } from './templates/icons.js';
 
+function triggerId(type, id) {
+    return `history-${type}-options-${id}`;
+}
+
+export function createMenuTrigger(controller, type, id, isOpen) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = triggerId(type, id);
+    button.className = 'history-menu-trigger';
+    if (type === 'group') button.classList.add('history-group-menu-trigger');
+    button.innerHTML = TemplateIcons.MORE_HORIZONTAL;
+    button.title = t('moreOptions');
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-haspopup', 'menu');
+    button.setAttribute('aria-expanded', String(isOpen));
+    button.onclick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (isOpen) {
+            controller.closeItemMenu();
+            return;
+        }
+        if (type === 'group') controller.openGroupMenu(id);
+        else controller.openItemMenu(id);
+
+        // The controller rebuilds the list, so focus an item in the new DOM.
+        const menu = controller.listEl.querySelector('.history-item-menu');
+        if (!menu) return;
+        menu.scrollIntoView?.({ block: 'nearest' });
+        menu.firstElementChild?.focus();
+    };
+    return button;
+}
+
+function createMenu(controller, type, id) {
+    const menu = document.createElement('div');
+    menu.className = 'history-item-menu';
+    if (type === 'group') menu.classList.add('history-group-menu');
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-labelledby', triggerId(type, id));
+    menu.onclick = (event) => event.stopPropagation();
+    menu.onkeydown = (event) => {
+        if (event.key === 'Escape' || event.key === 'Tab') {
+            // Allow Tab to continue from the restored trigger.
+            if (event.key === 'Escape') event.preventDefault();
+            event.stopPropagation();
+            controller.closeItemMenu();
+            document.getElementById(triggerId(type, id))?.focus();
+            return;
+        }
+        const items = Array.from(menu.children);
+        const index = items.indexOf(event.target);
+        const next = {
+            ArrowDown: (index + 1) % items.length,
+            ArrowUp: (index + items.length - 1) % items.length,
+            Home: 0,
+            End: items.length - 1,
+        }[event.key];
+        if (!Number.isInteger(next)) return;
+        event.preventDefault();
+        items[next].focus();
+    };
+    return menu;
+}
+
 function createMenuItem({ className = '', icon, label, onClick }) {
     const item = document.createElement('button');
     item.type = 'button';
+    item.tabIndex = -1;
     item.className = ['history-menu-item', className].filter(Boolean).join(' ');
     item.setAttribute('role', 'menuitem');
 
@@ -23,10 +89,7 @@ function createMenuItem({ className = '', icon, label, onClick }) {
 }
 
 export function createGroupItemMenu(controller, group) {
-    const menu = document.createElement('div');
-    menu.className = 'history-item-menu history-group-menu';
-    menu.setAttribute('role', 'menu');
-    menu.onclick = (clickEvent) => clickEvent.stopPropagation();
+    const menu = createMenu(controller, 'group', group.id);
 
     const renameItem = createMenuItem({
         icon: TemplateIcons.EDIT,
@@ -51,10 +114,7 @@ export function createGroupItemMenu(controller, group) {
 }
 
 export function createHistoryItemMenu(controller, session) {
-    const menu = document.createElement('div');
-    menu.className = 'history-item-menu';
-    menu.setAttribute('role', 'menu');
-    menu.onclick = (clickEvent) => clickEvent.stopPropagation();
+    const menu = createMenu(controller, 'session', session.id);
 
     const renameItem = createMenuItem({
         icon: TemplateIcons.EDIT,

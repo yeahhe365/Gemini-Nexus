@@ -1,10 +1,7 @@
 (function () {
     class InputManager {
         constructor() {
-            this.sourceInputElement = null;
-            this.sourceSelectionRange = null;
-            this.sourceSelectionStart = null;
-            this.sourceSelectionEnd = null;
+            this.reset();
         }
 
         capture() {
@@ -70,33 +67,23 @@
 
                     element.focus();
 
-                    if (replace) {
-                        element.value = value.substring(0, start) + text + value.substring(end);
-                        element.selectionStart = element.selectionEnd = start + text.length;
-                    } else {
-                        element.value = value.substring(0, end) + text + value.substring(end);
-                        element.selectionStart = element.selectionEnd = end + text.length;
-                    }
+                    const insertionPoint = replace ? start : end;
+                    element.value =
+                        value.substring(0, insertionPoint) + text + value.substring(end);
+                    element.selectionStart = element.selectionEnd = insertionPoint + text.length;
 
                     element.dispatchEvent(new Event('input', { bubbles: true }));
                 } else if (element.isContentEditable) {
                     element.focus();
 
-                    if (replace && range) {
+                    if (range) {
                         const selection = window.getSelection();
                         selection.removeAllRanges();
-                        selection.addRange(range);
-                        document.execCommand('insertText', false, text);
-                    } else {
-                        if (range) {
-                            const selection = window.getSelection();
-                            selection.removeAllRanges();
-                            const endRange = range.cloneRange();
-                            endRange.collapse(false);
-                            selection.addRange(endRange);
-                        }
-                        document.execCommand('insertText', false, text);
+                        const target = replace ? range : range.cloneRange();
+                        if (!replace) target.collapse(false);
+                        selection.addRange(target);
                     }
+                    document.execCommand('insertText', false, text);
                     element.dispatchEvent(new Event('input', { bubbles: true }));
                 }
                 return true;
@@ -108,14 +95,6 @@
 
         hasSource() {
             return !!this.sourceInputElement;
-        }
-
-        get source() {
-            return this.sourceInputElement;
-        }
-
-        get range() {
-            return this.sourceSelectionRange;
         }
 
         reset() {

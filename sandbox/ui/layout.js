@@ -12,8 +12,7 @@ export function renderLayout() {
     const LayoutTemplate =
         SidebarTemplate +
         HeaderTemplate +
-        ChatTemplate +
-        FooterTemplate +
+        `<main class="chat-workspace">${ChatTemplate}${FooterTemplate}</main>` +
         ViewerTemplate +
         TabSelectorTemplate +
         SettingsModalTemplate;

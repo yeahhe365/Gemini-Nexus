@@ -20,7 +20,9 @@ describe('SidebarTemplate', () => {
         expect(brand.tagName).toBe('BUTTON');
         expect(brand.className).toBe('sidebar-brand');
         expect(brand.getAttribute('type')).toBe('button');
-        expect(brand.querySelector('.sidebar-brand-logo').getAttribute('src')).toBe('../logo.png');
+        expect(brand.querySelector('.sidebar-brand-logo').src).toBe(
+            new URL('../../../assets/icons/nexus.svg', import.meta.url).href
+        );
         expect(brand.querySelector('.sidebar-brand-logo').getAttribute('aria-hidden')).toBe('true');
         expect(brand.querySelector('.sidebar-header-title').textContent).toBe('Gemini Nexus');
         expect(brand.querySelector('.sidebar-header-title').className).toBe('sidebar-header-title');
@@ -31,7 +33,12 @@ describe('SidebarTemplate', () => {
 
         const searchPanel = actions.querySelector('.search-container');
         expect(searchPanel.hasAttribute('hidden')).toBe(true);
-        expect(searchPanel.querySelector('#history-search')).not.toBeNull();
+        expect(searchPanel.id).toBe(
+            actions.querySelector('#sidebar-search-toggle').getAttribute('aria-controls')
+        );
+        expect(searchPanel.querySelector('#history-search').getAttribute('data-i18n-title')).toBe(
+            'searchPlaceholder'
+        );
         expect(searchPanel.querySelector('#history-search-clear')).not.toBeNull();
 
         expect(historySection.querySelector('.history-list-label')).toBeNull();
@@ -45,7 +52,14 @@ describe('SidebarTemplate', () => {
         expect(collapsedRail.querySelector('#collapsed-settings-btn')).not.toBeNull();
 
         const recentPopover = sidebar.querySelector('#collapsed-recent-popover');
-        expect(recentPopover).not.toBeNull();
+        expect(recentPopover.id).toBe(
+            collapsedRail.querySelector('#collapsed-recent-chats-btn').getAttribute('aria-controls')
+        );
+        expect(recentPopover.getAttribute('data-i18n-title')).toBe('recentChats');
+        for (const button of collapsedRail.querySelectorAll('button')) {
+            expect(button.getAttribute('data-i18n-title')).toBeTruthy();
+            expect(button.getAttribute('aria-label')).toBe(button.title);
+        }
         expect(recentPopover.className).toContain('collapsed-recent-popover');
         expect(recentPopover.hasAttribute('hidden')).toBe(true);
     });

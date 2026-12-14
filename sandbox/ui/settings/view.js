@@ -73,46 +73,56 @@ export class SettingsView {
         if (btnSave) btnSave.addEventListener('click', () => this.handleSave());
         if (btnReset) btnReset.addEventListener('click', () => this.handleReset());
 
-        const tabs = document.querySelectorAll('.settings-tab');
-        const sections = document.querySelectorAll('.settings-section');
+        const tablist = modal?.querySelector('.settings-tabs');
+        if (!tablist) return;
+
+        const tabs = [...tablist.querySelectorAll('.settings-tab')];
+        const sections = modal.querySelectorAll('.settings-section');
         const tabTitle = getSettingsElement('settings-tab-title');
+        const settingsBody = modal.querySelector('.settings-body');
+        const compactLayout = window.matchMedia('(max-width: 720px)');
+        const updateOrientation = () => {
+            tablist.setAttribute(
+                'aria-orientation',
+                compactLayout.matches ? 'horizontal' : 'vertical'
+            );
+        };
+        updateOrientation();
+        compactLayout.addEventListener('change', updateOrientation);
 
-        tabs.forEach((tab) => {
-            const activateTab = () => {
-                const targetTab = tab.getAttribute('data-tab');
+        const activateTab = (tab) => {
+            for (const item of tabs) {
+                const selected = item === tab;
+                item.classList.toggle('active', selected);
+                item.setAttribute('aria-selected', String(selected));
+                item.tabIndex = selected ? 0 : -1;
+            }
+            for (const section of sections) {
+                section.classList.toggle('active', section.dataset.section === tab.dataset.tab);
+            }
+            const label = tab.querySelector('.tab-label');
+            if (tabTitle && label) {
+                tabTitle.textContent = label.textContent;
+                tabTitle.dataset.i18n = label.dataset.i18n;
+            }
+            if (settingsBody) settingsBody.scrollTop = 0;
+        };
 
-                tabs.forEach((settingsTab) => {
-                    settingsTab.classList.remove('active');
-                    settingsTab.setAttribute('aria-selected', 'false');
-                });
-                sections.forEach((settingsSection) => settingsSection.classList.remove('active'));
-
-                tab.classList.add('active');
-                tab.setAttribute('aria-selected', 'true');
-                const activeSection = document.querySelector(
-                    `.settings-section[data-section="${targetTab}"]`
-                );
-                if (activeSection) activeSection.classList.add('active');
-
-                if (tabTitle) {
-                    const labelSpan = tab.querySelector('.tab-label');
-                    if (labelSpan) {
-                        tabTitle.textContent = labelSpan.textContent;
-                        const i18nKey = labelSpan.getAttribute('data-i18n');
-                        if (i18nKey) {
-                            tabTitle.setAttribute('data-i18n', i18nKey);
-                        } else {
-                            tabTitle.removeAttribute('data-i18n');
-                        }
-                    }
-                }
-            };
-
-            tab.addEventListener('click', activateTab);
-            tab.addEventListener('keydown', (keyEvent) => {
-                if (keyEvent.key !== 'Enter' && keyEvent.key !== ' ') return;
-                keyEvent.preventDefault();
-                activateTab();
+        tabs.forEach((tab, index) => {
+            tab.addEventListener('click', () => activateTab(tab));
+            tab.addEventListener('keydown', (event) => {
+                if (event.altKey || event.ctrlKey || event.metaKey) return;
+                const previous = compactLayout.matches ? 'ArrowLeft' : 'ArrowUp';
+                const next = compactLayout.matches ? 'ArrowRight' : 'ArrowDown';
+                let target;
+                if (event.key === previous) target = tabs[(index + tabs.length - 1) % tabs.length];
+                else if (event.key === next) target = tabs[(index + 1) % tabs.length];
+                else if (event.key === 'Home') target = tabs[0];
+                else if (event.key === 'End') target = tabs.at(-1);
+                else return;
+                event.preventDefault();
+                activateTab(target);
+                target.focus();
             });
         });
     }
@@ -140,21 +150,23 @@ export class SettingsView {
         if (saveStatus) {
             saveStatus.textContent = t('settingsSaved');
             saveStatus.hidden = false;
-            saveStatus.classList.add('is-visible');
         }
 
-        this._saveFeedbackTimer = setTimeout(() => {
-            if (btnSave) {
-                btnSave.classList.remove('is-saved');
-                btnSave.disabled = false;
-            }
-            if (saveStatus) {
-                saveStatus.classList.remove('is-visible');
-                saveStatus.hidden = true;
-                saveStatus.textContent = '';
-            }
-            this._saveFeedbackTimer = null;
-        }, 1800);
+        this._saveFeedbackTimer = setTimeout(() => this.clearSaveFeedback(), 1800);
+    }
+
+    clearSaveFeedback() {
+        const { btnSave, saveStatus } = this.elements;
+        clearTimeout(this._saveFeedbackTimer);
+        this._saveFeedbackTimer = null;
+        if (btnSave) {
+            btnSave.classList.remove('is-saved');
+            btnSave.disabled = false;
+        }
+        if (saveStatus) {
+            saveStatus.hidden = true;
+            saveStatus.textContent = '';
+        }
     }
 
     getFormData() {
@@ -185,7 +197,16 @@ export class SettingsView {
 
     open() {
         if (this.elements.modal) {
-            this.elements.modal.classList.add('visible');
+            const modal = this.elements.modal;
+            if (!modal.classList.contains('visible')) {
+                this.returnFocus = document.activeElement;
+                this.background = [...modal.parentElement.children].filter(
+                    (element) =>
+                        element !== modal && !element.inert && element instanceof HTMLElement
+                );
+                for (const element of this.background) element.inert = true;
+            }
+            modal.classList.add('visible');
 
             const firstTab = document.querySelector('.settings-tab[data-tab="connection"]');
             if (firstTab) firstTab.click();
@@ -204,6 +225,7 @@ export class SettingsView {
             }
 
             this.fire('onOpen');
+            firstTab?.focus({ preventScroll: true });
         }
     }
 
@@ -217,10 +239,12 @@ export class SettingsView {
             this._escapeKeyHandler = null;
         }
 
-        if (this._saveFeedbackTimer) {
-            clearTimeout(this._saveFeedbackTimer);
-            this._saveFeedbackTimer = null;
-        }
+        if (this._saveFeedbackTimer) this.clearSaveFeedback();
+        for (const element of this.background || []) element.inert = false;
+        this.background = null;
+        this.fire('onClose');
+        this.returnFocus?.focus({ preventScroll: true });
+        this.returnFocus = null;
     }
 
     setShortcuts(shortcuts) {
@@ -288,8 +312,8 @@ export class SettingsView {
         return this.about.getCurrentVersion();
     }
 
-    displayUpdateStatus(latest, current, isUpdateAvailable) {
-        this.about.displayUpdateStatus(latest, current, isUpdateAvailable);
+    displayUpdateStatus(latest, isUpdateAvailable) {
+        this.about.displayUpdateStatus(latest, isUpdateAvailable);
     }
 
     setAppVersion(version) {

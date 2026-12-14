@@ -26,10 +26,65 @@ describe('ActionWaiter event waits', () => {
         };
     }
 
+    it('does not run an action cancelled during frame discovery', async () => {
+        const connection = createConnection();
+        let cancelled = false;
+        connection.isActionCancelled = () => cancelled;
+        connection.sendCommand = vi.fn(async (method) => {
+            if (method === 'Page.getFrameTree') cancelled = true;
+            return {};
+        });
+        const action = vi.fn();
+        await expect(new ActionWaiter(connection).execute(action)).rejects.toThrow('stopped');
+        expect(action).not.toHaveBeenCalled();
+        expect(connection.addListener).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('disposes the navigation watcher if the action itself is cancelled', async () => {
+        const connection = createConnection();
+        let cancelled = false;
+        connection.isActionCancelled = () => cancelled;
+        connection.sendCommand = vi.fn().mockResolvedValue({});
+        const helper = new ActionWaiter(connection);
+        const action = async () => {
+            cancelled = true;
+        };
+        await expect(helper.execute(action)).rejects.toThrow('stopped');
+        expect(connection.removeListener).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it.each([true, false])(
+        'stops a pending navigation promptly (attached=%s)',
+        async (attached) => {
+            const connection = createConnection();
+            connection.attached = attached;
+            let cancelled = false;
+            connection.isActionCancelled = () => cancelled;
+            connection.sendCommand = vi.fn().mockResolvedValue({});
+            const helper = new ActionWaiter(connection);
+            helper.waitForStableDOM = vi.fn();
+            const result = helper.execute(async () => {
+                connection.emit('Page.frameStartedNavigating', {
+                    navigationType: 'differentDocument',
+                });
+            });
+            const stopped = expect(result).rejects.toThrow('stopped');
+            await vi.advanceTimersByTimeAsync(0);
+            cancelled = true;
+            await vi.advanceTimersByTimeAsync(100);
+            await stopped;
+            expect(connection.removeListener).toHaveBeenCalledTimes(attached ? 1 : 0);
+            expect(helper.waitForStableDOM).not.toHaveBeenCalled();
+            expect(vi.getTimerCount()).toBe(0);
+        }
+    );
+
     it('removes the navigation-start listener after timeout', async () => {
         const connection = createConnection();
         const helper = new ActionWaiter(connection);
-        const wait = helper._waitForNavigationStart();
+        const wait = helper._createNavigationWatcher().wait();
 
         await vi.advanceTimersByTimeAsync(helper.timeouts.expectNavigationIn);
 
@@ -40,7 +95,10 @@ describe('ActionWaiter event waits', () => {
     it('removes the load-event listener after the event fires', async () => {
         const connection = createConnection();
         const helper = new ActionWaiter(connection);
-        const wait = helper._waitForLoadEvent();
+        const wait = helper._waitForEvent(
+            (method) => method === 'Page.loadEventFired',
+            helper.timeouts.navigation
+        );
 
         connection.emit('Page.loadEventFired');
 

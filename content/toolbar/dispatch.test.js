@@ -11,6 +11,30 @@ describe('ToolbarDispatcher', () => {
         await installDispatcher();
     });
 
+    it.each([true, false])(
+        'enables grammar actions only for editable selections (%s)',
+        async (editable) => {
+            const controller = {
+                currentSelection: 'Selected text',
+                lastSessionId: 'previous',
+                inputManager: { hasSource: () => editable },
+                ui: { getSelectedModel: () => 'auto', setGrammarMode: vi.fn() },
+                actions: { handleQuickAction: vi.fn() },
+            };
+
+            await new window.GeminiToolbarDispatcher(controller).dispatch('grammar');
+            expect(controller.ui.setGrammarMode).toHaveBeenCalledWith(editable);
+            expect(controller.lastSessionId).toBeNull();
+            expect(controller.actions.handleQuickAction).toHaveBeenCalledWith(
+                'grammar',
+                'Selected text',
+                undefined,
+                'auto',
+                undefined
+            );
+        }
+    );
+
     it('dispatches image text translation through the image translate prompt', async () => {
         const rect = { left: 10, top: 20, width: 200, height: 120 };
         const controller = {

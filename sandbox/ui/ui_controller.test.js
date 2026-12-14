@@ -2,6 +2,35 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { UIController } from './ui_controller.js';
+import { ChatTemplate } from './templates/chat.js';
+import { FooterTemplate } from './templates/footer.js';
+import { applyTranslations, setLanguagePreference } from '../core/i18n.js';
+
+describe('attachment affordances', () => {
+    it('keeps file suggestions consistent with the active adapter and preserves drafts across language changes', () => {
+        document.body.innerHTML = ChatTemplate + FooterTemplate;
+        const controller = Object.create(UIController.prototype);
+        controller.inputFn = document.getElementById('prompt');
+        controller.inputFn.value = 'draft';
+        const upload = document.querySelector('[data-empty-action="upload"]');
+        for (const provider of ['web', 'anthropic', 'openai', 'deepseek']) {
+            controller.updateAttachmentHints(provider);
+            expect(upload.textContent).toContain('Analyze an image');
+            expect(upload.textContent).not.toContain('PDF');
+            expect(controller.inputFn.placeholder).toContain('image');
+        }
+        controller.updateAttachmentHints('official');
+        expect(upload.textContent).toContain('PDF');
+        setLanguagePreference('zh');
+        applyTranslations();
+        expect(controller.inputFn.placeholder).toContain('文件');
+        expect(upload.textContent).toContain('分析文件');
+        controller.updateAttachmentHints('web');
+        expect(upload.textContent).toContain('分析图片');
+        expect(controller.inputFn.value).toBe('draft');
+        setLanguagePreference('en');
+    });
+});
 
 describe('UIController browser control visibility', () => {
     it('keeps the legacy switcher hidden with the hidden attribute', () => {

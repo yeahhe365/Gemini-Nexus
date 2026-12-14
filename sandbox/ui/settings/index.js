@@ -30,6 +30,7 @@ import {
 } from '../../../shared/messaging/index.js';
 import { formatT, setLanguagePreference, getLanguagePreference, t } from '../../core/i18n.js';
 import { SettingsView } from './view.js';
+import { ModelReview } from './model_review.js';
 import { compareVersionStrings, fetchGithubMetadata } from './github_metadata.js';
 import { formatLogDownloadText } from './log_download.js';
 import {
@@ -104,6 +105,7 @@ export class SettingsController {
 
         this.view = new SettingsView({
             onOpen: () => this.handleOpen(),
+            onClose: () => this.review.reset(),
             onSave: (formData) => this.saveSettings(formData),
             onReset: () => this.resetSettings(),
 
@@ -143,6 +145,8 @@ export class SettingsController {
             onImportSettings: (payload) => this.importSettings(payload),
         });
 
+        this.review = new ModelReview(this.view.connection);
+
         window.addEventListener('message', (messageEvent) => {
             const { action, payload } = messageEvent.data || {};
             if (action === 'BACKGROUND_MESSAGE' && payload?.logs) {
@@ -156,8 +160,11 @@ export class SettingsController {
         });
     }
 
-    open() {
+    open(target = null) {
+        this.review.reset();
+        this.review.target = target;
         this.view.open();
+        if (target) this.review.start(target);
     }
 
     close() {
@@ -167,12 +174,7 @@ export class SettingsController {
     handleOpen() {
         this.view.setShortcuts(this.shortcuts);
         this.view.setLanguageValue(getLanguagePreference());
-        this.view.setToggles(
-            this.textSelectionEnabled,
-            this.imageToolsEnabled,
-            this.generatedImageWatermarkRemovalEnabled,
-            this.imageToolsBlacklist
-        );
+        this.refreshToggles();
         this.view.setTextSelectionBlacklist(this.textSelectionBlacklist);
         this.view.setCustomSelectionTools(this.customSelectionTools);
         this.view.setAccountIndices(this.accountIndices);
@@ -189,7 +191,9 @@ export class SettingsController {
         requestGeneratedImageWatermarkRemovalFromStorage();
         requestAccountIndicesFromStorage();
         requestContextSettingsFromStorage();
-        requestConnectionSettingsFromStorage();
+        // The picker was built from the active connection. A second async restore
+        // here would replace the model draft as soon as the modal opens.
+        if (!this.review.target) requestConnectionSettingsFromStorage();
 
         this.refreshGithubMetadata();
     }
@@ -238,8 +242,10 @@ export class SettingsController {
 
         this.connectionData = buildConnectionSettingsForSave(
             formData.connection,
-            this.connectionData
+            this.connectionData,
+            this.review.target
         );
+        this.review.reset();
         saveConnectionSettingsToStorage(this.connectionData);
 
         if (this.callbacks.onSettingsChanged) {
@@ -338,14 +344,18 @@ export class SettingsController {
         this.view.setShortcuts(this.shortcuts);
     }
 
-    updateTextSelection(enabled) {
-        this.textSelectionEnabled = enabled;
+    refreshToggles() {
         this.view.setToggles(
             this.textSelectionEnabled,
             this.imageToolsEnabled,
             this.generatedImageWatermarkRemovalEnabled,
             this.imageToolsBlacklist
         );
+    }
+
+    updateTextSelection(enabled) {
+        this.textSelectionEnabled = enabled;
+        this.refreshToggles();
     }
 
     updateTextSelectionBlacklist(value) {
@@ -362,32 +372,17 @@ export class SettingsController {
         // Sandbox cannot use chrome.storage — blacklist is restored separately via
         // RESTORE_IMAGE_TOOLS_BLACKLIST from the parent sidepanel bridge.
         this.imageToolsEnabled = enabled;
-        this.view.setToggles(
-            this.textSelectionEnabled,
-            this.imageToolsEnabled,
-            this.generatedImageWatermarkRemovalEnabled,
-            this.imageToolsBlacklist
-        );
+        this.refreshToggles();
     }
 
     updateImageToolsBlacklist(blacklist) {
         this.imageToolsBlacklist = blacklist || '';
-        this.view.setToggles(
-            this.textSelectionEnabled,
-            this.imageToolsEnabled,
-            this.generatedImageWatermarkRemovalEnabled,
-            this.imageToolsBlacklist
-        );
+        this.refreshToggles();
     }
 
     updateGeneratedImageWatermarkRemoval(enabled) {
         this.generatedImageWatermarkRemovalEnabled = enabled !== false;
-        this.view.setToggles(
-            this.textSelectionEnabled,
-            this.imageToolsEnabled,
-            this.generatedImageWatermarkRemovalEnabled,
-            this.imageToolsBlacklist
-        );
+        this.refreshToggles();
     }
 
     updateConnectionSettings(settings) {
@@ -398,7 +393,7 @@ export class SettingsController {
             else this.connectionData.provider = DEFAULT_PROVIDER;
         }
 
-        this.view.setConnectionSettings(this.connectionData);
+        if (!this.review.target) this.view.setConnectionSettings(this.connectionData);
     }
 
     updateAppVersion(version) {
@@ -464,26 +459,7 @@ export class SettingsController {
     }
 
     updateProviderModelsResult(result) {
-        if (
-            !this.view ||
-            !this.view.connection ||
-            typeof this.view.connection.setProviderModelList !== 'function'
-        )
-            return;
-
-        if (!result || result.ok !== true) {
-            const errorMessage = result && result.error ? result.error : t('modelListFailed');
-            this.view.connection.setProviderModelListStatus(
-                formatT('mcpFailed', { error: errorMessage }),
-                true
-            );
-            return;
-        }
-
-        this.view.connection.setProviderModelList(
-            result.provider || null,
-            Array.isArray(result.models) ? result.models : []
-        );
+        this.view?.connection?.modelEditor?.receive(result);
     }
 
     updateSidebarBehavior(behavior) {
@@ -509,7 +485,7 @@ export class SettingsController {
             if (latestVersion) {
                 const currentVersion = this.view.getCurrentVersion() || 'v0.0.0';
                 const isNewer = compareVersionStrings(latestVersion, currentVersion) > 0;
-                this.view.displayUpdateStatus(latestVersion, currentVersion, isNewer);
+                this.view.displayUpdateStatus(latestVersion, isNewer);
             }
         } catch (error) {
             console.warn('GitHub fetch failed', error);

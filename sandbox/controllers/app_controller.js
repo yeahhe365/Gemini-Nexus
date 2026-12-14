@@ -11,9 +11,13 @@ import {
 import {
     getNextWebThinkingLevel,
     normalizeWebThinkingLevelForModel,
+    supportsWebThinking,
 } from '../../shared/models/web_thinking.js';
 import { isDedicatedApiProvider } from '../../shared/settings/dedicated_providers.js';
-import { formatLiveArtifactFollowupPrompt } from '../core/live_artifacts.js';
+import {
+    formatLiveArtifactFollowupPrompt,
+    getLiveArtifactLanguage,
+} from '../core/live_artifacts.js';
 
 export class AppController {
     constructor(sessionManager, uiController, imageManager) {
@@ -26,11 +30,11 @@ export class AppController {
         this.generatingSessionId = null;
         this.pageContextActive = false;
         this.browserControlActive = false;
+        this.browserControlEnablePending = false;
+        this.browserControlHasTarget = false;
         this.liveArtifactsEnabled = false;
         this.sidePanelScope = DEFAULT_SIDE_PANEL_SCOPE;
         this.currentTabId = null;
-        this.currentTabUrl = '';
-        this.currentTabTitle = '';
         this.boundSessionId = null;
         this.hostIsTab = false;
         this.sessionsRestored = false;
@@ -79,13 +83,8 @@ export class AppController {
         this.ui.chat.toggleLiveArtifacts?.(this.liveArtifactsEnabled);
     }
 
-    getUiLanguage() {
-        const lang = document.documentElement.lang || '';
-        return lang.toLowerCase().startsWith('en') ? 'en' : 'zh';
-    }
-
     async handleLiveArtifactFollowUp(payload) {
-        const prompt = formatLiveArtifactFollowupPrompt(payload, this.getUiLanguage());
+        const prompt = formatLiveArtifactFollowupPrompt(payload, getLiveArtifactLanguage());
         if (!prompt) return false;
 
         await this.prompt.sendText(prompt);
@@ -94,6 +93,10 @@ export class AppController {
 
     setBrowserControlActiveState(active) {
         this.browserControlActive = active === true;
+        if (!this.browserControlActive) {
+            this.browserControlEnablePending = false;
+            this.browserControlHasTarget = false;
+        }
 
         const browserControlButton = document.getElementById('browser-control-btn');
         if (browserControlButton) {
@@ -105,15 +108,23 @@ export class AppController {
         }
 
         this.ui.setBrowserControlVisible(this.browserControlActive);
+        if (!this.browserControlActive) {
+            this.ui.updateBrowserControlState?.({ tab: null, attached: false });
+        }
     }
 
     toggleBrowserControl(forceState = null) {
-        if (forceState !== null) {
-            if (this.browserControlActive === forceState) return;
-            this.setBrowserControlActiveState(forceState);
-        } else {
-            this.setBrowserControlActiveState(!this.browserControlActive);
+        const nextState = forceState === null ? !this.browserControlActive : forceState === true;
+        if (nextState === this.browserControlActive) return;
+
+        // A control task is a single run. Stop it when the user disables
+        // browser control, while leaving ordinary chat generations untouched.
+        if (!nextState && this.prompt.generatingWithBrowserControl === true) {
+            this.prompt.cancel();
         }
+
+        this.browserControlEnablePending = nextState;
+        this.setBrowserControlActiveState(nextState);
 
         // Signal background to start/stop debugger session immediately
         sendToBackground({
@@ -128,6 +139,7 @@ export class AppController {
     }
 
     handleTabSelected(tabId, shouldSwitch = true) {
+        if (!this.browserControlActive) return;
         sendToBackground({ action: 'SWITCH_TAB', tabId: tabId, switchVisual: shouldSwitch });
     }
 
@@ -183,8 +195,11 @@ export class AppController {
         const provider =
             connectionData?.provider ||
             (connectionData?.useOfficialApi === true ? 'official' : DEFAULT_PROVIDER);
-        if (provider === 'openai' && connectionData) {
-            connectionData.openaiSelectedModel = model;
+        if (connectionData) {
+            connectionData.selectedModel = model;
+            if (provider === 'openai') connectionData.openaiSelectedModel = model;
+            if (provider === 'web') connectionData.webSelectedModel = model;
+            if (provider === 'official') connectionData.officialSelectedModel = model;
         }
         if (isDedicatedApiProvider(provider) && connectionData) {
             const providers = connectionData.dedicatedApiProviders || {};
@@ -216,7 +231,7 @@ export class AppController {
         const provider =
             connectionData.provider ||
             (connectionData.useOfficialApi === true ? 'official' : DEFAULT_PROVIDER);
-        if (provider !== 'web') {
+        if (provider !== 'web' || !supportsWebThinking(model)) {
             this.ui.updateWebThinkingToggle?.(connectionData);
             return null;
         }
@@ -246,12 +261,12 @@ export class AppController {
         const provider =
             connectionData.provider ||
             (connectionData.useOfficialApi === true ? 'official' : DEFAULT_PROVIDER);
-        if (provider !== 'web') {
+        const model = this.getSelectedModel();
+        if (provider !== 'web' || !supportsWebThinking(model)) {
             this.ui.updateWebThinkingToggle?.(connectionData);
             return;
         }
 
-        const model = this.getSelectedModel();
         const nextLevel = getNextWebThinkingLevel(model, connectionData.webThinkingLevel);
         connectionData.webThinkingLevel = nextLevel;
         this.ui.updateWebThinkingToggle?.(connectionData);
@@ -353,8 +368,6 @@ export class AppController {
         }
         if (action === 'RESTORE_SIDE_PANEL_TAB_CONTEXT') {
             this.currentTabId = payload?.tabId || null;
-            this.currentTabUrl = payload?.url || '';
-            this.currentTabTitle = payload?.title || '';
             this.boundSessionId = payload?.sessionId || null;
             const pageContextAvailable =
                 Number.isInteger(this.currentTabId) && this.currentTabId > 0;
@@ -451,7 +464,9 @@ export class AppController {
                 return;
             }
             if (payload.action === 'BROWSER_CONTROL_TOGGLE_RESULT') {
-                if (payload.status === 'error' && this.browserControlActive === payload.enabled) {
+                if (this.browserControlActive !== payload.enabled) return;
+                this.browserControlEnablePending = false;
+                if (payload.status === 'error') {
                     this.setBrowserControlActiveState(!payload.enabled);
                     this.ui.updateStatus(payload.error || 'Browser control could not be updated.');
                     setTimeout(() => {
@@ -461,6 +476,14 @@ export class AppController {
                 return;
             }
             if (payload.action === 'BACKGROUND_REQUEST_ERROR') {
+                if (['GET_OPEN_TABS', 'SWITCH_TAB'].includes(payload.requestAction)) {
+                    // A failed picker request does not end the active prompt.
+                    this.ui.updateStatus(payload.error || t('browserControlUnavailable'));
+                    setTimeout(() => {
+                        if (!this.isGenerating) this.ui.updateStatus('');
+                    }, 3000);
+                    return;
+                }
                 // SEND_PROMPT sets isGenerating before the parent forwards the
                 // message. Clear loading if sendMessage failed mid-flight.
                 this.prompt.forceClearGenerating({
@@ -487,6 +510,7 @@ export class AppController {
                     }, 3000);
                     return;
                 }
+                if (!this.browserControlActive) return;
                 this.ui.openTabSelector(
                     payload.tabs,
                     (tabId, shouldSwitch) => this.handleTabSelected(tabId, shouldSwitch),
@@ -495,14 +519,35 @@ export class AppController {
                 return;
             }
             if (payload.action === 'TAB_LOCKED') {
-                if (this.ui && this.ui.updateBrowserControlState) {
-                    this.ui.updateBrowserControlState({
-                        tab: payload.tab || null,
-                        attached: payload.attached === true,
-                    });
-                } else if (this.ui && this.ui.tabSelector) {
-                    this.ui.tabSelector.updateTrigger(payload.tab);
+                if (!this.browserControlActive) return;
+                if (
+                    Number.isInteger(payload.tabId) &&
+                    Number.isInteger(this.currentTabId) &&
+                    payload.tabId !== this.currentTabId
+                ) {
+                    return;
                 }
+
+                if (payload.tab === null) {
+                    // An empty broadcast while Chrome is choosing a target is
+                    // normal. Only a confirmed lock can subsequently be lost.
+                    if (this.browserControlEnablePending || !this.browserControlHasTarget) return;
+                    // A deliberate close_page still has a final reply to deliver.
+                    if (this.prompt.generatingWithBrowserControl && !payload.closedByTool) {
+                        // The background already ended control. A global cancel
+                        // here could interrupt a newer task in another panel.
+                        this.prompt.cancel({ notifyBackground: false });
+                    }
+                    this.setBrowserControlActiveState(false);
+                    return;
+                }
+                if (!Number.isInteger(payload.tab?.id) || payload.tab.id <= 0) return;
+                this.browserControlHasTarget = true;
+                if (payload.attached === true) this.browserControlEnablePending = false;
+                this.ui.updateBrowserControlState({
+                    tab: payload.tab,
+                    attached: payload.attached === true,
+                });
                 return;
             }
             if (payload.action === 'PAGE_CONTEXT_RESULT') {

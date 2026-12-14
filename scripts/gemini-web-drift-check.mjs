@@ -38,13 +38,13 @@ export const GEMINI_WEB_EXPECTATIONS = Object.freeze({
 
 function extractConfiguredModelHashes() {
     const catalog =
-        /** @type {{ GeminiNexusWebModelCatalog: { getSupportedWebModelValues: () => string[] } }} */ (
+        /** @type {{ GeminiNexusWebModelCatalog: { getLegacyWebModelValues: () => string[] } }} */ (
             /** @type {unknown} */ (globalThis)
         ).GeminiNexusWebModelCatalog;
 
-    return /** @type {{ getSupportedWebModelValues: () => string[] }} */ (
+    return /** @type {{ getLegacyWebModelValues: () => string[] }} */ (
         catalog
-    ).getSupportedWebModelValues();
+    ).getLegacyWebModelValues();
 }
 
 /**

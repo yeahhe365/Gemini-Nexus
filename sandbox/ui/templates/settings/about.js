@@ -2,7 +2,6 @@ import { TemplateIcons } from '../icons.js';
 
 export const AboutSettingsTemplate = `
 <div class="setting-group" id="about-settings-group">
-    <h4 data-i18n="about">About</h4>
     <div class="setting-panel">
         <div class="setting-panel-row about-version-row">
             <div class="setting-panel-header">

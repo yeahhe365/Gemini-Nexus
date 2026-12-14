@@ -17,9 +17,9 @@ export class BrowserConnection {
         this.currentDialog = null;
         this.lastAttachErrorMessage = '';
         this.lastDetachReason = '';
-        // Single-flight lock: serializes concurrent attach() calls so the detach
-        // window in attach() cannot interleave with another attach (TOCTOU race).
-        this._attachInFlight = null;
+        // Serialize explicit stops with attaches, including pauses inside Chrome's callbacks.
+        this._connectionQueue = Promise.resolve();
+        this.isActionCancelled = null;
 
         // Global listener for CDP events
         chrome.debugger.onEvent.addListener(this._handleEvent.bind(this));
@@ -64,17 +64,17 @@ export class BrowserConnection {
         if (matchesCurrent || matchesTarget) {
             debugLog('[BrowserConnection] Debugger detached by browser:', reason);
             this.lastDetachReason = reason || 'detached';
-            this._cleanupState();
+            this._cleanupState(sourceTabId);
         }
     }
 
-    _cleanupState() {
+    _cleanupState(detachedTabId, requested = false) {
         this.attached = false;
         this.currentTabId = null;
         this.currentDialog = null;
         this.onDetachCallbacks.forEach((callback) => {
             try {
-                callback();
+                callback(detachedTabId, requested);
             } catch (error) {
                 debugLog('[BrowserConnection] Detach callback failed:', error);
             }
@@ -129,20 +129,18 @@ export class BrowserConnection {
         }
     }
 
-    async attach(tabId) {
-        // Single-flight: if another attach is in progress, wait for it, then
-        // re-evaluate against the (possibly changed) current state.
-        while (this._attachInFlight) {
-            await this._attachInFlight;
-        }
-
-        this._attachInFlight = this._doAttach(tabId).finally(() => {
-            this._attachInFlight = null;
-        });
-        return this._attachInFlight;
+    _queueConnectionChange(task) {
+        const next = this._connectionQueue.then(task);
+        this._connectionQueue = next.catch(() => {});
+        return next;
     }
 
-    async _doAttach(tabId) {
+    attach(tabId, isCancelled) {
+        return this._queueConnectionChange(() => this._doAttach(tabId, isCancelled));
+    }
+
+    async _doAttach(tabId, isCancelled) {
+        if (isCancelled?.()) return false;
         this.targetTabId = tabId; // Always store the intended tab
 
         // If already attached to the same tab, just ensure domains are enabled
@@ -152,15 +150,16 @@ export class BrowserConnection {
             } catch (error) {
                 console.warn('Failed to refresh debugger domains:', error);
             }
-            return true;
+            return !isCancelled?.() && this.attached && this.currentTabId === tabId;
         }
 
         // If attached to a different tab, detach first
         if (this.attached && this.currentTabId !== tabId) {
-            await this.detach();
+            await this._detachCurrent();
+            if (isCancelled?.()) return false;
         }
 
-        return new Promise((resolve, reject) => {
+        return new Promise((resolve) => {
             chrome.debugger.attach({ tabId }, '1.3', async () => {
                 if (chrome.runtime.lastError) {
                     const attachErrorMessage = chrome.runtime.lastError.message;
@@ -185,17 +184,27 @@ export class BrowserConnection {
                     this.currentTabId = tabId;
                     this.lastAttachErrorMessage = '';
                     this.lastDetachReason = '';
+                    if (isCancelled?.()) {
+                        await this._detachCurrent();
+                        resolve(false);
+                        return;
+                    }
 
                     try {
                         await this._enableDomains();
                     } catch (error) {
                         this.lastAttachErrorMessage = error?.message || String(error);
                         console.warn('Failed to enable collection domains:', error);
-                        await this.detach();
+                        await this._detachCurrent();
                         resolve(false);
                         return;
                     }
 
+                    if (isCancelled?.() || this.currentTabId !== tabId) {
+                        await this._detachCurrent();
+                        resolve(false);
+                        return;
+                    }
                     this._notifyOnAttach(tabId);
                     resolve(true);
                 }
@@ -203,10 +212,15 @@ export class BrowserConnection {
         });
     }
 
-    async detach() {
+    detach() {
+        return this._queueConnectionChange(() => this._detachCurrent());
+    }
+
+    async _detachCurrent() {
         if (!this.attached || !this.currentTabId) return;
+        const detachedTabId = this.currentTabId;
         return new Promise((resolve) => {
-            chrome.debugger.detach({ tabId: this.currentTabId }, () => {
+            chrome.debugger.detach({ tabId: detachedTabId }, () => {
                 // IMPORTANT: Consume lastError to prevent "Unchecked runtime.lastError"
                 // if the tab was already closed or detached externally.
                 if (chrome.runtime.lastError) {
@@ -216,7 +230,7 @@ export class BrowserConnection {
                     );
                 }
 
-                this._cleanupState();
+                if (this.currentTabId === detachedTabId) this._cleanupState(detachedTabId, true);
                 resolve();
             });
         });

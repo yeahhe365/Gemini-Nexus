@@ -9,8 +9,8 @@ export function handleToggleBrowserControl(context, request, sender, sendRespons
         let initialCreateForRetry = false;
         if (context.controlManager) {
             const targetSidePanelTabId = context.getTargetSidePanelTabId(request, sender);
-            context.controlManager.setOwnerSidePanelTabId?.(targetSidePanelTabId);
             if (request.enabled) {
+                context.controlManager.setOwnerSidePanelTabId?.(targetSidePanelTabId);
                 const createDefaultTab = request.hostIsTab === true && !targetSidePanelTabId;
                 initialCreateForRetry = createDefaultTab === true;
                 controlResult = context.controlManager.enableControl({
@@ -21,14 +21,26 @@ export function handleToggleBrowserControl(context, request, sender, sendRespons
             }
         }
 
+        // A failed enable can complete after the user has already stopped (or
+        // restarted) control. Never create a new tab for a superseded toggle.
+        const epoch = context.controlManager?.getControlEpoch?.();
+        const stale = () =>
+            request.enabled && epoch !== context.controlManager?.getControlEpoch?.();
         if (controlResult && typeof controlResult.then === 'function') {
             controlResult
                 .then(async (result) => {
-                    if (request.enabled && result === false && !initialCreateForRetry) {
+                    if (stale()) return sendResponse({ status: 'cancelled' });
+                    if (
+                        request.enabled &&
+                        result === false &&
+                        !initialCreateForRetry &&
+                        !context.controlManager.getTargetTabId?.()
+                    ) {
                         try {
                             const retryResult = await context.controlManager.enableControl({
                                 createDefaultTab: true,
                             });
+                            if (stale()) return sendResponse({ status: 'cancelled' });
                             if (retryResult) {
                                 sendResponse({ status: 'processed' });
                                 return;
@@ -41,12 +53,15 @@ export function handleToggleBrowserControl(context, request, sender, sendRespons
                         }
                     }
                     if (request.enabled && result === false) {
+                        if (stale()) return sendResponse({ status: 'cancelled' });
+                        await context.controlManager.disableControl?.();
                         sendResponse(createDisabledErrorResponse());
                         return;
                     }
                     sendResponse({ status: 'processed' });
                 })
                 .catch((error) => {
+                    if (stale()) return sendResponse({ status: 'cancelled' });
                     console.error('Browser control toggle failed', error);
                     sendResponse({ status: 'error', error: error?.message || String(error) });
                 });

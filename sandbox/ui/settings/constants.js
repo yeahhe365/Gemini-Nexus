@@ -27,6 +27,7 @@ export const DOM_IDS = {
     OFFICIAL_BASE_URL: 'official-base-url',
     OFFICIAL_API_KEY: 'api-key-input',
     OFFICIAL_MODEL: 'official-model',
+    OFFICIAL_ADD_PRESETS: 'official-add-presets',
     OFFICIAL_THINKING_LEVEL: 'thinking-level-select',
     OFFICIAL_WEB_SEARCH: 'official-web-search-enabled',
 
@@ -42,6 +43,7 @@ export const DOM_IDS = {
     DEDICATED_API_BASE_URL: 'dedicated-api-base-url',
     DEDICATED_API_API_KEY: 'dedicated-api-api-key',
     DEDICATED_API_MODEL: 'dedicated-api-model',
+    DEDICATED_API_ADD_PRESETS: 'dedicated-api-add-presets',
     DEDICATED_API_REFRESH_MODELS: 'dedicated-api-refresh-models',
     DEDICATED_API_MODEL_LIST_STATUS: 'dedicated-api-model-list-status',
     DEDICATED_API_THINKING_LEVEL: 'dedicated-api-thinking-level-select',

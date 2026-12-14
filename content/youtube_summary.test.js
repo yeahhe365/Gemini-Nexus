@@ -25,7 +25,7 @@ const TEST_SHORTS_URL = `https://www.youtube.com/shorts/${TEST_VIDEO_ID}`;
 const TEST_YOUTU_BE_URL = `https://youtu.be/${TEST_VIDEO_ID}?t=18`;
 const TEST_SUMMARY_CACHE_KEY = `gemini-nexus-youtube-summary:video:${TEST_VIDEO_ID}`;
 const TEST_EXTENSION_BASE_URL = 'chrome-extension://id/';
-const TEST_LOGO_URL = `${TEST_EXTENSION_BASE_URL}logo.png`;
+const TEST_LOGO_URL = `${TEST_EXTENSION_BASE_URL}assets/icons/nexus.svg`;
 const SUMMARY_SESSION_ID = 'summary-session';
 const FIRST_SESSION_ID = 'first-session';
 const SECOND_SESSION_ID = 'second-session';
@@ -606,5 +606,37 @@ describe('YouTube summary content script', () => {
         } finally {
             warnSpy.mockRestore();
         }
+    });
+
+    it.each([
+        ['official', 'gemini-4-neon'],
+        ['web', 'auto'],
+        ['openai', 'custom-a'],
+    ])('uses the configured %s selection for summaries', async (provider, model) => {
+        const dom = createPage(TEST_WATCH_URL);
+        installScript(dom, vi.fn(), {
+            geminiProvider: provider,
+            geminiModel: 'argon',
+            geminiOfficialSelectedModel: 'gemini-4-neon',
+            geminiWebSelectedModel: '8c46e95b1a07cecc',
+            geminiOpenaiModel: 'custom-a, custom-b',
+            geminiOpenaiSelectedModel: 'deleted',
+        });
+        await expect(
+            dom.window.GeminiYouTubeSummaryModel.getStoredSummaryConfig()
+        ).resolves.toEqual({ provider, model });
+    });
+
+    it('uses the same migrated model for video summaries and chat', async () => {
+        const dom = createPage(TEST_WATCH_URL);
+        installScript(dom, vi.fn(), {
+            geminiProvider: 'deepseek',
+            geminiDeepseekModel:
+                'deepseek-v4-pro, deepseek-v4-flash, deepseek-reasoner, deepseek-chat',
+            geminiDeepseekSelectedModel: 'deepseek-v4-flash',
+        });
+        await expect(
+            dom.window.GeminiYouTubeSummaryModel.getStoredSummaryConfig()
+        ).resolves.toEqual({ provider: 'deepseek', model: 'deepseek-flash' });
     });
 });

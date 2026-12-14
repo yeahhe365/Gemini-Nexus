@@ -17,7 +17,6 @@ const DISMISSIBLE_OVERLAY_SELECTOR = [
     '.history-item.menu-open',
     '.history-group.menu-open',
     '#capture-menu:not([hidden])',
-    '#tools-more-menu:not([hidden])',
     '#model-picker-menu:not([hidden])',
     '#collapsed-recent-popover:not([hidden])',
 ].join(', ');
@@ -58,13 +57,6 @@ function hasActiveModal() {
 
 function hasDismissibleOverlay() {
     return Boolean(document.querySelector(DISMISSIBLE_OVERLAY_SELECTOR));
-}
-
-/** Model cycling focus target helper (prompt or model picker wrapper). */
-function isModelCycleFocusTarget(target) {
-    if (!target || target.nodeType !== Node.ELEMENT_NODE) return false;
-    if (target.id === 'prompt') return true;
-    return Boolean(target.closest?.('.model-select-wrapper'));
 }
 
 function focusInputAtEnd(inputFn, delayMs = 0) {
@@ -319,7 +311,7 @@ export function bindInputEvents(app, ui, setResizeRef) {
         ) {
             keyEvent.preventDefault();
             const newChatBtn =
-                document.getElementById('new-chat-composer-btn') ||
+                document.getElementById('new-chat-header-btn') ||
                 document.getElementById('new-chat-sidebar-btn') ||
                 document.getElementById('collapsed-new-chat-btn');
             newChatBtn?.click?.();
@@ -383,16 +375,12 @@ export function bindInputEvents(app, ui, setResizeRef) {
             return;
         }
 
-        // Tab cycles models only when focused directly on the model picker trigger/native select
+        // A focused button owns its Space activation, including menu items.
         if (
-            keyEvent.key === 'Tab' &&
-            isModelCycleFocusTarget(keyEvent.target) &&
-            keyEvent.target?.id !== 'prompt'
-        ) {
-            keyEvent.preventDefault();
-            cycleModelSelect(modelSelect, keyEvent, inputFn);
+            keyEvent.key === ' ' &&
+            keyEvent.target?.closest?.('button, [role="button"], summary, a[href]')
+        )
             return;
-        }
 
         if (
             isEditableTarget(keyEvent.target) ||

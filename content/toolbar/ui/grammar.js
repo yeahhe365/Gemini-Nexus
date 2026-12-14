@@ -6,28 +6,15 @@
         constructor(view) {
             this.view = view;
             this.isGrammarMode = false;
-            this.sourceInputElement = null;
-            this.sourceSelectionRange = null;
         }
 
-        setMode(enabled, sourceElement = null, selectionRange = null) {
+        setMode(enabled) {
             this.isGrammarMode = enabled;
-            this.sourceInputElement = sourceElement;
-            this.sourceSelectionRange = selectionRange;
         }
 
         reset() {
             this.isGrammarMode = false;
-            this.sourceInputElement = null;
-            this.sourceSelectionRange = null;
             this.toggleButtons(false);
-        }
-
-        getSourceInfo() {
-            return {
-                element: this.sourceInputElement,
-                range: this.sourceSelectionRange,
-            };
         }
 
         showTriggerButton(show) {
@@ -39,7 +26,7 @@
 
         updateResultActions(isStreaming) {
             // Show Insert/Replace buttons after streaming is done in grammar mode
-            if (!isStreaming && this.isGrammarMode && this.sourceInputElement) {
+            if (!isStreaming && this.isGrammarMode) {
                 this.toggleButtons(true);
             }
         }

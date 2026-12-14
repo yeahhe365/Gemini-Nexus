@@ -22,6 +22,22 @@ describe('getConnectionSettings', () => {
         vi.restoreAllMocks();
     });
 
+    it('reads the saved model for the requested provider, ignoring the shared legacy key', async () => {
+        storedSettings = {
+            geminiProvider: 'web',
+            geminiModel: 'argon',
+            geminiWebSelectedModel: '8c46e95b1a07cecc',
+            geminiOfficialSelectedModel: 'gemini-4-neon',
+        };
+        expect((await getConnectionSettings()).selectedModel).toBe('auto');
+        expect((await getConnectionSettings({ provider: 'official' })).selectedModel).toBe(
+            'gemini-4-neon'
+        );
+        expect(chrome.storage.local.get).toHaveBeenCalledWith(
+            expect.arrayContaining(['geminiOfficialSelectedModel', 'geminiWebSelectedModel'])
+        );
+    });
+
     it('rotates official API keys from the stored pointer and wraps to the first key', async () => {
         storedSettings = {
             geminiProvider: 'official',

@@ -70,8 +70,8 @@ describe('SnapshotManager extension UI hiding', () => {
     });
 });
 
-describe('SnapshotManager descendant lookup', () => {
-    it('only returns AX nodes that are descendants of the requested root UID', async () => {
+describe('SnapshotManager option UIDs', () => {
+    it('resolves identical option labels under their own controls', async () => {
         const nodes = [
             {
                 nodeId: 'root',
@@ -109,18 +109,22 @@ describe('SnapshotManager descendant lookup', () => {
         const connection = createSnapshotConnection(() => nodes);
         const manager = new SnapshotManager(connection);
 
-        await manager.takeSnapshot();
-        const shippingUid = [...manager.uidToAxNode.entries()].find(
-            ([, node]) => node.nodeId === 'select-a'
-        )?.[0];
-
-        const optionUid = manager.findDescendant(shippingUid, (node) => node.name?.value === 'CA');
-
-        expect(manager.getAXNode(optionUid).nodeId).toBe('option-a-ca');
+        const snapshot = await manager.takeSnapshot();
+        const billing = snapshot.match(/combobox "Billing state"\n    uid=(\d+_\d+) option CA/);
+        const shipping = snapshot.match(/combobox "Shipping state"\n    uid=(\d+_\d+) option CA/);
+        expect(manager.getBackendNodeId(billing?.[1])).toBe(202);
+        expect(manager.getBackendNodeId(shipping?.[1])).toBe(102);
     });
 });
 
 describe('SnapshotManager stable UIDs', () => {
+    async function getSaveButtonUid(manager) {
+        const snapshot = await manager.takeSnapshot();
+        const uid = snapshot.match(/uid=(\d+_\d+) button Save/)?.[1];
+        expect(manager.getBackendNodeId(uid)).toBe(501);
+        return uid;
+    }
+
     it('keeps the same UID for the same backend node across same-document snapshots', async () => {
         const firstNodes = [
             {
@@ -154,16 +158,10 @@ describe('SnapshotManager stable UIDs', () => {
         const connection = createSnapshotConnection(() => nodes);
         const manager = new SnapshotManager(connection);
 
-        await manager.takeSnapshot();
-        const firstUid = [...manager.uidToAxNode.entries()].find(
-            ([, node]) => node.backendDOMNodeId === 501
-        )?.[0];
+        const firstUid = await getSaveButtonUid(manager);
 
         nodes = secondNodes;
-        await manager.takeSnapshot();
-        const secondUid = [...manager.uidToAxNode.entries()].find(
-            ([, node]) => node.backendDOMNodeId === 501
-        )?.[0];
+        const secondUid = await getSaveButtonUid(manager);
 
         expect(secondUid).toBe(firstUid);
         expect(manager.getBackendNodeId(firstUid)).toBe(501);
@@ -187,18 +185,12 @@ describe('SnapshotManager stable UIDs', () => {
         const connection = createSnapshotConnection(() => nodes);
         const manager = new SnapshotManager(connection);
 
-        await manager.takeSnapshot();
-        const firstUid = [...manager.uidToAxNode.entries()].find(
-            ([, node]) => node.backendDOMNodeId === 501
-        )?.[0];
+        const firstUid = await getSaveButtonUid(manager);
 
         connection.emit('Page.frameStartedNavigating', {
             navigationType: 'differentDocument',
         });
-        await manager.takeSnapshot();
-        const secondUid = [...manager.uidToAxNode.entries()].find(
-            ([, node]) => node.backendDOMNodeId === 501
-        )?.[0];
+        const secondUid = await getSaveButtonUid(manager);
 
         expect(secondUid).not.toBe(firstUid);
     });
@@ -221,11 +213,7 @@ describe('SnapshotManager stable UIDs', () => {
         const connection = createSnapshotConnection(() => nodes);
         const manager = new SnapshotManager(connection);
 
-        await manager.takeSnapshot();
-        const uid = [...manager.uidToAxNode.entries()].find(
-            ([, node]) => node.backendDOMNodeId === 501
-        )?.[0];
-        expect(manager.getBackendNodeId(uid)).toBe(501);
+        const uid = await getSaveButtonUid(manager);
 
         connection.emit('Page.frameStartedNavigating', {
             navigationType: 'differentDocument',
@@ -246,5 +234,118 @@ describe('SnapshotManager stable UIDs', () => {
             )
         ).toBe(true);
         expect(SnapshotManager.isUidResolutionError('Error: Target tab is outside')).toBe(false);
+    });
+});
+
+describe('SnapshotManager long pages', () => {
+    function createLongPage({ role = 'button', layout = true } = {}) {
+        const controls = Array.from({ length: 4002 }, (_, index) => ({
+            nodeId: `node-${index}`,
+            backendDOMNodeId: index + 10,
+            role: { value: role },
+            name: { value: `Item-${index}` },
+        }));
+        const nodes = [
+            {
+                nodeId: 'root',
+                role: { value: 'RootWebArea' },
+                childIds: controls.map((n) => n.nodeId),
+            },
+            ...controls,
+        ];
+        const connection = createSnapshotConnection(() => nodes);
+        let pageY = 0;
+        connection.sendCommand.mockImplementation(async (method) => {
+            if (method === 'Accessibility.getFullAXTree') return { nodes };
+            if (method === 'Page.getLayoutMetrics')
+                return {
+                    cssVisualViewport: { pageX: 20, pageY, clientWidth: 300, clientHeight: 100 },
+                };
+            if (method === 'DOMSnapshot.captureSnapshot') {
+                if (!layout) throw new Error('Unsupported');
+                return {
+                    documents: [
+                        {
+                            nodes: { backendNodeId: [4011, 4010, 4009, 10, 11] },
+                            layout: {
+                                nodeIndex: [3, 2, 0, 1, 4],
+                                bounds: [
+                                    [36, 0, 90, 20],
+                                    [0, 500, 20, 40],
+                                    [300, 599, 50, 40],
+                                    [50, 600, 50, 40],
+                                    [55, 540, 50, 0],
+                                ],
+                            },
+                        },
+                    ],
+                };
+            }
+            return {};
+        });
+        return {
+            manager: new SnapshotManager(connection),
+            connection,
+            controls,
+            scroll: (y) => (pageY = y),
+        };
+    }
+
+    it('keeps the 4000-node cap and exposes the current viewport after scrolling', async () => {
+        const { manager, scroll } = createLongPage();
+        const first = await manager.takeSnapshot();
+        expect(first).toContain('uid=1_1 RootWebArea');
+        expect(first).toContain('button Item-0 inViewport');
+        expect(first).not.toContain('Item-4001');
+        const displacedId = first.match(/uid=(\d+_\d+) button Item-3998/)?.[1];
+        expect(manager.getBackendNodeId(displacedId)).toBe(4008);
+        scroll(500);
+        const second = await manager.takeSnapshot();
+        expect(second.match(/uid=/g)).toHaveLength(4000);
+        expect(second.match(/inViewport$/gm)).toHaveLength(1);
+        expect(second).toMatch(/button Item-4001 inViewport/);
+        expect(second).not.toContain('Item-4000');
+        expect(second).not.toContain('Item-3999');
+        expect(second).toContain('uid=1_2 button Item-0\n');
+        const lastId = second.match(/uid=(\d+_\d+) button Item-4001/)?.[1];
+        expect(manager.getBackendNodeId(lastId)).toBe(4011);
+        expect(() => manager.getBackendNodeId(displacedId)).toThrow(/Stale Element Reference/);
+        scroll(0);
+        await manager.takeSnapshot();
+        expect(manager.getBackendNodeId(displacedId)).toBe(4008);
+    });
+
+    it('retains controls and text in document order when layout is unavailable', async () => {
+        const { manager, controls } = createLongPage({ role: 'StaticText', layout: false });
+        controls.at(-1).role.value = 'button';
+        const snapshot = await manager.takeSnapshot();
+        expect(snapshot).toMatch(/StaticText Item-0[\s\S]*button Item-4001/);
+        expect(snapshot).toContain('Controls were prioritized');
+        expect(snapshot).not.toContain('inViewport');
+        expect(manager.uidToAxNode.size).toBe(4000);
+    });
+
+    it('skips layout queries for trees within budget after filtering', async () => {
+        const { manager, connection, controls } = createLongPage();
+        for (const control of controls.slice(0, 3)) control.ignored = true;
+        const snapshot = await manager.takeSnapshot();
+        expect(snapshot).not.toContain('truncated');
+        expect(snapshot).toContain('button Item-4001');
+        expect(connection.sendCommand.mock.calls.map(([method]) => method)).not.toContain(
+            'DOMSnapshot.captureSnapshot'
+        );
+    });
+
+    it('discards an obsolete long-page snapshot when navigation interrupts layout', async () => {
+        const { manager, connection } = createLongPage();
+        const send = connection.sendCommand.getMockImplementation();
+        connection.sendCommand.mockImplementation(async (method) => {
+            if (method === 'Page.getLayoutMetrics')
+                connection.emit('Page.frameNavigated', { frame: { id: 'new' } });
+            return send(method);
+        });
+        expect(await manager.takeSnapshot()).toMatch(/^Error: Page changed/);
+        expect(manager.uidToAxNode.size).toBe(0);
+        expect(manager.backendNodeIdToUid.size).toBe(0);
     });
 });

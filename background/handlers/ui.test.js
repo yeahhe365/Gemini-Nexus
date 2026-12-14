@@ -84,6 +84,30 @@ describe('UIMessageHandler browser control tab ownership', () => {
         expect(sendResponse).toHaveBeenCalledWith({ status: 'processed' });
     });
 
+    it('does not retry or disable when a late failed enable belongs to a previous epoch', async () => {
+        let epoch = 1;
+        controlManager.getControlEpoch = () => epoch;
+        controlManager.enableControl.mockResolvedValue(false);
+        const sendResponse = vi.fn();
+        handler.handle({ action: 'TOGGLE_BROWSER_CONTROL', enabled: true }, {}, sendResponse);
+        epoch++;
+        await vi.waitFor(() => expect(sendResponse).toHaveBeenCalledWith({ status: 'cancelled' }));
+        expect(controlManager.enableControl).toHaveBeenCalledOnce();
+        expect(controlManager.disableControl).not.toHaveBeenCalled();
+    });
+
+    it('releases control on owner panel close while ignoring an unrelated panel closing', () => {
+        controlManager.ownerSidePanelTabId = 9;
+        const sessionHandler = { cancelSidePanelRun: vi.fn() };
+        const ui = new UIMessageHandler({}, controlManager, null, null, sessionHandler);
+        ui.handle({ action: 'SIDE_PANEL_CLOSED', tabId: 17 }, {}, vi.fn());
+        expect(controlManager.disableControl).not.toHaveBeenCalled();
+        expect(sessionHandler.cancelSidePanelRun).not.toHaveBeenCalled();
+        ui.handle({ action: 'SIDE_PANEL_CLOSED', tabId: 9 }, {}, vi.fn());
+        expect(controlManager.disableControl).toHaveBeenCalledOnce();
+        expect(sessionHandler.cancelSidePanelRun).toHaveBeenCalledOnce();
+    });
+
     it('reports browser control enable failures to the requester', async () => {
         const error = new Error('Debugger attach failed');
         controlManager.enableControl = vi.fn(() => Promise.reject(error));
@@ -158,6 +182,44 @@ describe('UIMessageHandler browser control tab ownership', () => {
             expect(controlManager.setTargetTab).toHaveBeenCalledWith(45);
             expect(sendResponse).toHaveBeenCalledWith({ status: 'switched' });
         });
+    });
+
+    it('ignores a pending manual switch after stopping and starting control again', async () => {
+        let epoch = 1;
+        let complete;
+        globalThis.chrome = { tabs: { update: vi.fn(async () => {}) } };
+        controlManager.getControlEpoch = () => epoch;
+        controlManager.isControlEpochCurrent = (token) => token === epoch;
+        controlManager.isTabControllable.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    complete = resolve;
+                })
+        );
+        const result = new Promise((resolve) =>
+            handler.handle(
+                { action: 'SWITCH_TAB', tabId: 45, sidePanelTabId: 123, switchVisual: true },
+                {},
+                resolve
+            )
+        );
+        epoch += 2;
+        complete(true);
+        await expect(result).resolves.toEqual({ status: 'cancelled' });
+        expect(controlManager.setOwnerSidePanelTabId).not.toHaveBeenCalled();
+        expect(controlManager.setTargetTab).not.toHaveBeenCalled();
+        expect(chrome.tabs.update).not.toHaveBeenCalled();
+    });
+
+    it('ignores manual switches after a stop without querying Chrome', async () => {
+        controlManager.getControlEpoch = () => 1;
+        controlManager.isControlEpochCurrent = () => false;
+        const result = await new Promise((resolve) =>
+            handler.handle({ action: 'SWITCH_TAB', tabId: 45 }, {}, resolve)
+        );
+        expect(result).toEqual({ status: 'cancelled' });
+        expect(controlManager.isTabControllable).not.toHaveBeenCalled();
+        expect(controlManager.setTargetTab).not.toHaveBeenCalled();
     });
 
     it('does not manually switch browser control to an uncontrollable tab', async () => {

@@ -43,6 +43,24 @@ describe('NavigationActions controlled tab group scope', () => {
         };
     });
 
+    it('clears the close marker if Chrome declines to remove the selected tab', async () => {
+        const beginClosingTab = vi.fn();
+        const actions = createActions({ beginClosingTab });
+        chrome.tabs.remove.mockRejectedValueOnce(new Error('close failed'));
+        await expect(actions.closePage({ index: 0 })).rejects.toThrow('close failed');
+        expect(beginClosingTab.mock.calls).toEqual([[101], [null]]);
+    });
+
+    it('skips a close when cancelled during tab lookup', async () => {
+        const actions = createActions();
+        let cancelled = false;
+        actions.connection.isActionCancelled = () => cancelled;
+        const pending = actions.closePage({ index: 0 });
+        cancelled = true;
+        await expect(pending).resolves.toMatch(/^Error/);
+        expect(chrome.tabs.remove).not.toHaveBeenCalled();
+    });
+
     it('lists only tabs in the controlled group', async () => {
         const actions = createActions({ getControlledGroupId: () => 7 });
 

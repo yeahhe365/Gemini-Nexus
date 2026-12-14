@@ -22,7 +22,7 @@
         regenerate: 'regenerate',
     });
     const PANEL_ACTION_DATA_KEY = 'action';
-    const LOGO_PATH = 'logo.png';
+    const LOGO_PATH = 'assets/icons/nexus.svg';
     const ACTION_CONTAINER_SELECTORS = Object.freeze([
         'ytd-watch-metadata #top-level-buttons-computed',
         '#above-the-fold #top-level-buttons-computed',
@@ -95,12 +95,18 @@
                 transition: background-color 120ms ease, opacity 120ms ease;
             }
 
+            html[dark] #${BUTTON_ID} .${CLASS_NAMES.logo},
+            [dark] #${BUTTON_ID} .${CLASS_NAMES.logo} {
+                color-scheme: dark;
+            }
+
             #${BUTTON_ID} .${CLASS_NAMES.logo} {
+                color-scheme: light;
                 width: 18px;
                 height: 18px;
                 flex: 0 0 auto;
                 object-fit: contain;
-                border-radius: 50%;
+                border-radius: 0;
             }
 
             #${BUTTON_ID} .${CLASS_NAMES.label} {

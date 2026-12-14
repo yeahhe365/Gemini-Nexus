@@ -1,8 +1,11 @@
+import { watchActionCancellation } from '../../action_waiter.js';
+
 /**
  * Minimal download observation tools (chrome.downloads).
  * Enough for agent tasks like ISO / installer downloads without full BCB DownloadStore.
  */
 
+const STOPPED = 'Error: Browser control stopped.';
 const MAX_WAIT_MS = 120_000;
 const DEFAULT_WAIT_MS = 30_000;
 const DEFAULT_LIST_LIMIT = 20;
@@ -124,6 +127,10 @@ export function isInterestingDownload(item, opts = {}) {
 }
 
 export class DownloadActions {
+    constructor(connection) {
+        this.connection = connection;
+    }
+
     /**
      * List recent browser downloads.
      * @param {{ limit?: number, filenameContains?: string, urlContains?: string, status?: string }} args
@@ -175,6 +182,8 @@ export class DownloadActions {
      * }} args
      */
     async waitForDownload(args = {}) {
+        const isCancelled = () => this.connection?.isActionCancelled?.();
+        if (isCancelled()) return STOPPED;
         if (!downloadsApiAvailable()) {
             return 'Error: chrome.downloads API is unavailable. Ensure the extension has the "downloads" permission and reload it.';
         }
@@ -188,20 +197,6 @@ export class DownloadActions {
         const waitStartedMs = Date.now();
 
         const baselineIds = new Set();
-        if (ignoreExisting) {
-            try {
-                const existing = await chrome.downloads.search({
-                    orderBy: ['-startTime'],
-                    limit: 100,
-                });
-                for (const item of existing) {
-                    if (Number.isInteger(item?.id)) baselineIds.add(item.id);
-                }
-            } catch {
-                // continue without baseline
-            }
-        }
-
         const isInteresting = (item) =>
             isInterestingDownload(item, {
                 ignoreExisting,
@@ -211,58 +206,61 @@ export class DownloadActions {
                 urlContains: filters.urlContains,
             });
 
-        // Immediate poll (download may already be mid-flight from a prior click).
-        try {
-            const current = await chrome.downloads.search({
-                orderBy: ['-startTime'],
-                limit: 30,
-            });
-            const hit = current.find(isInteresting);
-            if (hit) {
-                return `Download ready.\n${formatDownloadEntry(hit)}`;
-            }
-        } catch {
-            // fall through to listeners
-        }
-
-        return await new Promise((resolve) => {
+        return new Promise((resolve) => {
             let settled = false;
-            const cleanup = () => {
+            let listening = false;
+            const finish = (message) => {
                 if (settled) return;
                 settled = true;
                 clearTimeout(timer);
-                try {
+                stopWatching();
+                if (listening) {
                     chrome.downloads.onCreated.removeListener(onCreated);
-                } catch {
-                    /* ignore */
-                }
-                try {
                     chrome.downloads.onChanged.removeListener(onChanged);
-                } catch {
-                    /* ignore */
                 }
-            };
-
-            const finish = (item) => {
-                cleanup();
-                resolve(`Download ready.\n${formatDownloadEntry(item)}`);
+                resolve(isCancelled() ? STOPPED : message);
             };
 
             const onCreated = (item) => {
-                if (isInteresting(item)) finish(item);
+                if (settled) return;
+                if (isCancelled()) return finish(STOPPED);
+                if (isInteresting(item)) finish(`Download ready.\n${formatDownloadEntry(item)}`);
             };
 
-            const onChanged = (delta) => {
-                if (!delta || !Number.isInteger(delta.id)) return;
-                chrome.downloads.search({ id: delta.id }, (items) => {
-                    const item = Array.isArray(items) ? items[0] : null;
-                    if (item && isInteresting(item)) finish(item);
-                });
+            const search = async (query) => {
+                try {
+                    return await chrome.downloads.search(query);
+                } catch {
+                    // A failing lookup should not prevent subsequent download events.
+                    return [];
+                }
+            };
+            const onChanged = async (delta) => {
+                if (settled || !Number.isInteger(delta?.id)) return;
+                if (isCancelled()) return finish(STOPPED);
+                const items = await search({ id: delta.id });
+                onCreated(items[0]);
             };
 
+            const start = async () => {
+                if (ignoreExisting) {
+                    const existing = await search({ orderBy: ['-startTime'], limit: 100 });
+                    if (settled || isCancelled()) return finish(STOPPED);
+                    for (const item of existing) {
+                        if (Number.isInteger(item?.id)) baselineIds.add(item.id);
+                    }
+                }
+                // Subscribe before polling so an event during the search cannot be lost.
+                listening = true;
+                chrome.downloads.onCreated.addListener(onCreated);
+                chrome.downloads.onChanged.addListener(onChanged);
+                const current = await search({ orderBy: ['-startTime'], limit: 30 });
+                if (!settled) onCreated(current.find(isInteresting));
+            };
+
+            const stopWatching = watchActionCancellation(this.connection, () => finish(STOPPED));
             const timer = setTimeout(() => {
-                cleanup();
-                resolve(
+                finish(
                     `Error: Timed out after ${timeoutMs}ms waiting for a download` +
                         (filters.filenameContains
                             ? ` matching filename "${filters.filenameContains}"`
@@ -275,8 +273,9 @@ export class DownloadActions {
                 );
             }, timeoutMs);
 
-            chrome.downloads.onCreated.addListener(onCreated);
-            chrome.downloads.onChanged.addListener(onChanged);
+            start().catch((error) =>
+                finish(`Error: Waiting for downloads failed: ${error.message}`)
+            );
         });
     }
 }

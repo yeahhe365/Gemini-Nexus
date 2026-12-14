@@ -13,7 +13,7 @@ function isTransientLayoutError(error) {
     return message.includes('layout object') || message.includes('Node is detached');
 }
 
-function delay(delayMs) {
+export function delay(delayMs) {
     return new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
@@ -26,7 +26,16 @@ export class BaseActionHandler {
         this._focusStealCacheAt = 0;
     }
 
-    cmd(method, params) {
+    async cmd(method, params) {
+        // A stop can arrive between resolving a target and dispatching input.
+        // Allow only cleanup of buttons or modifiers already held on that tab.
+        if (this.connection.isActionCancelled?.()) {
+            const release =
+                (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') ||
+                (method === 'Input.dispatchKeyEvent' && params?.type === 'keyUp') ||
+                method === 'Overlay.hideHighlight';
+            if (!release) throw new Error('Browser action cancelled.');
+        }
         return this.connection.sendCommand(method, params);
     }
 
@@ -41,7 +50,10 @@ export class BaseActionHandler {
         try {
             return await this._resolveObjectIdFromUid(uid);
         } catch (error) {
-            if (!SnapshotManager.isUidResolutionError(error)) {
+            if (
+                this.connection.isActionCancelled?.() ||
+                !SnapshotManager.isUidResolutionError(error)
+            ) {
                 throw error;
             }
 
@@ -113,8 +125,10 @@ export class BaseActionHandler {
             });
 
             // Auto-hide after 1.5 seconds
+            const tabId = this.connection.currentTabId;
             setTimeout(() => {
-                this.cmd('Overlay.hideHighlight').catch(() => {});
+                if (this.connection.currentTabId === tabId)
+                    this.cmd('Overlay.hideHighlight').catch(() => {});
             }, 1500);
         } catch {
             // Ignore highlight errors

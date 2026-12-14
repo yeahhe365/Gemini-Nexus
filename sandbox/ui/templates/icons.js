@@ -135,24 +135,27 @@ export const TemplateIcons = {
         </svg>
     `,
     SIDEBAR_TOGGLE: icon`
-        <svg class="sidebar-toggle-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <line x1="4" x2="20" y1="8" y2="8"></line>
-            <line x1="4" x2="14" y1="16" y2="16"></line>
-        </svg>
-    `,
+    <svg class="sidebar-toggle-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <rect x="2.75" y="4" width="18.5" height="16" rx="3"></rect>
+        <path d="M9 4v16"></path>
+    </svg>`,
     NEW_CHAT: icon`
-        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <g transform="translate(12 12) scale(1.1) translate(-12 -12)">
-                <path d="M13 4H6a2 2 0 0 0-2 2v13l4-3h10a2 2 0 0 0 2-2v-3"/>
-                <path d="M18 3.5v5"/>
-                <path d="M15.5 6h5"/>
-            </g>
-        </svg>
-    `,
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6"/>
+        <path d="m17.2 3.4-8.1 8.1-.8 4.2 4.2-.8 8.1-8.1a2.4 2.4 0 0 0-3.4-3.4Z"/>
+    </svg>`,
+    THEME_SYSTEM: icon`
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true">
+            <rect x="2.5" y="4" width="19" height="13.5" rx="2.6"/><path d="M8 21h8m-4-3v3"/>
+        </svg>`,
+    THEME_LIGHT: icon`
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+        </svg>`,
+    THEME_DARK: icon`
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20.8 14.2A9.1 9.1 0 0 1 9.8 3.1a9.1 9.1 0 1 0 11 11.1Z"/>
+        </svg>`,
     NEW_GROUP: icon`
         <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -350,14 +353,6 @@ export const TemplateIcons = {
             <path d="M18 22V8a2 2 0 0 0-2-2H2"></path>
         </svg>
     `,
-    /* Five-point star: GitHub star call-to-action in the empty state. */
-    STAR: icon`
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"></path>
-        </svg>
-    `,
     /* Image frame: "capture selection as an image attachment". */
     CAPTURE_IMAGE: icon`
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14"
@@ -378,16 +373,6 @@ export const TemplateIcons = {
             <path d="M10 6.5h.01"></path>
             <path d="M7 13h10"></path>
             <path d="M7 17h6"></path>
-        </svg>
-    `,
-    TAB_STACK: icon`
-        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <rect x="7" y="3" width="14" height="12" rx="2"></rect>
-            <path d="M7 7h14"></path>
-            <path d="M3 8v11a2 2 0 0 0 2 2h12"></path>
-            <path d="M3 12h4"></path>
         </svg>
     `,
     ZAP: icon`

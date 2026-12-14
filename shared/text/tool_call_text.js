@@ -1,4 +1,3 @@
-const TOOL_KEY_PATTERN = /"tool"\s*:/g;
 const FENCE_LINE_PATTERN = /`{3,}[ \t]*(?:json)?[ \t]*/iy;
 const FENCE_OPEN_PATTERN = /^`{3,}[ \t]*(?:json)?\s*/i;
 const FENCE_CLOSE_PATTERN = /\s*`{3,}\s*$/;
@@ -162,9 +161,9 @@ function skipClosingFenceMarkers(text, start) {
 }
 
 function findMatchingJsonEnd(text, start) {
-    if (text[start] !== '{') return -1;
+    if (text[start] !== '{' && text[start] !== '[') return -1;
 
-    let depth = 0;
+    const closers = [];
     let inString = false;
     let escaped = false;
 
@@ -187,11 +186,11 @@ function findMatchingJsonEnd(text, start) {
             continue;
         }
 
-        if (char === '{') {
-            depth++;
-        } else if (char === '}') {
-            depth--;
-            if (depth === 0) return index + 1;
+        if (char === '{' || char === '[') {
+            closers.push(char === '{' ? '}' : ']');
+        } else if (char === '}' || char === ']') {
+            if (closers.pop() !== char) return -1;
+            if (closers.length === 0) return index + 1;
         }
     }
 
@@ -224,11 +223,11 @@ function readToolCallAt(text, start, options = {}) {
     }
 
     const objectText = text.slice(objectStart, objectEnd);
-    if (!parseToolCallObject(objectText)) {
-        return null;
-    }
+    const command = parseToolCallObject(objectText);
+    if (!command) return null;
 
     return {
+        command,
         start,
         end: skipClosingFenceMarkers(text, objectEnd),
         objectStart,
@@ -286,18 +285,25 @@ function consumeLeadingToolCallSequence(text, options = {}) {
     };
 }
 
-function getLineBoundaryStarts(text) {
+// Only top-level objects can be tool calls. Skip whole containers, including
+// arrays and incomplete wrappers, so a nested step never becomes a command.
+function scanToolBoundaries(text) {
     const starts = [0];
+    const objects = [];
     for (let index = 0; index < text.length; index++) {
         if (text[index] === '\n') {
             starts.push(index + 1);
+        } else if (text[index] === '{' || text[index] === '[') {
+            const end = findMatchingJsonEnd(text, index);
+            if (end === -1) break;
+            if (text[index] === '{') objects.push(index);
+            index = end - 1;
         }
     }
-    return starts;
+    return { starts, objects };
 }
 
-function findTrailingToolCallSequence(text, options = {}) {
-    const starts = getLineBoundaryStarts(text);
+function findTrailingToolCallSequence(text, starts, options = {}) {
     let bestMatch = null;
 
     for (let i = starts.length - 1; i >= 0; i--) {
@@ -320,10 +326,9 @@ function findTrailingToolCallSequence(text, options = {}) {
     return bestMatch;
 }
 
-function findTrailingPartialToolCallPrefix(text, options = {}) {
+function findTrailingPartialToolCallPrefix(text, starts, options = {}) {
     if (options.allowPartial !== true) return null;
 
-    const starts = getLineBoundaryStarts(text);
     let bestMatch = null;
 
     for (let i = starts.length - 1; i >= 0; i--) {
@@ -364,10 +369,24 @@ export function splitToolCallFromText(text, options = {}) {
         };
     }
 
+    const boundaries = scanToolBoundaries(value);
     const trailing =
-        findTrailingToolCallSequence(value, options) ||
-        findTrailingPartialToolCallPrefix(value, options);
+        findTrailingToolCallSequence(value, boundaries.starts, options) ||
+        findTrailingPartialToolCallPrefix(value, boundaries.starts, options);
     if (!trailing) {
+        const call = findCompleteToolCall(value, boundaries);
+        if (call) {
+            return {
+                displayText: [
+                    value.slice(0, call.start).trimEnd(),
+                    value.slice(call.end).trimStart(),
+                ]
+                    .filter(Boolean)
+                    .join(' '),
+                toolCallText: call.toolCallText,
+                hasToolCall: true,
+            };
+        }
         return {
             displayText: value,
             toolCallText: '',
@@ -382,45 +401,26 @@ export function splitToolCallFromText(text, options = {}) {
     };
 }
 
-function findFirstFencedToolCall(text) {
-    const value = typeof text === 'string' ? text : '';
-    const starts = getLineBoundaryStarts(value);
-
+function findCompleteToolCall(value, { starts, objects }) {
+    if (!objects.length) return null;
+    // Keep the first fenced command and the last bare command as before.
     for (const start of starts) {
         const markerStart = skipWhitespace(value, start);
         if (!value.startsWith('```', markerStart)) continue;
-
         const call = readToolCallAt(value, markerStart);
-        if (!call) continue;
-
-        const parsed = parseToolCallObject(value.slice(call.objectStart, call.objectEnd));
-        if (parsed) return parsed;
+        if (call) return call;
     }
 
-    return null;
-}
-
-function findLastBareToolCall(text) {
-    const value = typeof text === 'string' ? text : '';
-    const matches = [...value.matchAll(TOOL_KEY_PATTERN)];
-
-    for (let i = matches.length - 1; i >= 0; i--) {
-        const toolIndex = matches[i].index;
-        const start = value.lastIndexOf('{', toolIndex);
-        if (start === -1) continue;
-
-        const objectEnd = findMatchingJsonEnd(value, start);
-        if (objectEnd === -1) continue;
-
-        const parsed = parseToolCallObject(value.slice(start, objectEnd));
-        if (parsed) return parsed;
+    for (let i = objects.length - 1; i >= 0; i--) {
+        const call = readToolCallAt(value, objects[i]);
+        if (call) return call;
     }
-
     return null;
 }
 
 export function parseToolCommand(responseText) {
-    const command = findFirstFencedToolCall(responseText) || findLastBareToolCall(responseText);
+    if (typeof responseText !== 'string') return null;
+    const command = findCompleteToolCall(responseText, scanToolBoundaries(responseText))?.command;
     if (!command) return null;
     return {
         name: command.tool,

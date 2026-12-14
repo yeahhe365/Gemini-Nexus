@@ -1,4 +1,4 @@
-import { DEFAULT_PROVIDER } from '../../shared/config/constants.js';
+import { getModelProvider } from './model_options.js';
 import {
     getWebThinkingFastLevel,
     normalizeWebThinkingLevelForModel,
@@ -6,27 +6,25 @@ import {
 } from '../../shared/models/web_thinking.js';
 import { t } from '../core/i18n.js';
 
-function getProvider(settings = {}) {
-    return settings.provider || (settings.useOfficialApi === true ? 'official' : DEFAULT_PROVIDER);
+function levelLabels(level) {
+    if (level === 'medium') return [t('balancedThinking'), t('headerThinkingMediumTitle')];
+    if (level === 'high') return [t('deepThinking'), t('headerThinkingHighTitle')];
+    return [t('fastThinking'), t('headerThinkingLowFastTitle')];
 }
 
-function updateButtonTitle(button, level, fastLevel) {
-    const isFast = level === fastLevel;
-    const title = isFast
-        ? fastLevel === 'minimal'
-            ? t('headerThinkingMinimalFastTitle')
-            : t('headerThinkingLowFastTitle')
-        : t('headerThinkingHighTitle');
-
+function updateButtonTitle(button, level) {
+    const [mode, title] = levelLabels(level);
+    const label = button.querySelector('.thinking-label');
+    if (label) label.textContent = mode;
     button.title = title;
-    button.setAttribute('aria-label', t('headerThinkingToggleAria'));
-    button.setAttribute('aria-pressed', isFast ? 'true' : 'false');
+    button.setAttribute('aria-label', `${mode} · ${t('headerThinkingToggleAria')}`);
+    button.removeAttribute('aria-pressed');
 }
 
 export function syncWebThinkingToggle(button, settings = {}, model) {
     if (!button) return false;
 
-    const shouldShow = getProvider(settings) === 'web' && supportsWebThinking(model);
+    const shouldShow = getModelProvider(settings) === 'web' && supportsWebThinking(model);
     button.hidden = !shouldShow;
     if (!shouldShow) {
         button.classList.remove('is-fast');
@@ -43,6 +41,6 @@ export function syncWebThinkingToggle(button, settings = {}, model) {
     button.classList.toggle('is-fast', isFast);
     button.dataset.thinkingLevel = level;
     button.dataset.fastThinkingLevel = fastLevel;
-    updateButtonTitle(button, level, fastLevel);
+    updateButtonTitle(button, level);
     return true;
 }

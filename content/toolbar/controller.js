@@ -1,90 +1,25 @@
 (function () {
     const TOOLBAR_PROVIDER_STORAGE_KEY = 'geminiToolbarProvider';
     const TOOLBAR_MODEL_STORAGE_KEY = 'geminiToolbarModel';
+    const TOOLBAR_WEB_MODEL_STORAGE_KEY = 'geminiToolbarWebSelectedModel';
+    const TOOLBAR_OFFICIAL_MODEL_STORAGE_KEY = 'geminiToolbarOfficialSelectedModel';
     const TOOLBAR_OPENAI_MODEL_STORAGE_KEY = 'geminiToolbarOpenaiSelectedModel';
     const TRANSLATION_TARGET_STORAGE_KEY = 'geminiTranslationTargets';
-    const DEDICATED_FIELD_SUFFIXES = {
-        baseUrl: 'BaseUrl',
-        apiKey: 'ApiKey',
-        model: 'Model',
-        selectedModel: 'SelectedModel',
-        thinkingLevel: 'ThinkingLevel',
-        webSearch: 'WebSearch',
-        providerRouting: 'ProviderRouting',
-    };
-
-    function getDedicatedProviderConfigs() {
-        return globalThis.GeminiNexusConfig?.DEDICATED_API_PROVIDERS || {};
-    }
-
-    function getDedicatedProviderConfig(provider) {
-        return getDedicatedProviderConfigs()[provider] || null;
-    }
-
-    function getDedicatedProviderStorageKeys(provider) {
-        const config = getDedicatedProviderConfig(provider);
-        if (!config) return null;
-        return Object.fromEntries(
-            Object.entries(DEDICATED_FIELD_SUFFIXES).map(([field, suffix]) => [
-                field,
-                `gemini${config.storagePrefix}${suffix}`,
-            ])
-        );
-    }
-
-    function getDedicatedStorageKeys() {
-        return Object.keys(getDedicatedProviderConfigs()).flatMap((provider) =>
-            Object.values(getDedicatedProviderStorageKeys(provider) || {})
-        );
-    }
+    const config = globalThis.GeminiNexusConfig;
 
     const TOOLBAR_MODEL_STORAGE_KEYS = [
         TOOLBAR_PROVIDER_STORAGE_KEY,
         TOOLBAR_MODEL_STORAGE_KEY,
+        TOOLBAR_WEB_MODEL_STORAGE_KEY,
+        TOOLBAR_OFFICIAL_MODEL_STORAGE_KEY,
         TOOLBAR_OPENAI_MODEL_STORAGE_KEY,
         'geminiModel',
+        'geminiWebSelectedModel',
         'geminiProvider',
         'geminiUseOfficialApi',
         'geminiWebThinkingLevel',
-        'geminiOfficialModel',
-        'geminiOpenaiModel',
-        'geminiOpenaiSelectedModel',
-        ...getDedicatedStorageKeys(),
+        ...config.API_MODEL_STORAGE_KEYS,
     ];
-
-    function createDedicatedProviderSettings(stored) {
-        return Object.fromEntries(
-            Object.keys(getDedicatedProviderConfigs()).map((provider) => {
-                const config = getDedicatedProviderConfig(provider);
-                const keys = getDedicatedProviderStorageKeys(provider);
-                return [
-                    provider,
-                    {
-                        provider,
-                        baseUrl: stored[keys.baseUrl] || config.defaultBaseUrl,
-                        apiKey: stored[keys.apiKey] || '',
-                        model: stored[keys.model] || config.defaultModels,
-                        selectedModel: stored[keys.selectedModel] || '',
-                        thinkingLevel: stored[keys.thinkingLevel] || 'low',
-                        webSearch: stored[keys.webSearch] === true,
-                        providerRouting: stored[keys.providerRouting] || '',
-                    },
-                ];
-            })
-        );
-    }
-
-    function getDedicatedSelectedModel(stored, provider) {
-        const config = getDedicatedProviderConfig(provider);
-        const keys = getDedicatedProviderStorageKeys(provider);
-        if (!config || !keys) return null;
-        const selected = stored[keys.selectedModel];
-        if (selected) return selected;
-        return String(stored[keys.model] || config.defaultModels)
-            .split(',')
-            .map((model) => model.trim())
-            .filter(Boolean)[0];
-    }
 
     function getWebThinking() {
         return globalThis.GeminiNexusWebThinking || window.GeminiNexusWebThinking || null;
@@ -104,22 +39,12 @@
     function getSelectionSignature(data) {
         if (!data || !data.text) return null;
         const rect = data.rect || {};
-        const range = data.range;
-        if (range) {
-            return {
-                text: data.text,
-                startContainer: range.startContainer,
-                startOffset: range.startOffset,
-                endContainer: range.endContainer,
-                endOffset: range.endOffset,
-                top: Math.round(rect.top || 0),
-                left: Math.round(rect.left || 0),
-                width: Math.round(rect.width || 0),
-                height: Math.round(rect.height || 0),
-            };
-        }
         return {
             text: data.text,
+            startContainer: data.range?.startContainer,
+            startOffset: data.range?.startOffset,
+            endContainer: data.range?.endContainer,
+            endOffset: data.range?.endOffset,
             top: Math.round(rect.top || 0),
             left: Math.round(rect.left || 0),
             width: Math.round(rect.width || 0),
@@ -246,30 +171,25 @@
 
             result = result || {};
 
-            const settings = {
-                provider: result.geminiProvider,
-                useOfficialApi: result.geminiUseOfficialApi,
-                officialModel: result.geminiOfficialModel,
-                openaiModel: result.geminiOpenaiModel,
-                webThinkingLevel: result.geminiWebThinkingLevel,
-                dedicatedApiProviders: createDedicatedProviderSettings(result),
-            };
-
             const provider =
                 result[TOOLBAR_PROVIDER_STORAGE_KEY] ||
-                settings.provider ||
-                (settings.useOfficialApi ? 'official' : 'web');
-            settings.provider = provider;
-            const selectedModel =
-                provider === 'openai'
-                    ? result[TOOLBAR_OPENAI_MODEL_STORAGE_KEY] ||
-                      result.geminiOpenaiSelectedModel ||
-                      result.geminiModel
-                    : getDedicatedProviderConfig(provider)
-                      ? getDedicatedSelectedModel(result, provider) ||
-                        result[TOOLBAR_MODEL_STORAGE_KEY] ||
-                        result.geminiModel
-                      : result[TOOLBAR_MODEL_STORAGE_KEY] || result.geminiModel;
+                result.geminiProvider ||
+                (result.geminiUseOfficialApi ? 'official' : 'web');
+            const settings = { provider, webThinkingLevel: result.geminiWebThinkingLevel };
+            let selectedModel =
+                result[TOOLBAR_WEB_MODEL_STORAGE_KEY] ||
+                result[TOOLBAR_MODEL_STORAGE_KEY] ||
+                result.geminiWebSelectedModel ||
+                result.geminiModel;
+            if (provider === 'openai' || provider === 'official') {
+                const models = config.getStoredApiModels(result, provider, true);
+                settings[`${provider}Model`] = models.model;
+                selectedModel = models.selectedModel;
+            } else if (config.DEDICATED_API_PROVIDERS[provider]) {
+                const models = config.getStoredApiModels(result, provider);
+                settings.dedicatedApiProviders = { [provider]: models };
+                selectedModel = models.selectedModel;
+            }
             this.ui.updateModelList(settings, selectedModel);
         }
 
@@ -449,13 +369,17 @@
                 return;
             }
 
-            const dedicatedKeys = getDedicatedProviderStorageKeys(provider);
-            if (dedicatedKeys) {
-                saveToolbarSettings({ [dedicatedKeys.selectedModel]: model });
+            const dedicated = config.DEDICATED_API_PROVIDERS[provider];
+            if (dedicated) {
+                saveToolbarSettings({ [`gemini${dedicated.storagePrefix}SelectedModel`]: model });
                 return;
             }
 
-            saveToolbarSettings({ [TOOLBAR_MODEL_STORAGE_KEY]: model });
+            const key =
+                provider === 'official'
+                    ? TOOLBAR_OFFICIAL_MODEL_STORAGE_KEY
+                    : TOOLBAR_WEB_MODEL_STORAGE_KEY;
+            saveToolbarSettings({ [key]: model });
         }
 
         handleProviderChange(provider) {
@@ -487,7 +411,7 @@
             if (!webThinking || !this.ui) return null;
 
             const provider = this.ui.getProvider ? this.ui.getProvider() : 'web';
-            if (provider !== 'web') {
+            if (provider !== 'web' || !webThinking.supportsWebThinking(model)) {
                 this.ui.updateWebThinkingToggle?.();
                 return null;
             }
@@ -509,12 +433,12 @@
             if (!webThinking || !this.ui) return;
 
             const provider = this.ui.getProvider ? this.ui.getProvider() : 'web';
-            if (provider !== 'web') {
+            const model = this.ui.getSelectedModel?.();
+            if (provider !== 'web' || !webThinking.supportsWebThinking(model)) {
                 this.ui.updateWebThinkingToggle?.();
                 return;
             }
 
-            const model = this.ui.getSelectedModel?.();
             const currentLevel =
                 this.ui.getWebThinkingLevel?.() || webThinking.DEFAULT_WEB_THINKING_LEVEL;
             const nextLevel = webThinking.getNextWebThinkingLevel(model, currentLevel);

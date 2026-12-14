@@ -154,4 +154,30 @@ describe('data management helpers', () => {
             })
         ).toEqual({ geminiTheme: 'dark' });
     });
+
+    it('imports the active Gemini choices from a legacy backup without overwriting newer keys', () => {
+        const restore = (settings) =>
+            buildSettingsImportStorageUpdate({ type: 'GeminiNexus-Settings', settings });
+        const legacy = {
+            geminiUseOfficialApi: true,
+            geminiModel: 'gemini-4-carbon',
+            geminiToolbarProvider: 'web',
+            geminiToolbarModel: 'argon',
+        };
+        expect(restore(legacy)).toEqual({
+            ...legacy,
+            geminiOfficialSelectedModel: 'gemini-4-carbon',
+            geminiToolbarWebSelectedModel: 'argon',
+        });
+        const current = {
+            ...legacy,
+            geminiOfficialSelectedModel: 'gemini-4-neon',
+            geminiToolbarWebSelectedModel: 'hydrogen',
+        };
+        expect(restore(current)).toEqual(current);
+        expect(restore({ geminiProvider: 'openai', geminiModel: 'stale' })).toEqual({
+            geminiProvider: 'openai',
+            geminiModel: 'stale',
+        });
+    });
 });

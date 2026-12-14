@@ -22,7 +22,8 @@ import {
     loadDedicatedApiProviderIntoForm,
     saveDedicatedApiProviderEdits,
 } from './dedicated_api_fields.js';
-import { setProviderModelList, setProviderModelListStatus } from './provider_model_list.js';
+import { modelIcon } from '../../model_icon.js';
+import { ModelListEditor } from './provider_model_list.js';
 import { queryConnectionElements } from './connection_elements.js';
 import { renderMcpToolsUI } from './mcp_tools_view.js';
 import { t } from '../../../core/i18n.js';
@@ -43,6 +44,7 @@ export class ConnectionSection {
         this.mcpToolsCache = new Map(); // serverId -> { key, tools }
         this.mcpToolsUiState = new Map(); // serverId -> { openGroups: Set<string> }
         this.queryElements();
+        this.modelEditor = new ModelListEditor(this.elements);
         this.bindEvents();
     }
 
@@ -84,11 +86,8 @@ export class ConnectionSection {
             mcpEnabled,
         } = this.elements;
 
-        if (providerSelect) {
-            const providerValue = data?.provider || DEFAULT_PROVIDER;
-            providerSelect.value = providerValue;
-            this.updateVisibility(providerValue);
-        }
+        this.modelEditor?.reset();
+        if (providerSelect) providerSelect.value = data?.provider || DEFAULT_PROVIDER;
 
         if (officialBaseUrl)
             officialBaseUrl.value = data?.officialBaseUrl || DEFAULT_OFFICIAL_BASE_URL;
@@ -112,7 +111,7 @@ export class ConnectionSection {
         this.dedicatedApiProviders = normalizeDedicatedApiSettingsPayload(
             data?.dedicatedApiProviders
         );
-        this._loadDedicatedApiProviderIntoForm(providerSelect?.value || DEFAULT_PROVIDER);
+        this.updateVisibility(providerSelect?.value || DEFAULT_PROVIDER);
 
         if (mcpEnabled) {
             mcpEnabled.checked = data?.mcpEnabled === true;
@@ -234,7 +233,9 @@ export class ConnectionSection {
             apiKeyContainer.hidden = false;
             if (isDedicatedApiProvider(provider)) this._loadDedicatedApiProviderIntoForm(provider);
         }
+        document.getElementById('connection-provider-icon')?.replaceChildren(modelIcon(provider));
         this.activeProvider = provider;
+        this.modelEditor?.show(provider);
     }
 
     _saveDedicatedApiProviderEdits(provider = this.activeProvider) {
@@ -383,14 +384,6 @@ export class ConnectionSection {
             !isError &&
             (text === t('mcpTestingConnection') || text === t('mcpFetchingTools'));
         mcpTestStatus.classList.toggle('is-loading', isLoading);
-    }
-
-    setProviderModelListStatus(text, isError = false) {
-        setProviderModelListStatus(this, text, isError);
-    }
-
-    setProviderModelList(provider, models) {
-        setProviderModelList(this, provider, models);
     }
 
     _serverKey(server) {

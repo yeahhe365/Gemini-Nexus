@@ -293,4 +293,23 @@ describe('prepareManagedContext', () => {
             systemInstruction: 'system',
         });
     });
+
+    it('compresses with the same GLM minimum effort as the chat request', async () => {
+        await prepareManagedContext(
+            { sessionId: 'session-1', model: 'glm-5.4', systemInstruction: 'system' },
+            {
+                provider: 'zhipu',
+                contextMode: 'summary',
+                contextRecentTurns: 2,
+                dedicatedApiProviders: {
+                    zhipu: { apiKey: 'test', model: 'glm-5.2, glm-5.4', thinkingLevel: 'minimal' },
+                },
+            },
+            [user('first'), ai('first answer'), user('last'), ai('last answer')]
+        );
+        expect(sendOpenAIMessage.mock.calls[0][3]).toMatchObject({
+            model: 'glm-5.4',
+            chatPayload: { thinking: { type: 'enabled' }, reasoning_effort: 'low' },
+        });
+    });
 });

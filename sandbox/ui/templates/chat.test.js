@@ -12,12 +12,12 @@ describe('chat template', () => {
         expect(empty).toBeTruthy();
         expect(empty.previousElementSibling.id).toBe('chat-history');
         expect(empty.querySelector('[data-i18n="chatEmptyTitle"]')).toBeTruthy();
-        expect(empty.querySelector('[data-i18n="chatEmptyHint"]')).toBeTruthy();
-        expect(empty.querySelector('.chat-empty-logo')).toBeTruthy();
+        expect(
+            empty.querySelector('.nexus-landscape')?.closest('[aria-hidden="true"]')
+        ).toBeTruthy();
         expect(empty.querySelectorAll('.chat-empty-tips li')).toHaveLength(4);
         expect(empty.querySelector('[data-i18n="chatEmptyTip1"]')).toBeTruthy();
-        expect(empty.querySelector('[data-empty-action="github-star"]')).toBeTruthy();
-        expect(empty.querySelector('[data-i18n="chatEmptyTipStar"]')).toBeTruthy();
+        expect(empty.querySelector('[data-empty-action="github-star"]')).toBeNull();
     });
 
     it('exposes empty-state actions to assistive tech', () => {
@@ -40,19 +40,15 @@ describe('chat template', () => {
         }
     });
 
-    it('splits the star tip into a short main line plus a note', () => {
+    it('offers distinct quick actions and keeps the project link separate', () => {
         document.body.innerHTML = ChatTemplate;
-
-        const star = document.querySelector('[data-empty-action="github-star"]');
-        expect(star?.querySelector('[data-i18n="chatEmptyTipStar"]')).toBeTruthy();
-        expect(star?.querySelector('[data-i18n="chatEmptyTipStarNote"]')).toBeTruthy();
-    });
-
-    it('renders the logo tile at its styled size', () => {
-        document.body.innerHTML = ChatTemplate;
-
-        const img = document.querySelector('.chat-empty-logo');
-        expect(img?.getAttribute('width')).toBe('48');
-        expect(img?.getAttribute('height')).toBe('48');
+        const actions = [...document.querySelectorAll('.chat-empty-tips [data-empty-action]')];
+        expect(actions.map((button) => button.dataset.emptyAction)).toEqual([
+            'page-context',
+            'upload',
+            'capture',
+            'browser-control',
+        ]);
+        expect(document.querySelectorAll('#chat-empty button')).toHaveLength(actions.length);
     });
 });

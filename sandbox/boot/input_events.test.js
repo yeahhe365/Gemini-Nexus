@@ -223,10 +223,7 @@ describe('input events', () => {
     it('does not cancel generation with Escape while a dismissible overlay is open', () => {
         const { app, inputFn } = bindHarness({ isGenerating: true });
         inputFn.focus();
-        document.body.insertAdjacentHTML(
-            'beforeend',
-            '<div id="tools-more-menu" role="menu"></div>'
-        );
+        document.body.insertAdjacentHTML('beforeend', '<div id="capture-menu" role="menu"></div>');
 
         const keyEvent = createKeyboardEvent('Escape');
         inputFn.dispatchEvent(keyEvent);
@@ -291,9 +288,9 @@ describe('input events', () => {
         trigger.dispatchEvent(pickerTabEvent);
         vi.advanceTimersByTime(50);
 
-        expect(pickerTabEvent.defaultPrevented).toBe(true);
-        expect(modelSelect.value).toBe('c');
-        expect(app.handleModelChange).toHaveBeenLastCalledWith('c');
+        expect(pickerTabEvent.defaultPrevented).toBe(false);
+        expect(modelSelect.value).toBe('b');
+        expect(app.handleModelChange).toHaveBeenLastCalledWith('b');
 
         inputFn.blur();
         const otherBtn = document.createElement('button');
@@ -304,13 +301,13 @@ describe('input events', () => {
         otherBtn.dispatchEvent(globalTabEvent);
 
         expect(globalTabEvent.defaultPrevented).toBe(false);
-        expect(modelSelect.value).toBe('c');
+        expect(modelSelect.value).toBe('b');
 
         const globalCycleEvent = createKeyboardEvent('m', { ctrlKey: true });
         otherBtn.dispatchEvent(globalCycleEvent);
         expect(globalCycleEvent.defaultPrevented).toBe(true);
-        expect(modelSelect.value).toBe('a');
-        expect(app.handleModelChange).toHaveBeenLastCalledWith('a');
+        expect(modelSelect.value).toBe('c');
+        expect(app.handleModelChange).toHaveBeenLastCalledWith('c');
 
         const searchInputElement = document.createElement('input');
         document.body.appendChild(searchInputElement);
@@ -318,7 +315,15 @@ describe('input events', () => {
         const inputCycleEventFromSearch = createKeyboardEvent('m', { ctrlKey: true });
         searchInputElement.dispatchEvent(inputCycleEventFromSearch);
         expect(inputCycleEventFromSearch.defaultPrevented).toBe(false);
-        expect(modelSelect.value).toBe('a');
+        expect(modelSelect.value).toBe('c');
+    });
+
+    it('leaves Space activation on buttons out of the composer draft', () => {
+        const { inputFn, sendBtn } = bindHarness();
+        const space = createKeyboardEvent(' ');
+        sendBtn.dispatchEvent(space);
+        expect(space.defaultPrevented).toBe(false);
+        expect(inputFn.value).toBe('');
     });
 
     it('triggers new chat, thinking toggle, and history drawer shortcuts', () => {
@@ -326,7 +331,7 @@ describe('input events', () => {
         document.body.insertAdjacentHTML(
             'beforeend',
             `
-            <button id="new-chat-composer-btn"></button>
+            <button id="new-chat-header-btn"></button>
             <button id="web-thinking-toggle"></button>
             <button id="history-toggle"></button>
             <button id="snip-btn"></button>
@@ -338,7 +343,7 @@ describe('input events', () => {
         const historySpy = vi.fn();
         const snipSpy = vi.fn();
 
-        document.getElementById('new-chat-composer-btn').addEventListener('click', newChatSpy);
+        document.getElementById('new-chat-header-btn').addEventListener('click', newChatSpy);
         document.getElementById('web-thinking-toggle').addEventListener('click', thinkingSpy);
         document.getElementById('history-toggle').addEventListener('click', historySpy);
         document.getElementById('snip-btn').addEventListener('click', snipSpy);

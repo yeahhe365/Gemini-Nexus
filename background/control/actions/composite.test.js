@@ -194,9 +194,65 @@ describe('CompositeActions.runSteps return wrappers', () => {
 
         // Screenshot steps participate in the joined summary, and the trailing
         // snapshot is still appended for the next interaction.
-        expect(result).toContain('Captured screenshot (viewport)');
+        expect(result.output).toContain('Captured screenshot (viewport)');
+        expect(result.images).toEqual(['base64data']);
         expect(snapshotManager.takeSnapshot).toHaveBeenCalledTimes(1);
     });
+
+    it('keeps screenshots in order even when a later step fails', async () => {
+        const actions = {
+            takeScreenshot: vi
+                .fn()
+                .mockResolvedValueOnce({ text: 'one', image: 'A' })
+                .mockResolvedValueOnce({ text: 'two', image: 'B' }),
+            clickElement: vi.fn().mockResolvedValue('Error: missing button'),
+        };
+        const { composite } = createComposite({ actions });
+        const result = await composite.runSteps({
+            steps: [{ tool: 'take_screenshot' }, { tool: 'take_screenshot' }, { tool: 'click' }],
+        });
+        expect(result.images).toEqual(['A', 'B']);
+        expect(result.output).toMatch(/^Error: step 3/);
+    });
+
+    it.each(['switchTabId', 'clearTarget'])(
+        'skips the old snapshot on %s and keeps earlier screenshots',
+        async (key) => {
+            const actions = {
+                takeScreenshot: vi.fn().mockResolvedValue({ text: 'one', image: 'A' }),
+                closePage: vi.fn().mockResolvedValue({ output: 'closed', _meta: { [key]: 1 } }),
+            };
+            const { composite, snapshotManager } = createComposite({ actions });
+            const result = await composite.runSteps({
+                steps: [{ tool: 'take_screenshot' }, { tool: 'close_page' }],
+            });
+            expect(result).toMatchObject({ _meta: { [key]: 1 }, images: ['A'] });
+            expect(snapshotManager.takeSnapshot).not.toHaveBeenCalled();
+        }
+    );
+
+    it.each([true, false])(
+        'skips later actions and recovery snapshots after cancel (throws=%s)',
+        async (throws) => {
+            let stopped = false;
+            const actions = {
+                waitForTimeout: vi.fn(async () => {
+                    stopped = true;
+                    if (throws) throw new Error('cancelled');
+                    return 'Waited';
+                }),
+                newPage: vi.fn(),
+            };
+            const { composite, snapshotManager } = createComposite({ actions });
+            const result = await composite.runSteps(
+                { steps: [{ tool: 'wait_for_timeout' }, { tool: 'new_page' }] },
+                { isCancelled: () => stopped }
+            );
+            expect(result).toMatch(/cancelled/);
+            expect(actions.newPage).not.toHaveBeenCalled();
+            expect(snapshotManager.takeSnapshot).not.toHaveBeenCalled();
+        }
+    );
 
     it('surfaces only the final step _meta so ControlManager can switch tabs', async () => {
         const actions = {

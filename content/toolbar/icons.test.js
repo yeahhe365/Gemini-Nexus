@@ -23,7 +23,7 @@ describe('GeminiToolbarIcons', () => {
         const logo = wrapper.querySelector('img');
 
         expect(logo).not.toBeNull();
-        expect(logo.getAttribute('src')).toBe('chrome-extension://id/logo.png');
+        expect(logo.getAttribute('src')).toBe('chrome-extension://id/assets/icons/nexus.svg');
         expect(logo.classList.contains('toolbar-logo')).toBe(true);
         expect(logo.hasAttribute('style')).toBe(false);
     });

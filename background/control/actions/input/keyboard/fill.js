@@ -1,252 +1,202 @@
-export async function handleFillElement(handler, { uid, value }) {
-    if (typeof uid !== 'string' || !uid.trim()) {
-        throw new Error("'uid' must be a non-empty string.");
+// Runs on the resolved DOM element in the page. Keep checks and writes together:
+// a detached node can still resolve successfully, and keyboard input sent to a
+// tab after a failed focus() would otherwise land in the previous field.
+function fillControl(value, verifyOnly) {
+    const field = this;
+    const detached = 'is detached from the DOM';
+    if (!(field instanceof HTMLElement)) return 'is not an editable field';
+    const unavailable = () => {
+        if (!field.isConnected) return detached;
+        if (field.matches(':disabled') || field.closest('[aria-disabled="true" i], [inert]')) {
+            return 'is disabled';
+        }
+        if (field.readOnly || field.closest('[aria-readonly="true" i]')) return 'is read-only';
+        return null;
+    };
+    const blocked = unavailable();
+    if (blocked) return blocked;
+
+    const isInput = field instanceof HTMLInputElement;
+    const isTextarea = field instanceof HTMLTextAreaElement;
+    const select = field instanceof HTMLSelectElement;
+    const nativeToggle = isInput && ['checkbox', 'radio'].includes(field.type);
+    const toggle =
+        nativeToggle || field.matches('[role="switch"], [role="checkbox"], [role="radio"]');
+    const editable = field.isContentEditable && !isInput && !isTextarea;
+    const unsupported = ['button', 'file', 'hidden', 'image', 'reset', 'submit'];
+    if (
+        !toggle &&
+        !select &&
+        !editable &&
+        !isTextarea &&
+        !(isInput && !unsupported.includes(field.type))
+    ) {
+        return 'is not an editable field';
+    }
+    const requested = editable || isTextarea ? value.replace(/\r\n?/g, '\n') : value;
+    const focused = () => field.getRootNode().activeElement === field;
+    const emitChange = () => {
+        if (field.isConnected) field.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const emitSelection = () => {
+        field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        emitChange();
+    };
+
+    if (!verifyOnly) {
+        field.focus();
+        const afterFocus = unavailable();
+        if (afterFocus) return afterFocus;
+        if (!focused()) return 'could not receive focus';
     }
 
+    if (select) {
+        const options = Array.from(field.options);
+        const option =
+            options.find((item) => item.value === requested) ||
+            options.find((item) => item.label === requested || item.text === requested);
+        if (!option) return 'has no matching option';
+        if (
+            option.matches(':disabled') ||
+            option.parentElement?.disabled ||
+            option.closest('[aria-disabled="true" i]')
+        ) {
+            return 'has a disabled matching option';
+        }
+        if (!verifyOnly && field.selectedIndex !== option.index) {
+            field.selectedIndex = option.index;
+            emitSelection();
+        }
+        if (!field.isConnected) return detached;
+        return field.selectedOptions[0] === option
+            ? true
+            : 'did not retain the requested selection';
+    }
+
+    if (toggle) {
+        const normalized = requested.trim().toLowerCase();
+        if (!['true', 'false'].includes(normalized))
+            return 'requires a toggle value of "true" or "false"';
+        const checked = () =>
+            nativeToggle
+                ? String(field.checked)
+                : (field.getAttribute('aria-checked') ?? field.getAttribute('aria-pressed'));
+        if (!verifyOnly && checked() !== normalized) {
+            if (nativeToggle && field.type === 'radio' && normalized === 'false') {
+                field.checked = false;
+                emitSelection();
+            } else {
+                field.click();
+            }
+        }
+        if (!field.isConnected) return detached;
+        return checked() === normalized ? true : 'did not retain the requested toggle state';
+    }
+
+    const currentText = () => (editable ? field.innerText : field.value);
+    const checkText = () => {
+        if (!field.isConnected) return detached;
+        if (currentText() === requested) return true;
+        if (
+            isInput &&
+            field.type === 'number' &&
+            requested.trim() &&
+            field.value &&
+            field.valueAsNumber === Number(requested)
+        )
+            return true;
+        return 'did not retain the requested value';
+    };
+    if (verifyOnly || currentText() === requested) return checkText();
+    if (field.maxLength >= 0 && requested.length > field.maxLength) {
+        return `would exceed maxlength (${field.maxLength})`;
+    }
+    if (isInput) {
+        // Let Chrome validate types such as date and number before replacing a valid value.
+        const probe = field.cloneNode();
+        probe.value = requested;
+        if (probe.value !== requested) return 'cannot accept the requested value in this format';
+    }
+
+    const eventOptions = {
+        bubbles: true,
+        composed: true,
+        inputType: requested ? 'insertText' : 'deleteContentBackward',
+        data: requested || null,
+    };
+    if (
+        !field.dispatchEvent(new InputEvent('beforeinput', { ...eventOptions, cancelable: true }))
+    ) {
+        return 'rejected the requested edit';
+    }
+    const beforeWrite = unavailable();
+    if (beforeWrite) return beforeWrite;
+    if (!focused()) return 'lost focus before text entry';
+    if (editable) {
+        field.innerText = requested;
+    } else {
+        // The native setter lets controlled inputs (including React) detect the
+        // subsequent input event, while addressing this exact field by identity.
+        const prototype = isTextarea ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, requested);
+    }
+    field.dispatchEvent(new InputEvent('input', eventOptions));
+    emitChange();
+    return checkText();
+}
+
+export async function handleFillElement(handler, { uid, value } = {}) {
+    if (typeof uid !== 'string' || !uid.trim())
+        throw new Error("'uid' must be a non-empty string.");
+    if (typeof value !== 'string') throw new Error("'value' must be a string.");
+    const assertActive = () => {
+        if (handler.connection?.isActionCancelled?.()) throw new Error('Filling cancelled');
+    };
+    assertActive();
     const objectId = await handler.getObjectIdFromUid(uid);
     const backendNodeId = handler.snapshotManager?.getBackendNodeId?.(uid);
+    assertActive();
     await handler.moveCursorToElement?.({ backendNodeId });
 
-    await handler.waitHelper.execute(async () => {
-        // Focus first so browser-level input behavior matches user interaction.
-        const info = await handler.cmd('Runtime.callFunctionOn', {
-            objectId: objectId,
-            functionDeclaration: `function() {
-                this.focus();
-                return {
-                    tagName: this.tagName,
-                    isContentEditable: this.isContentEditable
-                };
-            }`,
+    const apply = async (verifyOnly) => {
+        assertActive();
+        const response = await handler.cmd('Runtime.callFunctionOn', {
+            objectId,
+            functionDeclaration: fillControl.toString(),
+            arguments: [{ value }, { value: verifyOnly }],
             returnByValue: true,
+            userGesture: !verifyOnly,
         });
-
-        const { tagName } = info.result.value || {};
-        const isSelect = tagName === 'SELECT';
-
-        if (isSelect) {
-            await handleSelect(handler, objectId, uid, value);
-        } else if (await isToggleElement(handler, objectId)) {
-            await handleToggle(handler, objectId, value);
-        } else {
-            await handleInput(handler, objectId, value);
+        const result = response?.result?.value;
+        if (response?.exceptionDetails || result !== true) {
+            const reason = typeof result === 'string' ? result : 'could not be filled or verified';
+            throw new Error(`Element ${uid} ${reason}`);
         }
-    });
-
+    };
+    await handler.waitHelper.execute(() => apply(false));
+    // A controlled component may undo the edit during its next render.
+    await apply(true);
     return `Filled element ${uid}`;
 }
 
-export async function handleFillForm(handler, { elements = [] }) {
+export async function handleFillForm(handler, { elements = [] } = {}) {
     if (!Array.isArray(elements) || elements.length === 0) {
         return "Error: 'elements' must be a non-empty array.";
     }
-
     for (const element of elements) {
-        if (!element || typeof element.uid !== 'string') {
+        if (!element || typeof element.uid !== 'string' || !element.uid.trim()) {
             return "Error: Each form element requires a 'uid'.";
         }
         if (typeof element.value !== 'string') {
             return "Error: Each form element requires a string 'value'.";
         }
+    }
+    for (const [index, element] of elements.entries()) {
         try {
             await handleFillElement(handler, element);
         } catch (error) {
-            const index = elements.indexOf(element) + 1;
-            return `Error filling form element ${index}/${elements.length} (${element.uid}): ${error.message}. Fields before this step may already be changed; take_snapshot before retrying.`;
+            return `Error filling form element ${index + 1}/${elements.length} (${element.uid}): ${error.message}. Fields up to this step may already be changed. Call take_snapshot before retrying.`;
         }
     }
-
     return `Filled form (${elements.length} elements)`;
-}
-
-async function isToggleElement(handler, objectId) {
-    const result = await handler.cmd('Runtime.callFunctionOn', {
-        objectId,
-        functionDeclaration: `function() {
-            if (this instanceof HTMLInputElement) {
-                return this.type === 'checkbox' || this.type === 'radio';
-            }
-            const role = this.getAttribute && this.getAttribute('role');
-            return role === 'checkbox' || role === 'radio' || role === 'switch';
-        }`,
-        returnByValue: true,
-    });
-
-    return result?.result?.value === true;
-}
-
-async function handleToggle(handler, objectId, value) {
-    const normalizedValue = String(value || '')
-        .trim()
-        .toLowerCase();
-    if (normalizedValue !== 'true' && normalizedValue !== 'false') {
-        throw new Error(
-            `Checkboxes, radio buttons, and switches require a value of "true" or "false".`
-        );
-    }
-
-    await handler.cmd('Runtime.callFunctionOn', {
-        objectId,
-        functionDeclaration: `function(desired) {
-            const nextChecked = desired === true;
-            const dispatchStateEvents = () => {
-                this.dispatchEvent(new Event('input', { bubbles: true }));
-                this.dispatchEvent(new Event('change', { bubbles: true }));
-            };
-
-            if (this instanceof HTMLInputElement) {
-                if (this.type === 'radio' && nextChecked === false) {
-                    this.checked = false;
-                    dispatchStateEvents();
-                    return;
-                }
-
-                if (this.checked !== nextChecked) {
-                    this.click();
-                    if (this.checked !== nextChecked) {
-                        this.checked = nextChecked;
-                        dispatchStateEvents();
-                    }
-                }
-                return;
-            }
-
-            const checkedAttr = this.getAttribute('aria-checked');
-            const pressedAttr = this.getAttribute('aria-pressed');
-            const currentChecked = checkedAttr === 'true' || pressedAttr === 'true';
-            if (currentChecked !== nextChecked && typeof this.click === 'function') {
-                this.click();
-            }
-
-            const nextValue = nextChecked ? 'true' : 'false';
-            if (checkedAttr !== null) this.setAttribute('aria-checked', nextValue);
-            if (pressedAttr !== null) this.setAttribute('aria-pressed', nextValue);
-            dispatchStateEvents();
-        }`,
-        arguments: [{ value: normalizedValue === 'true' }],
-        userGesture: true,
-    });
-}
-
-async function handleSelect(handler, objectId, uid, value) {
-    const axNode = handler.snapshotManager.getAXNode(uid);
-
-    const getPropertyValue = (property) => property && property.value;
-    const isCombobox =
-        axNode &&
-        (getPropertyValue(axNode.role) === 'combobox' ||
-            getPropertyValue(axNode.role) === 'PopUpButton');
-
-    if (isCombobox) {
-        const optionUid = handler.snapshotManager.findDescendant(uid, (node) => {
-            const role = getPropertyValue(node.role);
-            const name = getPropertyValue(node.name);
-            return (role === 'option' || role === 'MenuListOption') && name === value;
-        });
-
-        if (optionUid) {
-            const optionBackendId = handler.snapshotManager.getBackendNodeId(optionUid);
-            if (optionBackendId) {
-                try {
-                    const { object: optionObj } = await handler.cmd('DOM.resolveNode', {
-                        backendNodeId: optionBackendId,
-                    });
-                    if (optionObj) {
-                        await handler.cmd('Runtime.callFunctionOn', {
-                            objectId: objectId,
-                            arguments: [{ objectId: optionObj.objectId }],
-                            functionDeclaration: `function(option) {
-                                if (option && !option.disabled) {
-                                    this.value = option.value;
-                                    this.dispatchEvent(new Event('input', { bubbles: true }));
-                                    this.dispatchEvent(new Event('change', { bubbles: true }));
-                                }
-                            }`,
-                        });
-                        return;
-                    }
-                } catch (error) {
-                    console.warn('AXTree option resolution failed, falling back to JS', error);
-                }
-            }
-        }
-    }
-
-    // Fall back to JS simulation if AXTree lookup failed.
-    await handler.cmd('Runtime.callFunctionOn', {
-        objectId: objectId,
-        functionDeclaration: `function(targetValue) {
-            let found = false;
-            for (let i = 0; i < this.options.length; i++) {
-                if (this.options[i].value === targetValue) {
-                    this.selectedIndex = i;
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                for (let i = 0; i < this.options.length; i++) {
-                    if (this.options[i].text === targetValue) {
-                        this.selectedIndex = i;
-                        found = true;
-                        break;
-                    }
-                }
-            }
-            if (!found) this.value = targetValue;
-
-            this.dispatchEvent(new Event('input', { bubbles: true }));
-            this.dispatchEvent(new Event('change', { bubbles: true }));
-            this.dispatchEvent(new Event('click', { bubbles: true }));
-        }`,
-        arguments: [{ value: value }],
-    });
-}
-
-async function handleInput(handler, objectId, value) {
-    // Use trusted CDP input events for maximum compatibility with app frameworks.
-    await handler.cmd('Runtime.callFunctionOn', {
-        objectId: objectId,
-        functionDeclaration: `function() {
-            this.focus();
-            if (this.select) {
-                this.select();
-            } else if (window.getSelection) {
-                const range = document.createRange();
-                range.selectNodeContents(this);
-                const sel = window.getSelection();
-                sel.removeAllRanges();
-                sel.addRange(range);
-            }
-        }`,
-    });
-
-    // Sending key events ensures frameworks detect the deletion
-    await handler.cmd('Input.dispatchKeyEvent', {
-        type: 'keyDown',
-        windowsVirtualKeyCode: 8,
-        nativeVirtualKeyCode: 8,
-        key: 'Backspace',
-        code: 'Backspace',
-    });
-    await handler.cmd('Input.dispatchKeyEvent', {
-        type: 'keyUp',
-        windowsVirtualKeyCode: 8,
-        nativeVirtualKeyCode: 8,
-        key: 'Backspace',
-        code: 'Backspace',
-    });
-
-    // Input.insertText simulates typing (fires input events automatically)
-    if (value) {
-        await handler.cmd('Input.insertText', { text: value });
-    }
-
-    // Some browsers only fire change on blur, so dispatch it explicitly.
-    await handler.cmd('Runtime.callFunctionOn', {
-        objectId: objectId,
-        functionDeclaration: `function() {
-            this.dispatchEvent(new Event('change', { bubbles: true }));
-        }`,
-    });
 }

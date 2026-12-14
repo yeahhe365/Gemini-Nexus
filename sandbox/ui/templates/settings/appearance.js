@@ -1,9 +1,7 @@
 export const AppearanceSettingsTemplate = `
 <div class="setting-group">
-    <h4 data-i18n="appearance">Appearance</h4>
-
     <div class="setting-panel">
-        <div class="setting-panel-grid setting-panel-grid-even">
+        <div class="setting-panel-grid">
             <label class="setting-field">
                 <span data-i18n="theme">Theme</span>
                 <select id="theme-select" class="settings-input settings-select">

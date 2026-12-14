@@ -2,7 +2,7 @@
     const catalog = globalThis.GeminiNexusWebModelCatalog;
 
     const DEFAULT_WEB_THINKING_LEVEL = 'minimal';
-    const DEEP_WEB_THINKING_LEVEL = 'high';
+    const MANUAL_WEB_MODELS = new Set(['hydrogen', 'neon', 'carbon']);
     const WEB_THINKING_LEVELS = Object.freeze(['minimal', 'low', 'medium', 'high']);
     const WEB_NATIVE_THINKING_LEVELS = Object.freeze({
         STANDARD: 1,
@@ -19,10 +19,11 @@
     }
 
     function supportsWebThinking(model) {
-        return Boolean(catalog?.getWebModelHeaderConfig?.(model));
+        return MANUAL_WEB_MODELS.has(catalog.normalizeWebModel(model));
     }
 
     function getWebThinkingFastLevel(model) {
+        if (supportsWebThinking(model)) return 'low';
         const config = catalog?.getWebModelHeaderConfig?.(model);
         return normalizeWebThinkingLevel(config?.fastThinkingLevel, 'low');
     }
@@ -40,9 +41,10 @@
     }
 
     function getNextWebThinkingLevel(model, currentLevel) {
-        const normalized = normalizeWebThinkingLevelForModel(model, currentLevel);
-        const fastLevel = getWebThinkingFastLevel(model);
-        return normalized === fastLevel ? DEEP_WEB_THINKING_LEVEL : fastLevel;
+        if (!supportsWebThinking(model)) return currentLevel;
+        const level = normalizeWebThinkingLevelForModel(model, currentLevel);
+        if (level === 'low') return 'medium';
+        return level === 'medium' ? 'high' : 'low';
     }
 
     function getWebNativeThinkingLevel(model, level) {

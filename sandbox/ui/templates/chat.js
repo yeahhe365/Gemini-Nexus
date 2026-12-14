@@ -1,44 +1,33 @@
+import { t } from '../../core/i18n.js';
 import { TemplateIcons } from './icons.js';
+import { Observatory } from './observatory.js';
+
+function quickAction(action, icon, titleKey, title, hintKey, hint) {
+    return `
+        <li>
+            <button type="button" class="chat-empty-tip" data-empty-action="${action}">
+                <span class="chat-empty-tip-icon" aria-hidden="true">${icon}</span>
+                <span class="chat-empty-tip-text">
+                    <span class="chat-empty-tip-title" data-i18n="${titleKey}">${title}</span>
+                    <span class="chat-empty-tip-detail" data-i18n="${hintKey}">${hint}</span>
+                </span>
+                <span class="chat-empty-arrow" aria-hidden="true">${TemplateIcons.CHEVRON_DOWN}</span>
+            </button>
+        </li>`;
+}
 
 export const ChatTemplate = `
-    <!-- CHAT AREA -->
     <div id="chat-history"></div>
-    <div id="chat-empty" class="chat-empty">
-        <div class="chat-empty-content">
-            <div class="chat-empty-mark" aria-hidden="true">
-                <img class="chat-empty-logo" src="../logo.png" alt="" width="48" height="48">
-            </div>
-            <div class="chat-empty-title" data-i18n="chatEmptyTitle">Gemini Nexus</div>
-            <div class="chat-empty-hint" data-i18n="chatEmptyHint">Ready when you are.</div>
-            <ul class="chat-empty-tips">
-                <li>
-                    <button type="button" class="chat-empty-tip" data-empty-action="page-context">
-                        <span class="chat-empty-tip-icon" aria-hidden="true">${TemplateIcons.PAGE_CONTEXT}</span>
-                        <span class="chat-empty-tip-text" data-i18n="chatEmptyTip1">Turn on Page to chat with this website</span>
-                    </button>
-                </li>
-                <li>
-                    <button type="button" class="chat-empty-tip" data-empty-action="capture">
-                        <span class="chat-empty-tip-icon" aria-hidden="true">${TemplateIcons.SNIP}</span>
-                        <span class="chat-empty-tip-text" data-i18n="chatEmptyTip2">Use Capture for OCR, translate, or image ask</span>
-                    </button>
-                </li>
-                <li>
-                    <button type="button" class="chat-empty-tip" data-empty-action="browser-control">
-                        <span class="chat-empty-tip-icon" aria-hidden="true">${TemplateIcons.BROWSER_CONTROL}</span>
-                        <span class="chat-empty-tip-text" data-i18n="chatEmptyTip3">Enable Control to let the model browse for you</span>
-                    </button>
-                </li>
-                <li>
-                    <button type="button" class="chat-empty-tip chat-empty-tip-star" data-empty-action="github-star">
-                        <span class="chat-empty-tip-icon chat-empty-tip-icon-star" aria-hidden="true">${TemplateIcons.STAR}</span>
-                        <span class="chat-empty-tip-text">
-                            <!-- spans must stay adjacent: whitespace between them renders as a gap before the CJK comma -->
-                            <span data-i18n="chatEmptyTipStar">Star on GitHub</span><span class="chat-empty-tip-sub" data-i18n="chatEmptyTipStarNote"> · unlocks Control</span>
-                        </span>
-                    </button>
-                </li>
-            </ul>
+    <section id="chat-empty" class="chat-empty" aria-labelledby="chat-empty-title">
+        <div class="chat-empty-intro">
+            ${Observatory}
+            <h1 id="chat-empty-title" class="chat-empty-title" data-i18n="chatEmptyTitle">What shall we explore?</h1>
         </div>
-    </div>
+        <ul class="chat-empty-tips">
+            ${quickAction('page-context', TemplateIcons.ACTIVE_TAB, 'chatEmptyPage', t('chatEmptyPage'), 'chatEmptyTip1', t('chatEmptyTip1'))}
+            ${quickAction('upload', TemplateIcons.PAPERCLIP, 'chatEmptyImage', t('chatEmptyImage'), 'chatEmptyImageHint', t('chatEmptyImageHint'))}
+            ${quickAction('capture', TemplateIcons.CAPTURE_IMAGE, 'chatEmptyCapture', t('chatEmptyCapture'), 'chatEmptyTip2', t('chatEmptyTip2'))}
+            ${quickAction('browser-control', TemplateIcons.BROWSER_CONTROL, 'chatEmptyControl', t('chatEmptyControl'), 'chatEmptyTip3', t('chatEmptyTip3'))}
+        </ul>
+    </section>
 `;

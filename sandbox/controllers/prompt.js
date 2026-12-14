@@ -5,7 +5,10 @@ import {
     normalizeMessageImages,
     normalizeUserAttachments,
 } from '../../shared/attachments/index.js';
-import { getLiveArtifactsSystemInstruction } from '../core/live_artifacts.js';
+import {
+    getLiveArtifactsSystemInstruction,
+    getLiveArtifactLanguage,
+} from '../core/live_artifacts.js';
 
 // Idle (no stream / tool activity) budget before the UI treats a run as stuck.
 // Browser-control tool loops may legitimately run longer between model turns.
@@ -30,6 +33,7 @@ export class PromptController {
         this.cancelledSessionTimestamps = new Map();
         this.generationStartedAt = 0;
         this.lastGenerationActivityAt = 0;
+        this.generatingWithBrowserControl = false;
     }
 
     buildRequestPayload(text, files, sessionId, extra = {}) {
@@ -37,7 +41,7 @@ export class PromptController {
         const conn = this.getConnectionData();
         const liveArtifactsInstruction =
             this.app.liveArtifactsEnabled === true
-                ? getLiveArtifactsSystemInstruction(this.getUiLanguage())
+                ? getLiveArtifactsSystemInstruction(getLiveArtifactLanguage())
                 : '';
         const extraSystemInstruction =
             typeof extra.systemInstruction === 'string' ? extra.systemInstruction.trim() : '';
@@ -100,11 +104,6 @@ export class PromptController {
         };
     }
 
-    getUiLanguage() {
-        const lang = document.documentElement.lang || '';
-        return lang.toLowerCase().startsWith('en') ? 'en' : 'zh';
-    }
-
     getConnectionData() {
         return this.ui && this.ui.settings && this.ui.settings.connectionData
             ? this.ui.settings.connectionData
@@ -130,6 +129,8 @@ export class PromptController {
     setGeneratingState(isGenerating, sessionId = null) {
         this.app.isGenerating = isGenerating;
         this.app.generatingSessionId = isGenerating ? sessionId : null;
+        // The toggle can change while an ordinary reply is streaming.
+        this.generatingWithBrowserControl = isGenerating && this.app.browserControlActive === true;
         if (isGenerating) {
             const now = Date.now();
             this.generationStartedAt = now;
@@ -175,6 +176,7 @@ export class PromptController {
         }
         this.app.isGenerating = false;
         this.app.generatingSessionId = null;
+        this.generatingWithBrowserControl = false;
         this.generationStartedAt = 0;
         this.lastGenerationActivityAt = 0;
         this.ui.setLoading(false);
@@ -204,10 +206,9 @@ export class PromptController {
         }
         if (!isGenerating) return;
         const startedFor = this.app.generatingSessionId;
-        const timeoutMs =
-            this.app.browserControlActive === true
-                ? WATCHDOG_BROWSER_CONTROL_MS
-                : WATCHDOG_DEFAULT_MS;
+        const timeoutMs = this.generatingWithBrowserControl
+            ? WATCHDOG_BROWSER_CONTROL_MS
+            : WATCHDOG_DEFAULT_MS;
         this._generationWatchdogTimer = setTimeout(() => {
             this._generationWatchdogTimer = null;
             if (!this.app.isGenerating) return;
@@ -401,13 +402,13 @@ export class PromptController {
         return true;
     }
 
-    cancel() {
+    cancel({ notifyBackground = true } = {}) {
         // Always clear local generating UI even if state was half-desynced
         // (isGenerating true without a live SW run). Previously we returned
         // early when !isGenerating, leaving a stuck Stop button with no way out.
         const wasGenerating = this.app.isGenerating === true;
         this.recordCancellation();
-        if (wasGenerating) {
+        if (wasGenerating && notifyBackground) {
             sendToBackground({ action: 'CANCEL_PROMPT' });
         }
         this.forceClearGenerating({

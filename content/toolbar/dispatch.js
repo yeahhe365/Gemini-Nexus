@@ -147,7 +147,11 @@
                     case 'translate':
                     case 'explain':
                     case 'summarize':
+                    case 'grammar':
                         if (!this.controller.currentSelection) return;
+                        if (actionType === 'grammar') {
+                            this.ui.setGrammarMode(this.inputManager.hasSource());
+                        }
                         this.controller.lastSessionId = null;
                         this.actions.handleQuickAction(
                             actionType,
@@ -176,23 +180,6 @@
 
                     case 'read_page':
                         this.controller.readPageAloud();
-                        break;
-
-                    case 'grammar':
-                        if (!this.controller.currentSelection) return;
-                        this.ui.setGrammarMode(
-                            true,
-                            this.inputManager.source,
-                            this.inputManager.range
-                        );
-                        this.controller.lastSessionId = null;
-                        this.actions.handleQuickAction(
-                            actionType,
-                            this.controller.currentSelection,
-                            this.controller.lastRect,
-                            currentModel,
-                            this.controller.lastMousePoint
-                        );
                         break;
 
                     case 'custom_selection_tool':

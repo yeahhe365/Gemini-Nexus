@@ -24,7 +24,6 @@
     border: none !important;
     pointer-events: auto;
     opacity: 1;
-    transform: translateY(-2px) !important;
 }
 
 [data-theme='dark'] #send.generating {
@@ -33,7 +32,6 @@
 
 #send.generating:hover {
     background: #b91c1c !important;
-    transform: translateY(-2px) !important;
 }
 
 [data-theme='dark'] #send.generating:hover {

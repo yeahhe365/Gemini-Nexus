@@ -75,7 +75,7 @@
     font-size: 13px;
     color: var(--text-secondary);
     line-height: 1.55;
-    opacity: 0.88;
+    overflow-wrap: anywhere;
 }
 
 .thoughts-content p {
@@ -87,23 +87,18 @@
 }
 
 .sources-container {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
     max-width: 100%;
-    margin-top: 10px;
+    margin-top: 16px;
     margin-bottom: 4px;
-    padding: 4px 6px;
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--bg-sidebar) 75%, transparent);
     color: var(--text-secondary);
 }
 
 .sources-label {
     flex: 0 0 auto;
-    margin-bottom: 0;
-    padding-left: 4px;
+    line-height: 32px;
     font-size: 12px;
     font-weight: 600;
     letter-spacing: 0;
@@ -113,7 +108,8 @@
 .sources-list {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
+    gap: 6px;
+    align-items: center;
     min-width: 0;
 }
 
@@ -121,11 +117,11 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    max-width: min(220px, 58vw);
+    max-width: min(250px, 100%);
     min-width: 0;
-    padding: 4px 8px 4px 6px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-pill);
+    padding: 6px 10px 6px 7px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
     background: var(--bg-body);
     color: var(--text-secondary);
     font-size: 12px;
@@ -146,11 +142,11 @@
     align-items: center;
     justify-content: center;
     flex: 0 0 auto;
-    width: 16px;
-    height: 16px;
-    border-radius: var(--radius-pill);
-    background: var(--bg-sidebar);
-    color: var(--text-tertiary);
+    min-width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: var(--brand-soft);
+    color: var(--primary);
     font-size: 10px;
     font-weight: 600;
     line-height: 1;
@@ -195,11 +191,11 @@
     align-items: center;
     justify-content: center;
     flex: 0 0 auto;
-    width: 24px;
-    height: 24px;
+    width: 30px;
+    height: 30px;
     padding: 0;
-    border: 1px solid transparent;
-    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
     background: var(--bg-body);
     color: var(--text-secondary);
     font-size: 12px;
@@ -213,17 +209,23 @@
     color: var(--primary);
 }
 
-@media (max-width: 430px) {
+@media (max-width: 540px) {
     .sources-container {
-        align-items: flex-start;
-        border-radius: var(--radius-md);
+        display: block;
+        position: relative;
     }
 
-    .sources-list {
-        flex: 1 1 auto;
+    .sources-label {
+        margin-bottom: 6px;
     }
 
     .source-link {
+        flex: 1 1 100%;
         max-width: 100%;
+    }
+
+    .sources-toggle {
+        position: absolute;
+        inset: 0 0 auto auto;
     }
 }

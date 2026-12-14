@@ -32,23 +32,30 @@ body.layout-wide .input-wrapper {
     text-align: center;
     margin-bottom: 8px;
     min-height: 18px;
+    max-height: 20vh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    pointer-events: auto;
     font-weight: 500;
     transition: color var(--duration-normal) var(--ease-standard);
 }
 
 .input-wrapper {
+    container-type: inline-size;
     width: 100%;
     max-width: var(--composer-max-width);
     pointer-events: auto;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 8px 12px 8px 12px;
+    gap: 18px;
+    padding: 17px 14px 11px;
     background: var(--bg-input);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-md);
+    box-shadow:
+        0 0 0 4px color-mix(in srgb, var(--text-primary) 3%, transparent),
+        var(--shadow-md);
     transition:
         border-color var(--duration-normal) var(--ease-standard),
         background-color var(--duration-normal) var(--ease-standard),
@@ -58,7 +65,9 @@ body.layout-wide .input-wrapper {
 .input-wrapper:focus-within {
     background: var(--bg-input-focus);
     border-color: var(--border-focus);
-    box-shadow: var(--shadow-lg);
+    box-shadow:
+        0 0 0 4px var(--brand-soft),
+        var(--shadow-md);
 }
 
 .input-wrapper.dragging {
@@ -76,11 +85,11 @@ body.layout-wide .input-wrapper {
 #prompt {
     width: 100%;
     min-height: 26px;
-    max-height: 200px;
+    max-height: min(200px, 30dvh);
     border: none;
     outline: none;
     resize: none;
-    padding: 2px 4px 0;
+    padding: 2px 6px 0;
     background: transparent;
     color: var(--text-primary);
     font: inherit;
@@ -96,7 +105,7 @@ body.layout-wide .input-wrapper {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
     width: 100%;
 }
@@ -110,7 +119,7 @@ body.layout-wide .input-wrapper {
 
 .composer-actions-left {
     flex: 1;
-    gap: 6px;
+    gap: 10px;
 }
 
 .composer-actions-right {
@@ -137,16 +146,17 @@ body.layout-wide .input-wrapper {
 
 .tool-btn {
     height: 32px;
-    padding: 0 10px;
+    padding: 0 8px;
     border: none;
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: 13px;
+    white-space: nowrap;
     font-weight: 500;
     transition:
         background-color var(--duration-fast) var(--ease-standard),
@@ -157,11 +167,13 @@ body.layout-wide .input-wrapper {
     z-index: 2;
 }
 
+#upload-btn:hover,
 .tool-btn:hover {
     background: var(--btn-hover);
     color: var(--text-primary);
 }
 
+#upload-btn:focus-visible,
 .tool-btn:focus-visible {
     outline: none;
     background: var(--btn-hover);
@@ -171,6 +183,7 @@ body.layout-wide .input-wrapper {
         0 0 0 4px var(--border-focus);
 }
 
+.input-wrapper:focus-within #upload-btn:focus-visible,
 .input-wrapper:focus-within .tool-btn:focus-visible {
     box-shadow:
         0 0 0 2px var(--bg-input-focus),
@@ -205,8 +218,8 @@ body.layout-wide .input-wrapper {
 .tool-btn.tool-toggle[aria-pressed='true']::after {
     content: '';
     position: absolute;
-    top: 5px;
-    right: 6px;
+    top: 2px;
+    right: 2px;
     width: 6px;
     height: 6px;
     border-radius: 50%;
@@ -236,8 +249,8 @@ body:not(.has-page-context) .context-aware {
 
 .tool-btn svg,
 .tool-btn .tool-icon-img {
-    width: 14px;
-    height: 14px;
+    width: 16px;
+    height: 16px;
     flex: 0 0 auto;
 }
 
@@ -249,8 +262,8 @@ body:not(.has-page-context) .context-aware {
 .tool-btn .tool-icon-browser-control,
 .tool-disclosure-icon .tool-icon-browser-control {
     display: block;
-    width: 14px;
-    height: 14px;
+    width: 16px;
+    height: 16px;
     flex: 0 0 auto;
     background-color: currentColor;
     -webkit-mask-image: url('../assets/cursors/cursor-chat.png');
@@ -263,7 +276,6 @@ body:not(.has-page-context) .context-aware {
     mask-position: center;
 }
 
-.tools-more-dropdown,
 .capture-dropdown {
     position: relative;
     flex-shrink: 0;
@@ -284,20 +296,19 @@ body:not(.has-page-context) .context-aware {
     position: fixed;
     bottom: auto;
     left: auto;
-    min-width: 200px;
+    min-width: min(228px, calc(100vw - 16px));
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 72px);
+    overflow: auto;
     background: var(--bg-elevated);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-md);
-    padding: 4px;
+    padding: 6px;
     z-index: var(--z-composer-menu);
     display: flex;
     flex-direction: column;
     gap: 2px;
-}
-
-.tools-menu[hidden] {
-    display: none;
 }
 
 .tools-menu-item {
@@ -313,7 +324,8 @@ body:not(.has-page-context) .context-aware {
     font-size: 13px;
     text-align: left;
     width: 100%;
-    font: inherit;
+    flex-shrink: 0;
+    min-height: 36px;
 }
 
 .tools-menu-item:hover,
@@ -335,10 +347,10 @@ body:not(.has-page-context) .context-aware {
 }
 
 #upload-btn,
-#new-chat-composer-btn,
 #send {
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
+    padding: 0;
     border: none;
     border-radius: 50%;
     cursor: pointer;
@@ -353,110 +365,37 @@ body:not(.has-page-context) .context-aware {
         box-shadow var(--duration-fast) var(--ease-standard);
 }
 
-#upload-btn,
-#new-chat-composer-btn {
+#upload-btn {
     color: var(--text-secondary);
-    background: transparent;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-color);
     outline: none;
 }
 
-#upload-btn:hover,
-#new-chat-composer-btn:hover {
-    color: var(--text-primary);
-    background: var(--btn-hover);
-}
-
-#upload-btn:focus-visible,
-#new-chat-composer-btn:focus-visible {
-    color: var(--text-primary);
-    background: var(--btn-hover);
-    box-shadow:
-        0 0 0 2px var(--bg-input),
-        0 0 0 4px var(--border-focus);
-}
-
-.input-wrapper:focus-within #upload-btn:focus-visible,
-.input-wrapper:focus-within #new-chat-composer-btn:focus-visible {
-    box-shadow:
-        0 0 0 2px var(--bg-input-focus),
-        0 0 0 4px var(--border-focus);
-}
-
-#new-chat-composer-btn svg {
-    width: 20px;
-    height: 20px;
+#upload-btn svg {
+    width: 18px;
+    height: 18px;
 }
 
 #send {
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    margin: 0;
-    border: none;
-    border-radius: 9999px;
-    display: grid;
-    place-items: center;
-    background: #3964fe;
-    color: #ffffff;
-    box-shadow: none;
-    transform: translateY(-2px);
-    transition:
-        background-color 100ms ease,
-        opacity 100ms ease;
-    line-height: 1;
-}
-
-[data-theme='dark'] #send {
-    background: #679efe;
-    color: #ffffff;
+    background: var(--primary);
+    color: var(--on-primary);
 }
 
 #send:hover {
-    background: #3358e0;
-    box-shadow: none;
-    transform: translateY(-2px);
-}
-
-[data-theme='dark'] #send:hover {
-    background: #5a8de0;
-}
-
-#send:active {
-    transform: translateY(-2px);
+    background: var(--primary-hover);
 }
 
 #send:focus-visible {
-    outline: none;
-    box-shadow:
-        0 0 0 2px var(--bg-input),
-        0 0 0 4px var(--border-focus);
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
 }
 
 #send:disabled,
 #send.is-empty:not(.generating) {
-    background: #3964fe;
-    color: #ffffff;
-    opacity: 0.4;
+    background: var(--btn-hover);
+    color: var(--text-tertiary);
     cursor: default;
-    box-shadow: none;
-    transform: translateY(-2px);
-}
-
-[data-theme='dark'] #send:disabled,
-[data-theme='dark'] #send.is-empty:not(.generating) {
-    background: #679efe;
-    color: #ffffff;
-}
-
-#send.is-empty:not(.generating):hover {
-    background: #3964fe;
-    opacity: 0.4;
-    box-shadow: none;
-    transform: translateY(-2px);
-}
-
-[data-theme='dark'] #send.is-empty:not(.generating):hover {
-    background: #679efe;
 }
 
 #send svg {
@@ -478,43 +417,131 @@ body:not(.has-page-context) .context-aware {
     }
 
     .input-wrapper {
-        padding: 8px 10px;
+        gap: 12px;
+        padding: 13px 10px 9px;
     }
 
-    /*
-     * Sidepanel: icon-only primary tools to reduce density; menus keep labels.
-     * Exclude .tool-icon-img — browser-control uses a masked span icon, not SVG.
-     */
-    .tools-primary .tool-btn span:not(.tool-icon-img),
-    #tools-more-btn span {
-        display: none;
-    }
-
-    .tools-primary .tool-btn,
-    #tools-more-btn {
-        width: 32px;
-        justify-content: center;
-        padding: 0;
-    }
-
-    #capture-menu-btn span {
-        display: none;
-    }
-
-    #capture-menu-btn {
-        width: auto;
-        min-width: 32px;
-        padding: 0 6px;
-        gap: 2px;
-    }
-
-    .tools-menu-item span {
-        display: inline;
-    }
-
+    /* Keep toggle indicators clear of the icon at narrow widths. */
     .tool-btn.tool-toggle.active::after,
     .tool-btn.tool-toggle[aria-pressed='true']::after {
         top: 4px;
         right: 4px;
+    }
+}
+
+#capture-menu-btn[aria-expanded='true'] {
+    background: var(--btn-active-bg);
+    color: var(--primary);
+}
+#screen-capture-btn {
+    margin-top: 5px;
+    position: relative;
+}
+#screen-capture-btn::before {
+    content: '';
+    height: 1px;
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    top: -4px;
+    background: var(--border-color);
+}
+#send:not(.is-empty):not(.generating):not(:disabled) {
+    box-shadow: 0 2px 5px var(--brand-glow);
+}
+
+/* Collapse labels in stages based on actual editor space, including the sidebar. */
+@container (max-width:585px) {
+    .tools-primary .tool-btn span:not(.tool-icon-img),
+    #quote-btn span {
+        display: none;
+    }
+    .tool-btn {
+        padding: 0;
+        width: 36px;
+        justify-content: center;
+    }
+    #capture-menu-btn {
+        width: auto;
+        gap: 4px;
+        padding: 0 6px;
+    }
+    .composer-actions-left {
+        gap: 5px;
+    }
+    .tools-primary .tool-btn svg,
+    #quote-btn svg,
+    #capture-menu-btn svg:first-of-type {
+        width: 18px;
+        height: 18px;
+    }
+}
+@container (max-width:330px) {
+    #capture-menu-btn span {
+        display: none;
+    }
+    #capture-menu-btn {
+        width: 39px;
+        padding: 0;
+        gap: 3px;
+    }
+    .composer-actions,
+    .composer-actions-left,
+    .tools-container,
+    .tools-primary {
+        gap: 3px;
+    }
+}
+@container (max-width:287px) {
+    .composer-actions,
+    .composer-actions-left,
+    .tools-container,
+    .tools-primary {
+        gap: 2px;
+    }
+    #upload-btn,
+    .tools-primary .tool-btn,
+    #quote-btn,
+    #capture-menu-btn,
+    #send {
+        width: 32px;
+        height: 32px;
+        padding: 0;
+    }
+    #capture-menu-btn svg:last-of-type {
+        display: none;
+    }
+}
+@container (max-width:237px) {
+    .composer-actions,
+    .composer-actions-left,
+    .tools-container,
+    .tools-primary {
+        gap: 0;
+    }
+    #upload-btn,
+    .tools-primary .tool-btn,
+    #quote-btn,
+    #capture-menu-btn {
+        width: max(24px, calc((100cqi - 32px) / 6));
+    }
+    #upload-btn {
+        height: 30px;
+    }
+}
+
+@media (max-height: 440px) {
+    .input-wrapper {
+        gap: 4px;
+        padding-block: 6px;
+    }
+    .footer {
+        padding-bottom: 6px;
+    }
+    #status:empty {
+        display: none;
+    }
+    #prompt {
+        max-height: 20dvh;
     }
 }

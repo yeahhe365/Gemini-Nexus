@@ -86,3 +86,22 @@ describe('ScrollActions.scrollElement', () => {
         );
     });
 });
+
+describe('scroll completion', () => {
+    it('waits for rendering and DOM updates before returning to the snapshot dispatcher', async () => {
+        const { actions, connection } = createActions();
+        const stable = vi.spyOn(actions.waitHelper, 'waitForStableDOM').mockResolvedValue();
+        await actions.scrollElement({ scroll_y: 200 });
+        const commands = connection.sendCommand.mock.calls.map(([method]) => method);
+        const renderIndex = commands.indexOf('Runtime.evaluate');
+        expect(renderIndex).toBeGreaterThan(commands.indexOf('Input.dispatchMouseEvent'));
+        const params = connection.sendCommand.mock.calls[renderIndex][1];
+        expect(params.awaitPromise).toBe(true);
+        expect(params.expression).toContain("addEventListener('scroll'");
+        expect(params.expression).toContain("removeEventListener('scroll'");
+        expect(params.expression).toContain('setTimeout');
+        expect(stable.mock.invocationCallOrder[0]).toBeGreaterThan(
+            connection.sendCommand.mock.invocationCallOrder[renderIndex]
+        );
+    });
+});

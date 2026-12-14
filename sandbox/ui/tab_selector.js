@@ -72,6 +72,8 @@ export class TabSelectorController {
                 this.modal &&
                 this.modal.classList.contains('visible')
             ) {
+                // Dismissing the picker must not also cancel a running prompt.
+                keyEvent.preventDefault();
                 this.close();
             }
         });
@@ -84,6 +86,11 @@ export class TabSelectorController {
 
     setControlVisible(visible) {
         this.controlVisible = visible === true;
+        if (!this.controlVisible) {
+            this.close();
+            this.onSelect = null;
+            this.listEl?.replaceChildren();
+        }
         document.body.classList.toggle('browser-control-active', this.controlVisible);
         if (this.controlBar) {
             this.controlBar.hidden = !this.controlVisible;
@@ -107,7 +114,12 @@ export class TabSelectorController {
         const controllable = tab?.controllable !== false;
 
         if (this.controlTitle) {
-            this.controlTitle.textContent = tab?.title || t('browserControlNoTab');
+            // applyTranslations() updates elements with data-i18n on every
+            // locale change. A real page title is not a translation key.
+            const title = tab?.title || tab?.url;
+            if (title) delete this.controlTitle.dataset.i18n;
+            else this.controlTitle.dataset.i18n = 'browserControlNoTab';
+            this.controlTitle.textContent = title || t('browserControlNoTab');
         }
 
         if (this.controlMeta) {
@@ -115,15 +127,11 @@ export class TabSelectorController {
         }
 
         if (this.controlStatus) {
-            if (!tab) {
-                this.controlStatus.textContent = t('browserControlReady');
-            } else if (!controllable) {
-                this.controlStatus.textContent = t('browserControlUnavailable');
-            } else {
-                this.controlStatus.textContent = attached
-                    ? t('browserControlDebugging')
-                    : t('browserControlReady');
-            }
+            const { dataset } = this.controlStatus;
+            if (!controllable) dataset.i18n = 'browserControlUnavailable';
+            else if (tab && attached) dataset.i18n = 'browserControlDebugging';
+            else dataset.i18n = 'browserControlReady';
+            this.controlStatus.textContent = t(dataset.i18n);
         }
 
         if (this.controlBar) {
@@ -204,6 +212,8 @@ export class TabSelectorController {
                 lockButton.innerHTML = TemplateIcons.LOCK_OPEN;
                 lockButton.title = t('controlTabInBackground');
             }
+            lockButton.dataset.i18nTitle = isLocked ? 'currentTab' : 'controlTabInBackground';
+            lockButton.setAttribute('aria-label', lockButton.title);
 
             lockButton.onclick = (clickEvent) => {
                 clickEvent.stopPropagation();
@@ -226,6 +236,8 @@ export class TabSelectorController {
                 this.close();
             };
             tabRow.onkeydown = (keyEvent) => {
+                // Let the nested lock button handle its native keyboard click.
+                if (keyEvent.target !== tabRow) return;
                 if (keyEvent.key !== 'Enter' && keyEvent.key !== ' ') return;
                 keyEvent.preventDefault();
                 tabRow.click();

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { executePendingToolResult } from './tool_loop.js';
 import { ToolExecutor } from './tool_executor.js';
 
 describe('ToolExecutor routing', () => {
@@ -9,6 +10,116 @@ describe('ToolExecutor routing', () => {
                 sendMessage: vi.fn(() => Promise.resolve()),
             },
         };
+    });
+
+    const request = { sessionId: 'session-1', enableBrowserControl: true };
+    const screenshot = { name: 'take_screenshot', args: {} };
+    const captureCommand = '{"tool":"take_screenshot","args":{}}';
+
+    it('passes cancellation options through the text path and normalizes a PNG screenshot', async () => {
+        const execute = vi.fn(async () => ({ text: 'Captured', image: 'AABB' }));
+        const options = { controlEpoch: 3, isCancelled: () => false };
+        const executor = new ToolExecutor({ execute }, null);
+        const { toolResult: result } = await executePendingToolResult({
+            result: { text: captureCommand },
+            request: { enableBrowserControl: true },
+            toolExecutor: executor,
+            options,
+        });
+        expect(execute).toHaveBeenCalledWith(screenshot, expect.objectContaining(options));
+        expect(result.output).toBe('Captured');
+        expect(result.files).toEqual([
+            { type: 'image/png', name: 'screenshot.png', base64: 'data:image/png;base64,AABB' },
+        ]);
+    });
+
+    it('preserves order and distinct names for multiple screenshots across native calls', async () => {
+        const execute = vi
+            .fn()
+            .mockResolvedValueOnce({ text: 'One', image: 'data:image/png;base64,AABB' })
+            .mockResolvedValueOnce({ text: 'Two', images: ['CCDD', 'data:image/png;base64,EEFF'] });
+        const options = { controlEpoch: 0, isCancelled: () => false };
+        const executor = new ToolExecutor({ execute }, null);
+        const results = await executor.executeFunctionCalls(
+            [screenshot, { name: 'run_steps', args: {} }],
+            request,
+            options
+        );
+        expect(execute).toHaveBeenNthCalledWith(1, screenshot, expect.objectContaining(options));
+        expect(execute).toHaveBeenNthCalledWith(
+            2,
+            { name: 'run_steps', args: {} },
+            expect.objectContaining(options)
+        );
+        const files = results.flatMap((result) => result.files);
+        expect(files.map((file) => file.base64)).toEqual([
+            'data:image/png;base64,AABB',
+            'data:image/png;base64,CCDD',
+            'data:image/png;base64,EEFF',
+        ]);
+        expect(new Set(files.map((file) => file.name)).size).toBe(3);
+    });
+
+    it('does not start an action or send a status after cancellation or a target change', async () => {
+        const execute = vi.fn();
+        const executor = new ToolExecutor(
+            { execute, isControlEpochCurrent: (epoch) => epoch === 5 },
+            null
+        );
+        expect(
+            await executor.executeCommand(screenshot, request, captureCommand, {
+                isCancelled: () => true,
+            })
+        ).toBeNull();
+        expect(
+            await executor.executeFunctionCalls([screenshot], request, { controlEpoch: 4 })
+        ).toEqual([]);
+        expect(execute).not.toHaveBeenCalled();
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it.each(['success', 'error'])(
+        'suppresses late progress and %s after a native batch is stopped',
+        async (outcome) => {
+            let stopped = false;
+            const execute = vi.fn(async (_, { onProgress }) => {
+                onProgress({ text: 'Before stop' });
+                stopped = true;
+                onProgress({ text: 'After stop' });
+                if (outcome === 'error') throw new Error('Late failure');
+                return 'Late success';
+            });
+            const executor = new ToolExecutor({ execute }, null);
+            const results = await executor.executeFunctionCalls([screenshot, screenshot], request, {
+                isCancelled: () => stopped,
+            });
+            expect(results).toEqual([]);
+            expect(execute).toHaveBeenCalledTimes(1);
+            expect(chrome.runtime.sendMessage.mock.calls.map(([message]) => message.text)).toEqual([
+                'Starting take_screenshot...',
+                'Before stop',
+            ]);
+        }
+    );
+
+    it('stops a pending MCP lookup before the resolved server can start an action', async () => {
+        let stopped = false;
+        const mcpManager = {
+            listAllActiveTools: vi.fn(async () => {
+                stopped = true;
+                return [{ name: 'search', _serverId: 'srv', _toolId: 'srv__search' }];
+            }),
+            callToolById: vi.fn(),
+        };
+        const executor = new ToolExecutor(null, mcpManager);
+        const results = await executor.executeFunctionCalls(
+            [{ name: 'search', args: {} }],
+            { ...request, enableMcpTools: true, mcpServers: [{ id: 'srv' }] },
+            { isCancelled: () => stopped }
+        );
+        expect(results).toEqual([]);
+        expect(mcpManager.callToolById).not.toHaveBeenCalled();
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
     });
 
     it('routes local-name tools to MCP when browser control is disabled', async () => {

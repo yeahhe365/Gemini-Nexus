@@ -10,7 +10,6 @@
             this.host = hostElement;
             this.iframe = null;
             this.callbacksByRequestId = {};
-            this.renderTimeouts = {};
             this.requestIdCounter = 0;
             this.cleanupTimer = null;
             this.iframeLoaded = false;
@@ -34,16 +33,15 @@
             }
             // Settle pending renders so their awaiters never hang: rejection
             // funnels into the caller's escaped-text fallback.
-            for (const requestId of Object.keys(this.callbacksByRequestId)) {
-                clearTimeout(this.renderTimeouts[requestId]);
-                this.callbacksByRequestId[requestId].reject(new Error('Renderer bridge destroyed'));
+            for (const { timer, reject } of Object.values(this.callbacksByRequestId)) {
+                clearTimeout(timer);
+                reject(new Error('Renderer bridge destroyed'));
             }
             this.iframe?.remove();
             this.iframe = null;
             this.iframeLoaded = false;
             this.iframeReady = null;
             this.callbacksByRequestId = {};
-            this.renderTimeouts = {};
         }
 
         ensureIframe() {
@@ -111,15 +109,17 @@
 
             if (event.data.action === 'RENDER_RESULT') {
                 const { html, reqId: requestId, fetchTasks } = event.data;
-                if (Object.prototype.hasOwnProperty.call(this.callbacksByRequestId, requestId)) {
-                    const entry = this.callbacksByRequestId[requestId];
-                    clearTimeout(this.renderTimeouts[requestId]);
-                    delete this.callbacksByRequestId[requestId];
-                    delete this.renderTimeouts[requestId];
-                    entry.resolve({ html, fetchTasks });
-                    this.scheduleCleanup();
-                }
+                this.takeRequest(requestId)?.resolve({ html, fetchTasks });
             }
+        }
+
+        takeRequest(requestId) {
+            if (!Object.hasOwn(this.callbacksByRequestId, requestId)) return null;
+            const entry = this.callbacksByRequestId[requestId];
+            clearTimeout(entry.timer);
+            delete this.callbacksByRequestId[requestId];
+            this.scheduleCleanup();
+            return entry;
         }
 
         scheduleCleanup() {
@@ -166,43 +166,24 @@
                 this.scheduleCleanup();
                 throw new Error(`Renderer timed out after ${RENDER_TIMEOUT_MS}ms`);
             }
+            if (iframe !== this.iframe || !iframe.contentWindow) {
+                this.scheduleCleanup();
+                throw new Error('Renderer iframe unavailable');
+            }
             return new Promise((resolve, reject) => {
                 const timer = setTimeout(() => {
-                    if (
-                        Object.prototype.hasOwnProperty.call(this.callbacksByRequestId, requestId)
-                    ) {
-                        delete this.callbacksByRequestId[requestId];
-                        delete this.renderTimeouts[requestId];
-                        this.scheduleCleanup();
-                        reject(new Error(`Renderer timed out after ${RENDER_TIMEOUT_MS}ms`));
-                    }
+                    this.takeRequest(requestId)?.reject(
+                        new Error(`Renderer timed out after ${RENDER_TIMEOUT_MS}ms`)
+                    );
                 }, RENDER_TIMEOUT_MS);
-                this.renderTimeouts[requestId] = timer;
-                this.callbacksByRequestId[requestId] = {
-                    resolve: (result) => {
-                        clearTimeout(this.renderTimeouts[requestId]);
-                        delete this.renderTimeouts[requestId];
-                        resolve(result);
-                    },
-                    reject: (error) => {
-                        clearTimeout(this.renderTimeouts[requestId]);
-                        delete this.renderTimeouts[requestId];
-                        reject(error);
-                    },
-                };
-                if (iframe === this.iframe && iframe.contentWindow) {
+                this.callbacksByRequestId[requestId] = { resolve, reject, timer };
+                try {
                     iframe.contentWindow.postMessage(
                         { action: 'RENDER', text, images, reqId: requestId },
                         '*'
                     );
-                } else {
-                    // The bridge was torn down or recreated while waiting for
-                    // the iframe: reject so the caller shows its fallback.
-                    this.callbacksByRequestId[requestId].reject(
-                        new Error('Renderer iframe unavailable')
-                    );
-                    delete this.callbacksByRequestId[requestId];
-                    this.scheduleCleanup();
+                } catch (error) {
+                    this.takeRequest(requestId)?.reject(error);
                 }
             });
         }

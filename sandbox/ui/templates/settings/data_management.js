@@ -2,8 +2,6 @@ import { TemplateIcons } from '../icons.js';
 
 export const DataManagementSettingsTemplate = `
 <div class="setting-group data-management-group">
-    <h4 data-i18n="dataManagement">Data Management</h4>
-
     <div class="data-management-shell">
         <div class="data-management-card">
             <div class="data-management-card-main">

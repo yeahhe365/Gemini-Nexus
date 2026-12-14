@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Gemini Nexus · B4 / Icon</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      stop:nth-of-type(1) { stop-color: #6dbcff; }
+      stop:nth-of-type(2) { stop-color: #838aff; }
+      stop:nth-of-type(3) { stop-color: #c58aff; }
+      #star { fill: #ffbc43; }
+    }
+  </style>
+  <defs>
+    <linearGradient id="nxB4Small" gradientUnits="userSpaceOnUse" x1="12" y1="25" x2="113" y2="107">
+      <stop offset="0" stop-color="#2173ff"/>
+      <stop offset="0.48" stop-color="#434bfa"/>
+      <stop offset="1" stop-color="#8c43fa"/>
+    </linearGradient>
+  </defs>
+  <path d="M8 38C8 15 34 6.5 48 24L88 74V55Q88 50 93 52Q104 58 115 52Q120 50 120 55V94C120 117 94 125.5 80 108L40 58V99Q40 116 13 118Q8 118.4 8 114Z" fill="url(#nxB4Small)"/>
+  <path id="star" d="M104 4C105.7 4 106.5 5.25 107.88 9 109.72 17 111 18.28 119 20.13 122.75 21.5 124 22.3 124 24C124 25.7 122.75 26.5 119 27.88 111 29.72 109.72 31 107.88 39 106.5 42.75 105.7 44 104 44C102.3 44 101.5 42.75 100.13 39 98.28 31 97 29.72 89 27.88 85.25 26.5 84 25.7 84 24C84 22.3 85.25 21.5 89 20.13 97 18.28 98.28 17 100.13 9 101.5 5.25 102.3 4 104 4Z" fill="#ff9208"/>
+</svg>

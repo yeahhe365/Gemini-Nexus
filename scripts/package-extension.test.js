@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
     collectPackagedAssetReferences,
+    collectServiceWorkerModules,
     createPackagedManifest,
     findMissingPackagedAssetReferences,
     formatContentBundle,
@@ -14,7 +15,8 @@ import {
 } from './package-extension.mjs';
 
 describe('package-extension', () => {
-    it('excludes test files from packaged source directories', () => {
+    it('excludes test files and Finder metadata from copied directories', () => {
+        expect(shouldExcludeFromPackage('assets/icons/.DS_Store')).toBe(true);
         expect(shouldExcludeFromPackage('services/parser.test.js')).toBe(true);
         expect(
             shouldExcludeFromPackage('background/managers/session/context_manager.test.js')
@@ -23,10 +25,46 @@ describe('package-extension', () => {
     });
 
     it('keeps runtime source files in the package', () => {
-        expect(shouldExcludeFromPackage('services/parser.js')).toBe(false);
+        expect(shouldExcludeFromPackage('services/providers/web_tab.js')).toBe(false);
         expect(shouldExcludeFromPackage('background/index.js')).toBe(false);
         expect(shouldExcludeFromPackage('shared/text/tool_call_text.js')).toBe(false);
         expect(shouldExcludeFromPackage('dist/assets/app.js')).toBe(false);
+    });
+
+    it('ships the worker dependencies without the retired transport or UI-only modules', async () => {
+        const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
+        const modules = await collectServiceWorkerModules(manifest.background.service_worker);
+        expect(modules).toContain('background/index.js');
+        expect(modules).toContain('shared/config/constants_global.js');
+        expect(modules).toContain('services/providers/web_tab.js');
+        expect(modules).not.toContain('services/providers/web.js');
+        expect(modules).not.toContain('services/upload.js');
+        expect(modules).not.toContain('services/parser.js');
+        expect(modules).not.toContain('shared/ui/copy_feedback.js');
+    });
+
+    it('follows side effects and re-exports once across cycles, ignoring commented imports', async () => {
+        const root = await mkdtemp(path.join(tmpdir(), 'gemini-nexus-worker-'));
+        try {
+            await mkdir(path.join(root, 'nested'));
+            await writeFile(
+                path.join(root, 'main.js'),
+                "import './nested/init.js'; // import './old.js';"
+            );
+            await writeFile(path.join(root, 'nested/init.js'), "export * from '../api.js';");
+            await writeFile(path.join(root, 'api.js'), "import './main.js';");
+            expect(await collectServiceWorkerModules('main.js', root)).toEqual([
+                'main.js',
+                'nested/init.js',
+                'api.js',
+            ]);
+            await writeFile(path.join(root, 'api.js'), "import '../outside.js';");
+            await expect(collectServiceWorkerModules('main.js', root)).rejects.toThrow(
+                'Invalid service worker module path'
+            );
+        } finally {
+            await rm(root, { recursive: true, force: true });
+        }
     });
 
     it('rewrites packaged manifest to use the bundled content entry', () => {

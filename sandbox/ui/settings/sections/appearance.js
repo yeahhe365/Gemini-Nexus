@@ -46,6 +46,9 @@ export class AppearanceSection {
     }
 
     applyVisualTheme(theme) {
+        document.querySelectorAll('.theme-switch [data-appearance]').forEach((button) => {
+            button.setAttribute('aria-pressed', String(button.dataset.appearance === theme));
+        });
         let applied = theme;
         if (theme === 'system') {
             applied = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';

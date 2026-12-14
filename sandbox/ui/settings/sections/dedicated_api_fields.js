@@ -46,7 +46,6 @@ export function loadDedicatedApiProviderIntoForm(section, provider) {
         dedicatedApiKey,
         dedicatedApiModel,
         dedicatedApiRefreshModels,
-        dedicatedApiModelListStatus,
         dedicatedApiThinkingLevel,
         dedicatedApiWebSearchRow,
         dedicatedApiWebSearch,
@@ -61,16 +60,11 @@ export function loadDedicatedApiProviderIntoForm(section, provider) {
     if (dedicatedApiKey) dedicatedApiKey.value = settings.apiKey || '';
     if (dedicatedApiModel) {
         dedicatedApiModel.placeholder = config.defaultModels || '';
-        dedicatedApiModel.value = settings.model || config.defaultModels || '';
+        dedicatedApiModel.value = settings.model ?? config.defaultModels ?? '';
     }
     if (dedicatedApiRefreshModels) {
         dedicatedApiRefreshModels.hidden = !config.modelListUrl;
         dedicatedApiRefreshModels.disabled = false;
-    }
-    if (dedicatedApiModelListStatus) {
-        dedicatedApiModelListStatus.hidden = true;
-        dedicatedApiModelListStatus.textContent = '';
-        dedicatedApiModelListStatus.classList.remove('is-error');
     }
     if (dedicatedApiThinkingLevel) {
         dedicatedApiThinkingLevel.value = settings.thinkingLevel || DEFAULT_THINKING_LEVEL;

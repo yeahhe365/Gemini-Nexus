@@ -96,6 +96,18 @@ describe('manifest content scripts', () => {
         });
     });
 
+    it('ships the small product mark for page tools and correctly sized toolbar PNGs', async () => {
+        const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
+        const resources = manifest.web_accessible_resources.flatMap((entry) => entry.resources);
+        expect(resources).toContain('assets/icons/nexus.svg');
+        for (const [size, file] of Object.entries(manifest.icons)) {
+            const png = await readFile(file);
+            expect(png.toString('ascii', 1, 4)).toBe('PNG');
+            expect(png.readUInt32BE(16)).toBe(Number(size));
+            expect(png.readUInt32BE(20)).toBe(Number(size));
+        }
+    });
+
     it('requests the downloads permission for browser-control download observation', async () => {
         const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
 

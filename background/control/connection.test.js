@@ -79,6 +79,25 @@ describe('BrowserConnection', () => {
         expect(chrome.debugger.detach).toHaveBeenCalledTimes(1);
     });
 
+    it('identifies the detached tab when switching and when Chrome cancels', async () => {
+        const conn = new BrowserConnection();
+        const detached = vi.fn();
+        conn.onDetach(detached);
+        await conn.attach(3);
+        await conn.attach(8);
+        expect(detached).toHaveBeenCalledWith(3, true);
+        chrome.debugger.onDetach.addListener.mock.calls[0][0]({ tabId: 8 }, 'canceled_by_user');
+        expect(detached).toHaveBeenLastCalledWith(8, false);
+    });
+
+    it('serializes stop and immediate restart with a pending attach', async () => {
+        const conn = new BrowserConnection();
+        await Promise.all([conn.attach(3), conn.detach(), conn.attach(8)]);
+        expect(chrome.debugger.detach).toHaveBeenCalledWith({ tabId: 3 }, expect.any(Function));
+        expect(conn.currentTabId).toBe(8);
+        expect(conn.attached).toBe(true);
+    });
+
     it('fires onAttach callbacks with the tab id on a fresh attach', async () => {
         const connection = new BrowserConnection();
         const calls = [];

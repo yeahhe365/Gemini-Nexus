@@ -20,27 +20,14 @@ function getMessageTargetTabId(state) {
         : state.getCurrentTabId();
 }
 
-function shouldRouteToHostTab(payload) {
-    if (!payload || typeof payload !== 'object') return false;
-    if (HOST_ROUTED_ACTIONS.has(payload.action)) return true;
-    return payload.action === 'SEND_PROMPT' && payload.enableBrowserControl === true;
-}
-
-function shouldRequirePageContextRoute(payload) {
-    if (!payload || typeof payload !== 'object') return false;
-    if (payload.action === 'TOGGLE_BROWSER_CONTROL') return true;
-    return payload.action === 'SEND_PROMPT' && payload.enableBrowserControl === true;
-}
-
 function attachCurrentTabContext(state, payload) {
     if (!payload || typeof payload !== 'object' || payload.sidePanelTabId != null) {
         return payload;
     }
 
-    const tabId =
-        shouldRouteToHostTab(payload) && !shouldRequirePageContextRoute(payload)
-            ? getMessageTargetTabId(state)
-            : state.getCurrentTabId();
+    const tabId = HOST_ROUTED_ACTIONS.has(payload.action)
+        ? getMessageTargetTabId(state)
+        : state.getCurrentTabId();
     if (!Number.isInteger(tabId) || tabId <= 0) {
         return payload;
     }

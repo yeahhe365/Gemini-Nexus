@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { KeyboardActions } from './index.js';
 import { handlePressKey } from './press.js';
 
 function createHandler() {
@@ -19,6 +20,21 @@ describe('handlePressKey', () => {
 
         expect(result).toBe("Error pressing key : 'key' must be a non-empty string.");
         expect(handler.cmd).not.toHaveBeenCalled();
+    });
+
+    it('releases only the held modifiers when the action is cancelled', async () => {
+        const sendCommand = vi.fn(async () => ({}));
+        const connection = {
+            sendCommand,
+            isActionCancelled: () => sendCommand.mock.calls.length > 0,
+        };
+        const handler = new KeyboardActions(connection, {}, createHandler().waitHelper);
+        handler.bringPageToFront = vi.fn(async () => {});
+        expect(await handler.pressKey({ key: 'Control+Shift+R' })).toMatch(/cancelled/);
+        expect(sendCommand.mock.calls.map(([, p]) => [p.key, p.type])).toEqual([
+            ['Control', 'keyDown'],
+            ['Control', 'keyUp'],
+        ]);
     });
 
     it('dispatches modifier combinations in order', async () => {

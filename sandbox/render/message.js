@@ -10,7 +10,7 @@ import { hasDisplayableText } from '../core/displayable_content.js';
 import { t } from '../core/i18n.js';
 import { TemplateIcons } from '../ui/templates/icons.js';
 
-const ASSISTANT_AVATAR_SRC = new URL('../../assets/assistant-avatar.png', import.meta.url).href;
+const ASSISTANT_AVATAR_SRC = new URL('../../assets/icons/nexus.svg', import.meta.url).href;
 
 // Appends a message to the chat history and returns an update controller
 // attachment can be:

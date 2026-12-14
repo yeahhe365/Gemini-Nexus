@@ -9,6 +9,10 @@
 /* Trim the tail margin of whatever block ends a message so bottom rhythm is
  * identical whether a message ends in prose, a list, a table, a quote, or a
  * code block (otherwise code blocks add a stray 16px before the 24px gap). */
+.message-content-container .msg-content > :first-child {
+    margin-top: 0;
+}
+
 .message-content-container .msg-content > :last-child {
     margin-bottom: 0;
 }
@@ -38,7 +42,10 @@
 .msg.ai h2,
 .msg.ai h3 {
     margin: 20px 0 8px 0;
-    font-weight: 600;
+    line-height: 1.45;
+    letter-spacing: -0.014em;
+    text-wrap: pretty;
+    font-weight: 650;
     color: var(--text-primary);
 }
 
@@ -57,7 +64,7 @@
 
 .code-block-wrapper {
     margin: 16px 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     border: 1px solid var(--border-color);
     background: var(--code-bg);
     overflow: hidden;
@@ -67,7 +74,8 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 6px 12px;
+    padding: 4px 6px 4px 14px;
+    gap: 8px;
     background: rgba(255, 255, 255, 0.03);
     border-bottom: 1px solid rgba(255, 255, 255, 0.05);
     user-select: none;
@@ -77,12 +85,16 @@
  * so scope overrides with :not([data-theme='dark']) instead of a selector that
  * can never match. */
 html:not([data-theme='dark']) .code-header {
-    background: #e9eef6;
-    border-bottom: 1px solid #e1e3e1;
+    background: var(--bg-sidebar);
+    border-bottom: 1px solid var(--border-color);
 }
 
 .code-lang {
     font-size: 11px;
+    letter-spacing: 0.055em;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
     color: var(--code-header-text);
     text-transform: uppercase;
     font-weight: 600;
@@ -90,11 +102,12 @@ html:not([data-theme='dark']) .code-header {
 }
 
 .copy-code-btn {
+    flex-shrink: 0;
     background: transparent;
     border: none;
     color: var(--code-header-text);
     cursor: pointer;
-    font-size: 11px;
+    font-size: 12px;
     display: flex;
     align-items: center;
     gap: 4px;
@@ -123,9 +136,14 @@ html:not([data-theme='dark']) .copy-code-btn:hover {
 .code-block-wrapper pre {
     background: transparent;
     color: var(--code-text);
-    padding: 16px;
+    padding: 14px 16px;
     margin: 0;
     overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--code-text) 28%, transparent) transparent;
+    font-size: 13px;
+    line-height: 1.65;
+    tab-size: 4;
     border: none;
 }
 
@@ -266,7 +284,12 @@ html:not([data-theme='dark']) .live-artifact-header {
     font-size: 0.9em;
 }
 
-.msg pre code {
+.msg .code-block-wrapper pre code {
+    display: block;
+    width: max-content;
+    min-width: 100%;
+    font-size: inherit;
+    overflow: visible;
     background: none;
     padding: 0;
     color: var(--code-text);
@@ -280,7 +303,8 @@ html:not([data-theme='dark']) .live-artifact-header {
 .msg :not(pre) > code {
     background: var(--inline-code-bg);
     color: var(--text-primary);
-    padding: 2px 6px;
+    padding: 2px 5px;
+    box-decoration-break: clone;
     border-radius: calc(var(--radius-sm) - 2px);
     font-size: 0.9em;
     font-weight: 500;
@@ -296,12 +320,22 @@ html:not([data-theme='dark']) .live-artifact-header {
     margin-bottom: 6px;
 }
 
-.msg.ai blockquote {
-    border-left: 3px solid var(--primary);
-    margin: 16px 0;
-    padding: 4px 16px;
+.msg.ai li::marker {
     color: var(--text-secondary);
-    background: transparent;
+    font-weight: 550;
+}
+
+.msg.ai li > :is(ul, ol) {
+    margin-block: 6px;
+}
+
+.msg.ai blockquote {
+    border-inline-start: 3px solid color-mix(in srgb, var(--brand) 70%, var(--border-color));
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    margin: 16px 0;
+    padding: 10px 14px;
+    color: var(--text-secondary);
+    background: color-mix(in srgb, var(--brand) 5%, var(--bg-body));
 }
 
 /* Markdown tables: quiet ruled style — header underline plus row hairlines.
@@ -309,17 +343,28 @@ html:not([data-theme='dark']) .live-artifact-header {
    is only applied as a default via :not([align]). */
 .msg-content table {
     display: block;
-    width: 100%;
+    width: fit-content;
     max-width: 100%;
     margin: 16px 0;
     overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
     border-collapse: collapse;
-    font-size: 0.95em;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    line-height: 1.5;
+    font-size: 0.925em;
+    font-variant-numeric: tabular-nums;
 }
 
 .msg-content th,
 .msg-content td {
-    padding: 8px 12px;
+    padding: 9px 13px;
+    min-width: 5em;
+    max-width: 24em;
+    vertical-align: top;
+    overflow-wrap: break-word;
+    word-break: normal;
     border-bottom: 1px solid var(--border-color);
 }
 
@@ -331,11 +376,15 @@ html:not([data-theme='dark']) .live-artifact-header {
 .msg-content th {
     font-weight: 600;
     color: var(--text-primary);
-    border-bottom: 1px solid color-mix(in srgb, var(--text-secondary) 40%, transparent);
+    background: var(--bg-sidebar);
 }
 
 .msg-content td {
-    color: var(--text-secondary);
+    color: var(--text-primary);
+}
+
+.msg-content tbody tr:hover {
+    background: color-mix(in srgb, var(--brand) 4%, transparent);
 }
 
 .msg-content tbody tr:last-child td {

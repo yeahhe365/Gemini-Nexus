@@ -518,6 +518,10 @@ export function normalizeLiveArtifactFollowupPayload(payload) {
     };
 }
 
+export function getLiveArtifactLanguage() {
+    return document.documentElement.lang?.toLowerCase().startsWith('en') ? 'en' : 'zh';
+}
+
 export function formatLiveArtifactFollowupPrompt(payload, language = 'zh') {
     const normalized = normalizeLiveArtifactFollowupPayload(payload);
     if (!normalized) return null;

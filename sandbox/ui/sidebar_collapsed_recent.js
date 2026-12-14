@@ -121,7 +121,12 @@ export function renderCollapsedRecentPopover(controller) {
     if (recentSessions.length === 0) {
         const emptyState = document.createElement('div');
         emptyState.className = 'collapsed-recent-empty';
-        emptyState.textContent = t('noConversations');
+        emptyState.dataset.i18n = controller.allSessions.length
+            ? 'noOtherConversations'
+            : 'noConversations';
+        emptyState.textContent = controller.allSessions.length
+            ? t('noOtherConversations')
+            : t('noConversations');
         fragment.appendChild(emptyState);
         controller.collapsedRecentPopover.replaceChildren(fragment);
         return;

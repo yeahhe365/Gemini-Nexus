@@ -1,56 +1,48 @@
-<p align="center">
-  <a href="./README.md">English</a> | <a href="./README.zh-CN.md">中文</a>
-</p>
-
 <div align="center">
-  <a href="https://github.com/yeahhe365/Gemini-Nexus">
-    <img src="logo.png" width="160" height="160" alt="Gemini Nexus Logo">
-  </a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/refraction-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/refraction.svg">
+    <img src="logo.png" width="84" height="84" alt="">
+  </picture>
 
 # Gemini Nexus
 
-### Give your browser a native AI layer
-
+  <p>Ask questions about a page, translate a screenshot, or read a PDF alongside your work in Chrome.</p>
   <p>
-    <img src="https://img.shields.io/badge/Google_Gemini-8E75B2?style=for-the-badge&logo=googlegemini&logoColor=white" alt="Gemini">
-    <img src="https://img.shields.io/badge/Chrome_Extension-MV3-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Chrome Extension">
-    <img src="https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white" alt="Vite">
+    <strong>English</strong> · <a href="./README.zh-CN.md" lang="zh-CN">中文</a> ·
+    <a href="#quick-start">Quick start</a> · <a href="#provider-comparison">Providers</a> ·
+    <a href="https://github.com/yeahhe365/Gemini-Nexus/releases">Releases</a>
   </p>
-
-  <p>
-    <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript">
-    <img src="https://img.shields.io/badge/JavaScript-F7DF1E?style=flat-square&logo=javascript&logoColor=black" alt="JavaScript">
-    <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License">
-  </p>
-
-  <p>
-    <a href="README.zh-CN.md">Chinese README</a>
-  </p>
-
----
-
 </div>
+
+> **v5.8.3** reduces the size of the extension package and removes redundant page snapshot indexes. Both settings views share the same save rules. The page toolbar reads only the model settings it needs.
+
+![Gemini Nexus in Chrome, with the model picker, message composer and three quick actions](docs/images/nexus-en.webp)
 
 ### Project Overview
 
-**Gemini Nexus** gives your browser a native AI layer by combining Gemini Web, the Google Gemini API, OpenAI-compatible APIs, and dedicated third-party API providers in one Chrome extension. It is more than a side panel: the extension includes an injected floating toolbar, image and screenshot input, Chrome DevTools Protocol based browser-control tools, and optional external MCP tools for browser-native AI workflows.
+Open Gemini Nexus in Chrome’s side panel or in a separate tab. Choose a model, then select text on a page, capture part of the screen, or attach a file. For PDFs and text documents, use the Gemini API.
 
-### Reverse Engineering & Data Flow Disclosure
+With a page linked, choose **Read this page** or **Quote** the selected text. In a separate tab, the first shortcut offers **Analyze an image** or **Ask about a file** depending on the provider. **Capture** groups text extraction, translation, image capture and screen or window capture. Use the arrow keys to navigate and **Esc** to close the menu without losing your draft.
 
-**Gemini Web Provider**: This extension accesses Google Gemini Web (gemini.google.com) by reverse-engineering internal RPC endpoints and extracting authentication tokens (`atValue`, `blValue`, `f.sid`) from the page HTML. These tokens are stored locally and used to mimic browser requests, enabling access without an official API key. **This approach likely violates Google's Terms of Service** and may be considered unauthorized access. Requests are sent to Google's servers (`gemini.google.com`, `push.clients6.google.com`) with your session credentials.
+On a wide screen, use the keyboard icon for shortcuts and the adjacent buttons for system, light or dark mode. In the side panel, start a chat in the upper right and find settings and GitHub at the bottom of the history sidebar. Under **Settings → API**, select the model count to see only selected models. Paste one ID per line or separate IDs with commas.
 
-**Watermark Removal**: For Gemini-generated images, the extension removes embedded watermarks (metadata markers) to enable direct download. This strips attribution/signature from AI-generated content. Users should be aware of copyright implications and Google's policies on generated content usage.
+### Data flow and risks
 
-**Data Flow**: User text, images, and uploaded files are sent to the configured provider's API endpoint. For Gemini Web, data flows to Google servers; for other providers, data flows to their respective endpoints (including user-configured MCP servers). API keys are stored locally in Chrome extension storage and are not transmitted to any third-party beyond the chosen provider.
+**Gemini Web** chat requires no API key. Each time you send a message, the extension opens [Gemini](https://gemini.google.com/app) in a new background tab. It uses the visible controls to select a model, sends your message and the local context of the current conversation to Google, and reads the displayed answer. It closes that tab when finished. Closing the tab does not delete chats from your Google account.
 
-**Use at your own risk**: By using the Gemini Web or watermark removal features, you acknowledge potential ToS violations and assume responsibility for any consequences. The extension authors provide these features for research/experimental purposes and disclaim liability for misuse.
+Features such as **Gemini Web read-aloud** may still send selected text to Google through undocumented interfaces and store and use Google session credentials locally. Using these interfaces may violate Google’s terms of service. Regular Web chat no longer uses the old reverse-engineered requests.
+
+When you use an **API provider**, the configured service receives your messages, attachments and any page content you include. The extension stores API keys locally in Chrome and sends each key only to the configured endpoint. If you enable external MCP tools, their servers may also receive data needed for tool calls.
+
+**Watermark removal** can strip attribution from Gemini-generated images. Check Google’s policies and your rights to the images before using this feature. The authors provide Web integration and watermark removal for research and experimentation. You assume responsibility for their use and any resulting risks.
 
 ### Capability Overview
 
 Gemini Nexus currently focuses on these browser AI workflows:
 
 - Switch among **Gemini Web**, **Gemini API**, **OpenAI Compatible API**, **OpenAI Official API**, **DeepSeek API**, **OpenRouter API**, **Qwen / DashScope API**, **Anthropic API**, and **Zhipu API**, with provider-specific `Base URL`, `API Key`, and `Model IDs`.
-- Enable Gemini Web temporary chats so Web-provider requests are not added to Gemini Recent chats.
+- Enable **Temporary chat** to send a message only after Gemini confirms temporary mode. The extension still keeps local chat history.
 - Use Gemini API Google Search grounding and show web sources in responses.
 - Use OpenAI-compatible web search through Responses API `web_search` or Chat Completions `web_search_options`, depending on the current endpoint.
 - Limit side-panel scope by tab to reduce distraction on pages where the assistant is not needed.
@@ -64,17 +56,40 @@ Gemini Nexus currently focuses on these browser AI workflows:
 
 The project includes provider drivers under `services/providers` and adapts behavior dynamically in code:
 
-| Provider              | Entry                  | Models                                       | Strength                                                                             | Requirement                     |
-| :-------------------- | :--------------------- | :------------------------------------------- | :----------------------------------------------------------------------------------- | :------------------------------ |
-| **Web Client**        | `web.js`               | Current Gemini Web chat modes                | No API key; reuses the Gemini web session; optional temporary chats                  | Keep a Google account signed in |
-| **Official API**      | `official.js`          | Gemini 4 Hydrogen / 4 Argon / 3.5 Flash-Lite | Fast responses with **Thinking** and Google Search grounding                         | Google AI Studio key            |
-| **OpenAI Compatible** | `openai_compatible.js` | GPT, Claude, and compatible models           | Highly extensible; supports Chat Completions / Responses API and optional web search | Third-party service key         |
-| **OpenAI Official**   | `openai_compatible.js` | GPT reasoning/search models                  | Dedicated Responses API path with reasoning summary and optional web search          | OpenAI API key                  |
-| **DeepSeek API**      | `openai_compatible.js` | DeepSeek chat/reasoning models               | Dedicated defaults for DeepSeek Chat Completions and `reasoning_content` display     | DeepSeek API key                |
-| **OpenRouter API**    | `openai_compatible.js` | OpenRouter model IDs                         | Fetches `/models`, supports provider routing JSON, and sends native `reasoning`      | OpenRouter API key              |
-| **Qwen / DashScope**  | `openai_compatible.js` | Qwen text and VL models                      | Dedicated DashScope compatible endpoint with `enable_thinking` and VL image input    | DashScope API key               |
-| **Anthropic API**     | `anthropic.js`         | Claude models                                | Native Messages API adapter with image input and extended-thinking stream display    | Anthropic API key               |
-| **Zhipu API**         | `openai_compatible.js` | GLM models                                   | Dedicated GLM Chat Completions profile with native thinking toggle payloads          | Zhipu API key                   |
+| Provider              | Entry                  | Models                                             | Strength                                                                             | Requirement                  |
+| :-------------------- | :--------------------- | :------------------------------------------------- | :----------------------------------------------------------------------------------- | :--------------------------- |
+| **Web Client**        | `web_tab.js`           | Auto / 4 Hydrogen / 4 Neon / 4 Carbon              | No API key, optional temporary chats                                                 | Access on the Gemini website |
+| **Official API**      | `official.js`          | Gemini 4 Hydrogen / Neon / Carbon / 3.5 Flash-Lite | Fast responses with **Thinking** and Google Search grounding                         | Google AI Studio key         |
+| **OpenAI Compatible** | `openai_compatible.js` | GPT, Claude, and compatible models                 | Highly extensible; supports Chat Completions / Responses API and optional web search | Third-party service key      |
+| **OpenAI Official**   | `openai_compatible.js` | GPT-6.1 Terra / 6.2 Sol / 6.3 Astra / 6 Luna       | Dedicated Responses API path with reasoning summary and optional web search          | OpenAI API key               |
+| **DeepSeek API**      | `openai_compatible.js` | DeepSeek V4.1 Flash / V4 Pro                       | Dedicated defaults for DeepSeek Chat Completions and `reasoning_content` display     | DeepSeek API key             |
+| **OpenRouter API**    | `openai_compatible.js` | OpenRouter model IDs                               | Fetches `/models`, supports provider routing JSON, and sends native `reasoning`      | OpenRouter API key           |
+| **Qwen / DashScope**  | `openai_compatible.js` | Qwen4 Max / 35B A3B / Qwen3.8 Flash                | Dedicated DashScope compatible endpoint with `enable_thinking` and VL image input    | DashScope API key            |
+| **Anthropic API**     | `anthropic.js`         | Claude Sonnet / Opus / Haiku 5.5 / Fable 5.2       | Native Messages API adapter with image input and extended-thinking stream display    | Anthropic API key            |
+| **Zhipu API**         | `openai_compatible.js` | GLM-5.4 / 5.3 Flash / 5.3 FlashX                   | Adjusts reasoning effort on GLM-5.4 and 5.3, which require thinking                  | Zhipu API key                |
+
+Open the model menu in the chat header and search by name, provider or ID. Search for `Neon` to compare Gemini Web, Gemini API and OpenRouter. Choosing another provider opens its settings. Review the endpoint, access and pricing before selecting **Save Changes**. Close the dialog to cancel the switch. Gemini Web and Gemini API remember separate choices.
+
+#### Gemini Web models
+
+[Google’s guide to Gemini models](https://support.google.com/gemini/answer/18648722?hl=en) lists the following chat options for personal accounts. Check the menu on the Gemini website for your account’s current access and remaining usage.
+
+| Menu option        | Plan                      | Best for                                    |
+| ------------------ | ------------------------- | ------------------------------------------- |
+| **Auto** (default) | All plans, including free | Gemini chooses the model and thinking level |
+| **4 Hydrogen**     | Google AI Plus or higher  | Everyday questions                          |
+| **4 Neon**         | Google AI Pro or higher   | In-depth analysis                           |
+| **4 Carbon**       | Google AI Ultra           | Complex coding tasks                        |
+
+After selecting a model manually, click the button next to it or press **Alt+T** to cycle through Fast (low), Mid (medium) and Deep (high). Auto hides the button and preserves your last manual level. If the extension cannot confirm the model, access or a manual thinking level, it stops before sending and explains why.
+
+On upgrade, Gemini Web keeps Hydrogen, moves Argon to Neon and switches 3.5 Flash-Lite and 3.1 Pro to Auto. If the selected model is unavailable, choose Auto or another model your account can use.
+
+#### API models
+
+**Update the list** with **Change provider**. Gemini API, OpenAI Official, OpenAI Compatible, DeepSeek, Anthropic and OpenRouter support **Refresh**. Refresh only requests the configured provider’s model list. Check the models you want and save. Use **Add presets** or enter IDs manually for Qwen and Zhipu. Some compatible endpoints return non-chat models. Access depends on the provider and account.
+
+Google has [deprecated Argon in the Gemini API](https://ai.google.dev/gemini-api/docs/deprecations#gemini-4-models). When you use the official Gemini API endpoint with an unchanged preset list, the extension moves a saved Argon selection to Carbon. Check pricing before sending. Custom lists and custom endpoints keep their existing configuration.
 
 ### Browser Control
 
@@ -128,33 +143,40 @@ Common proxy endpoints:
     - **Screen or window capture**: The side panel can use `display-capture` to select another screen or app window as image input.
     - **Floating image detection**: Detects page images and shows a floating AI analysis button.
     - **Generated image display**: Shows fetched Gemini images without local pixel rewriting.
-    - Gemini Web currently supports image attachments through the reverse provider. Use Gemini API for PDF/text/document attachments.
+    - Web attachments depend on the Gemini website and your account. Use Gemini API for PDFs, text files and other documents.
 - **Safe rendering**: Markdown, LaTeX, and code blocks render inside the isolated `sandbox` environment.
 
 ### Gemini Web Maintenance
 
-Gemini Web is **reverse-engineered** and accesses Google's internal APIs without official authorization, which likely violates Google's Terms of Service. The contract can change without notice and is documented in [`docs/gemini-web-reverse.md`](docs/gemini-web-reverse.md), including the verified tokens, RPC paths, upload flow, model hashes, temporary-chat markers, unsupported image-preview model routes, and the manual drift check command.
+Changes to the Gemini website can affect model selection and how the extension reads replies. Check the options available to your account on [Gemini](https://gemini.google.com/app), then review `shared/models/web_model_catalog.js` and `services/providers/web_tab.js`. Historical notes on the previous protocol remain in [`docs/gemini-web-reverse.md`](docs/gemini-web-reverse.md).
 
 ### Quick Start
+
+#### Install from Release
+
+1. Extract `gemini-nexus-v5.8.3.zip` to a folder you plan to keep. If you already have the unpacked folder, skip this step. Published builds are listed under **Assets** on [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases).
+2. Open `chrome://extensions/` and enable **Developer mode**.
+3. Click **Load unpacked** and select the extracted folder that contains `manifest.json`.
+4. Open Gemini Nexus and choose a provider in **Settings → API**. Check what data the provider receives before sending your first message.
+
+#### Update an unpacked installation
+
+Choose the folder once. Save drafts and close the side panel before updating. Replace the extension files in that folder, keeping `manifest.json` at the same path. Open `chrome://extensions/`, click **Reload** on the Gemini Nexus card and check the version. Refresh existing tabs to use the updated selection toolbar. Keep the extension installed to preserve your local conversations and settings.
+
+#### Build and Package from Source
+
+Run these commands from the repository root. The project’s CI uses Node.js 22.
+
+```bash
+npm ci
+npm run package:extension
+```
+
+Follow steps 2–4 above, choosing `artifacts/chrome-extension` in step 3. The package command bundles the content scripts and prepares the manifest. Running `npm run build` alone produces only the interface files in `dist/`.
 
 #### Repository Structure
 
 The repository root is the runnable Chrome extension project root. `package.json`, `manifest.json`, Vite config, source code, tests, and packaging scripts all live at the root. Cross-runtime shared utilities live in `shared/` and are grouped by capability under `shared/attachments/`, `shared/config/`, `shared/dom/`, `shared/logging/`, `shared/mcp/`, `shared/media/`, `shared/messaging/`, `shared/models/`, `shared/settings/`, `shared/text/`, `shared/ui/`, and `shared/utils/`; the project no longer keeps top-level `shared/*.js` compatibility entry points. Directory aggregation entry points consistently use an `index.js` inside the directory to avoid sibling `foo.js` and `foo/` modules. Runtime entry points remain at each runtime root, such as `background/index.js`, `content/index.js`, `sandbox/index.js`, `sidepanel/index.js`, and the standalone settings page `settings/index.js`. Runtime code uses `snake_case` filenames, while repository tooling scripts and workflow files may use `kebab-case`.
-
-#### Install from Release
-
-1. Download the latest ZIP from [Releases](https://github.com/yeahhe365/Gemini-Nexus/releases) and unzip it.
-2. Open `chrome://extensions/` in Chrome and enable **Developer mode** in the top-right corner.
-3. Click **Load unpacked** and select the extracted folder.
-
-#### Build and Package from Source
-
-```bash
-npm install
-npm run package:extension
-```
-
-After packaging, choose `artifacts/chrome-extension` when using Chrome **Load unpacked**. For development, you can also load the repository root directly, but releases and manual installs should use the packaged directory. `npm run build` only creates the Vite UI output in `dist/`; it is not a complete extension directory. The package step merges multiple content scripts into a single `content/index.js` in `manifest.json` order and rewrites the packaged manifest, avoiding reliance on a long manual script list in release artifacts.
 
 #### Publish to Chrome Web Store
 

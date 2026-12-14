@@ -63,12 +63,23 @@ export class UIMessageHandler {
 
         if (request.action === 'SIDE_PANEL_CLOSED') {
             this.sidePanelScopeManager?.markClosedForTab?.(request.tabId);
+            const owner = this.controlManager?.ownerSidePanelTabId;
+            const closingPanel = sender?.tab?.id ?? request.tabId;
+            if (Number.isInteger(owner) && owner !== closingPanel) {
+                sendResponse({ status: 'processed' });
+                return false;
+            }
             // Abort any in-flight side-panel run so the upstream provider fetch
             // does not keep streaming into a closed panel (token/quota waste).
             // pagehide does not fire on browser crash / force-close, but when it
             // does fire this is the only signal we get — there is no long-lived
             // Port disconnect because the extension uses broadcast sendMessage.
             this.sessionHandler?.cancelSidePanelRun?.();
+            if (Number.isInteger(owner)) {
+                Promise.resolve(this.controlManager.disableControl()).catch((error) => {
+                    console.warn('Could not release browser control after panel close:', error);
+                });
+            }
             sendResponse({ status: 'processed' });
             return false;
         }

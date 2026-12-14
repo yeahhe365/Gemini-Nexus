@@ -17,6 +17,26 @@ function makeAnthropicSseStream(events) {
     };
 }
 
+async function captureRequest(model, thinkingLevel, overrides = {}) {
+    await sendAnthropicMessage(
+        'Think carefully',
+        '',
+        [],
+        {
+            baseUrl: 'https://api.anthropic.com/v1',
+            apiKey: 'anthropic-key',
+            model,
+            thinkingLevel,
+            ...overrides,
+        },
+        [],
+        null,
+        vi.fn()
+    );
+    const [, init] = global.fetch.mock.calls[0];
+    return { headers: init.headers, payload: JSON.parse(init.body) };
+}
+
 describe('sendAnthropicMessage', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -67,7 +87,7 @@ describe('sendAnthropicMessage', () => {
         expect(init.headers).toEqual(
             expect.objectContaining({
                 'x-api-key': 'anthropic-key',
-                'anthropic-version': '2023-06-01',
+                'anthropic-version': '2026-10-21',
             })
         );
         expect(payload).toEqual(
@@ -119,39 +139,61 @@ describe('sendAnthropicMessage', () => {
         ]);
     });
 
-    it('uses adaptive thinking for Claude models that reject fixed thinking budgets', async () => {
-        for (const model of [
-            'claude-jupiter-v1-p',
-            'claude-mythos-preview',
-            'claude-opus-4-7',
-            'claude-opus-4-8-20261201',
-            'claude-sonnet-5',
-            'claude-opus-5',
-            'claude-fable-5-1',
-        ]) {
-            global.fetch.mockClear();
-
-            await sendAnthropicMessage(
-                'Think carefully',
-                '',
-                [],
-                {
-                    baseUrl: 'https://api.anthropic.com/v1',
-                    apiKey: 'anthropic-key',
-                    model,
-                    thinkingLevel: 'medium',
-                },
-                [],
-                null,
-                vi.fn()
-            );
-
-            const [, init] = global.fetch.mock.calls[0];
-            const payload = JSON.parse(init.body);
-            expect(payload.thinking).toEqual({ type: 'adaptive' });
-            expect(payload.output_config).toEqual({ effort: 'medium' });
-        }
+    it.each([
+        'claude-jupiter-v1-p',
+        'claude-mythos-preview',
+        'claude-opus-4-6',
+        'claude-sonnet-4-6',
+        'claude-opus-4-7',
+        'claude-opus-4-8-20261201',
+        'claude-sonnet-5',
+        'claude-opus-5',
+        'claude-fable-5-1',
+        'claude-sonnet-5-5',
+        'claude-opus-5-5',
+        'claude-fable-5-2',
+        'claude-haiku-5-5',
+    ])('requests adaptive thinking summaries for %s', async (model) => {
+        const { payload } = await captureRequest(model, 'medium');
+        expect(payload.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+        expect(payload.output_config).toEqual({ effort: 'medium' });
     });
+
+    it.each(['claude-haiku-4-5', 'claude-haiku-4-5-20251001', 'claude-opus-4-5'])(
+        'keeps the manual budget for %s',
+        async (model) => {
+            const { payload } = await captureRequest(model, 'low');
+            expect(payload.thinking).toEqual({ type: 'enabled', budget_tokens: 1024 });
+            expect(payload).not.toHaveProperty('output_config');
+        }
+    );
+
+    it.each([
+        ['claude-sonnet-5-5', 'between_tools'],
+        ['claude-opus-5-5', 'adaptive'],
+        ['claude-fable-5-2', 'adaptive'],
+        ['claude-haiku-5-5', 'disabled'],
+        ['claude-opus-5', 'disabled'],
+        ['claude-sonnet-5', 'disabled'],
+    ])('uses the minimum supported thinking mode for %s', async (model, type) => {
+        const { payload } = await captureRequest(model, 'minimal');
+        expect(payload.thinking).toEqual({ type });
+        expect(payload.output_config).toEqual({ effort: 'low' });
+    });
+
+    it('leaves thinking off for Claude 4 at minimal effort', async () => {
+        const { payload } = await captureRequest('claude-opus-4-8', 'minimal');
+        expect(payload).not.toHaveProperty('thinking');
+        expect(payload).not.toHaveProperty('output_config');
+    });
+
+    it.each([{ baseUrl: 'https://example.test/v1' }, { anthropicVersion: '2023-06-01' }])(
+        'keeps compatible endpoints and explicit API versions on their original version (%j)',
+        async (overrides) => {
+            const { headers } = await captureRequest('claude-haiku-4-5', 'minimal', overrides);
+            expect(headers['anthropic-version']).toBe('2023-06-01');
+        }
+    );
 
     it('throws a truncation error on max_tokens instead of an empty success', async () => {
         global.fetch = vi.fn().mockResolvedValue({

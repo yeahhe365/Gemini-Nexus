@@ -41,6 +41,8 @@ export class ShortcutsSection {
     setupShortcutInput(inputEl) {
         if (!inputEl) return;
         inputEl.addEventListener('keydown', (event) => {
+            // Preserve browser focus traversal and let Escape reach the settings dialog.
+            if (event.key === 'Tab' || event.key === 'Escape') return;
             event.preventDefault();
             event.stopPropagation();
             if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return;

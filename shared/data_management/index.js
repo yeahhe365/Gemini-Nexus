@@ -1,4 +1,4 @@
-import { CONNECTION_STORAGE_KEYS } from '../settings/connection.js';
+import { CONNECTION_STORAGE_KEYS, getConnectionProvider } from '../settings/connection.js';
 import { DEDICATED_API_SECRET_STORAGE_KEYS } from '../settings/dedicated_providers.js';
 import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../settings/selection_tools.js';
 
@@ -26,6 +26,8 @@ export const SETTINGS_STORAGE_KEYS = [
     'geminiSidebarExpanded',
     'geminiToolbarProvider',
     'geminiToolbarModel',
+    'geminiToolbarWebSelectedModel',
+    'geminiToolbarOfficialSelectedModel',
     'geminiToolbarOpenaiSelectedModel',
     'geminiTranslationTargets',
     'gemini_nexus_window_size',
@@ -185,7 +187,21 @@ export function buildHistoryImportStorageUpdate(payload, currentStorageData = {}
 }
 
 export function buildSettingsImportStorageUpdate(payload) {
-    return normalizeSettingsImportPayload(payload);
+    const update = normalizeSettingsImportPayload(payload);
+    // A v5.7 backup only has a single Gemini choice for each UI. Restore it
+    // for that UI's active Gemini provider, leaving other preferences alone.
+    const provider = getConnectionProvider(update);
+    for (const [prefix, source] of [
+        ['gemini', provider],
+        ['geminiToolbar', update.geminiToolbarProvider || provider],
+    ]) {
+        const legacy = update[`${prefix}Model`];
+        if (typeof legacy !== 'string' || !legacy.trim()) continue;
+        if (source !== 'official' && source !== 'web') continue;
+        const key = `${prefix}${source === 'official' ? 'Official' : 'Web'}SelectedModel`;
+        if (!Object.hasOwn(update, key)) update[key] = legacy;
+    }
+    return update;
 }
 
 export function buildDataExportFilename(kind, date = new Date()) {

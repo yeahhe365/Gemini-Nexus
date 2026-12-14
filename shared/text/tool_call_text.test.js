@@ -148,4 +148,52 @@ describe('tool call text utilities', () => {
             args: { uid: '1_44' },
         });
     });
+
+    const steps = [
+        { tool: 'fill', args: { uid: '2_3', value: 'search "term" with {brackets} [ok]' } },
+        { tool: 'press_key', args: { key: 'Enter' } },
+    ];
+    const batch = JSON.stringify({ tool: 'run_steps', args: { steps } }, null, 2);
+    const lastStepEnd = batch.lastIndexOf(']');
+    const truncated = batch.slice(0, lastStepEnd).trimEnd();
+
+    it.each([
+        ['bare', batch, ''],
+        ['fenced', `\`\`\`json\n${batch}\n\`\`\``, ''],
+        ['after prose', `开始填写。\n${batch}`, '开始填写。'],
+        ['inline', `开始填写。 ${batch}`, '开始填写。'],
+        ['after an array', `选项 [1, 2]\n${batch}`, '选项 [1, 2]'],
+    ])('keeps a %s run_steps command intact in the executor and UI', (_, text, displayText) => {
+        expect(parseToolCommand(text)).toEqual({ name: 'run_steps', args: { steps } });
+        expect(splitToolCallFromText(text)).toEqual({
+            displayText,
+            toolCallText: batch,
+            hasToolCall: true,
+        });
+    });
+
+    it.each([
+        ['truncated', truncated],
+        ['truncated after prose', `开始填写。\n${truncated}`],
+        ['truncated inside a fence', `\`\`\`json\n${truncated}\n\`\`\``],
+        ['array', JSON.stringify(steps)],
+        ['truncated array', `[\n${JSON.stringify(steps[0])}`],
+        ['unrelated wrapper', JSON.stringify({ sample: steps[0] })],
+        ['truncated wrapper', `{"sample":\n${JSON.stringify(steps[0])}`],
+        ['malformed wrapper', `{"tool":"run_steps","args":[${JSON.stringify(steps[0])}]} `],
+    ])('does not execute or hide a nested step from a %s response', (_, text) => {
+        expect(parseToolCommand(text)).toBeNull();
+        expect(splitToolCallFromText(text)).toEqual({
+            displayText: text,
+            toolCallText: '',
+            hasToolCall: false,
+        });
+    });
+
+    it('keeps the batch root when args precede tool and the values contain unmatched braces', () => {
+        const args = { steps: [{ tool: 'type_text', args: { text: 'a } ] { \\"' } }] };
+        const text = JSON.stringify({ args, tool: 'run_steps' });
+        expect(parseToolCommand(text)).toEqual({ name: 'run_steps', args });
+        expect(splitToolCallFromText(text).toolCallText).toBe(text);
+    });
 });

@@ -54,11 +54,7 @@ const RESTORE_EXTENSION_UI_SCRIPT = `(() => {
 export class SnapshotManager {
     constructor(connection) {
         this.connection = connection;
-        this.snapshotMap = new Map(); // Maps uid -> backendNodeId
-        this.uidToAxNode = new Map(); // Maps uid -> AXNode (raw)
-        this.uidToNodeId = new Map(); // Maps uid -> AX nodeId
-        this.nodeIdToUid = new Map(); // Maps AX nodeId -> uid
-        this.axNodeByNodeId = new Map(); // Maps AX nodeId -> AXNode (raw)
+        this.uidToAxNode = new Map(); // Only nodes emitted in the current snapshot.
         this.backendNodeIdToUid = new Map(); // Keeps stable UIDs for DOM nodes while the page is stable
         this.snapshotIdCount = 0;
 
@@ -71,16 +67,8 @@ export class SnapshotManager {
         });
     }
 
-    clear() {
-        this.snapshotMap.clear();
-        this.uidToAxNode.clear();
-        this.uidToNodeId.clear();
-        this.nodeIdToUid.clear();
-        this.axNodeByNodeId.clear();
-    }
-
     reset() {
-        this.clear();
+        this.uidToAxNode.clear();
         this.backendNodeIdToUid.clear();
         // Cross-document navigation empties the UID maps. Bump the version so
         // subsequent lookups of pre-navigation UIDs throw "Stale Element
@@ -90,7 +78,6 @@ export class SnapshotManager {
     }
 
     _shouldResetStableIdsForEvent(method, params = {}) {
-        if (method === 'Page.navigatedWithinDocument') return false;
         if (method === 'Page.frameStartedNavigating') {
             return !['sameDocument', 'historySameDocument'].includes(params?.navigationType);
         }
@@ -101,7 +88,7 @@ export class SnapshotManager {
     }
 
     getBackendNodeId(uid) {
-        const id = this.snapshotMap.get(uid);
+        const id = this.getAXNode(uid)?.backendDOMNodeId;
         if (id) return id;
 
         // UIDs are formatted as "{snapshotId}_{nodeIndex}"
@@ -140,34 +127,6 @@ export class SnapshotManager {
         return this.uidToAxNode.get(uid);
     }
 
-    /**
-     * Traverses descendants of a node using the raw AX tree structure.
-     */
-    findDescendant(rootUid, predicate) {
-        const rootNodeId = this.uidToNodeId.get(rootUid);
-        if (!rootNodeId) return null;
-
-        const visit = (nodeId) => {
-            const node = this.axNodeByNodeId.get(nodeId);
-            if (!node || !Array.isArray(node.childIds)) return null;
-
-            for (const childId of node.childIds) {
-                const childNode = this.axNodeByNodeId.get(childId);
-                const childUid = this.nodeIdToUid.get(childId);
-                if (childNode && childUid && predicate(childNode, childUid)) {
-                    return childUid;
-                }
-
-                const descendantUid = visit(childId);
-                if (descendantUid) return descendantUid;
-            }
-
-            return null;
-        };
-
-        return visit(rootNodeId);
-    }
-
     async _evaluatePageExpression(expression) {
         try {
             await this.connection.sendCommand('Runtime.enable');
@@ -181,46 +140,68 @@ export class SnapshotManager {
         }
     }
 
-    async _hideExtensionUiForSnapshot() {
-        await this._evaluatePageExpression(HIDE_EXTENSION_UI_SCRIPT);
-    }
+    // Layout is queried once per oversized snapshot, never per AX node. CSS
+    // document coordinates account for scrolling and page zoom. Only the IDs
+    // of intersecting boxes are kept, never the DOM contents or their values.
+    async _getViewportNodeIds() {
+        try {
+            const [metrics, snapshot] = await Promise.all([
+                this.connection.sendCommand('Page.getLayoutMetrics'),
+                this.connection.sendCommand('DOMSnapshot.captureSnapshot', { computedStyles: [] }),
+            ]);
+            const viewport = metrics?.cssVisualViewport || metrics?.cssLayoutViewport;
+            const doc = snapshot?.documents?.[0];
+            if (!viewport || !doc?.layout || !doc.nodes?.backendNodeId) return null;
 
-    async _restoreExtensionUiAfterSnapshot() {
-        await this._evaluatePageExpression(RESTORE_EXTENSION_UI_SCRIPT);
+            const { pageX, pageY, clientWidth, clientHeight } = viewport;
+            const visible = new Set();
+            const { bounds, nodeIndex } = doc.layout;
+            for (let i = 0; i < bounds.length; i++) {
+                const [x, y, width, height] = bounds[i];
+                if (
+                    width > 0 &&
+                    height > 0 &&
+                    x < pageX + clientWidth &&
+                    y < pageY + clientHeight &&
+                    x + width > pageX &&
+                    y + height > pageY
+                ) {
+                    const id = doc.nodes.backendNodeId[nodeIndex[i]];
+                    if (id) visible.add(id);
+                }
+            }
+            return visible;
+        } catch {
+            // Missing layout support should still yield a usable AX tree.
+            return null;
+        }
     }
 
     async takeSnapshot(args = {}) {
+        const initialVersion = this.snapshotIdCount;
         // Ensure domains are enabled
         await this.connection.sendCommand('DOM.enable');
         await this.connection.sendCommand('Accessibility.enable');
 
         // Keep extension chrome (toolbar / cursor / overlays) out of the tree
         // the agent reads, so it does not click "询问 Gemini" by mistake.
-        await this._hideExtensionUiForSnapshot();
+        await this._evaluatePageExpression(HIDE_EXTENSION_UI_SCRIPT);
 
         let nodes;
         try {
             const result = await this.connection.sendCommand('Accessibility.getFullAXTree');
             nodes = result?.nodes;
         } finally {
-            await this._restoreExtensionUiAfterSnapshot();
+            await this._evaluatePageExpression(RESTORE_EXTENSION_UI_SCRIPT);
         }
 
         if (!Array.isArray(nodes)) {
             return 'Error: Could not read accessibility tree.';
         }
 
-        this.snapshotIdCount++;
-
-        this.clear();
-        const seenBackendNodeIds = new Set();
-        nodes.forEach((node) => {
-            if (node.nodeId) this.axNodeByNodeId.set(node.nodeId, node);
-        });
-
         const formatter = new SnapshotFormatter({
             verbose: args.verbose === true,
-            snapshotPrefix: this.snapshotIdCount,
+            snapshotPrefix: initialVersion + 1,
             resolveUid: (node, fallbackUid) => {
                 const backendNodeId = node.backendDOMNodeId;
                 if (!backendNodeId) return fallbackUid;
@@ -231,20 +212,24 @@ export class SnapshotManager {
                 this.backendNodeIdToUid.set(backendNodeId, fallbackUid);
                 return fallbackUid;
             },
-            onNode: (node, uid) => {
-                if (node.backendDOMNodeId) {
-                    this.snapshotMap.set(uid, node.backendDOMNodeId);
-                    seenBackendNodeIds.add(node.backendDOMNodeId);
-                }
-                this.uidToAxNode.set(uid, node);
-                if (node.nodeId) {
-                    this.uidToNodeId.set(uid, node.nodeId);
-                    this.nodeIdToUid.set(node.nodeId, uid);
-                }
-            },
+            onNode: (node, uid) => this.uidToAxNode.set(uid, node),
         });
 
-        const snapshot = formatter.format(nodes);
+        const viewport = formatter.exceedsBudget(nodes) ? await this._getViewportNodeIds() : null;
+        // A navigation or detach while waiting for layout invalidates this tree.
+        if (this.snapshotIdCount !== initialVersion) {
+            return 'Error: Page changed during snapshot. Call take_snapshot again.';
+        }
+
+        this.snapshotIdCount++;
+        this.uidToAxNode.clear();
+        const seenBackendNodeIds = new Set();
+        for (const node of nodes) {
+            // Preserve stable IDs across a scroll even when an element is
+            // temporarily omitted. Only emitted nodes get an active UID.
+            if (node.backendDOMNodeId) seenBackendNodeIds.add(node.backendDOMNodeId);
+        }
+        const snapshot = formatter.format(nodes, viewport);
 
         for (const backendNodeId of this.backendNodeIdToUid.keys()) {
             if (!seenBackendNodeIds.has(backendNodeId)) {

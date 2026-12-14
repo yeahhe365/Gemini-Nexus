@@ -49,7 +49,6 @@ export class SidebarController {
         this.currentSessionId = null;
         this.itemCallbacks = null;
         this.renderState = { isGenerating: false, generatingSessionId: null };
-        this.searchOpen = this.searchContainer ? !this.searchContainer.hidden : false;
         this.activeMenuId = null;
         this.activeMenuType = null;
         this.editingSessionId = null;
@@ -80,6 +79,17 @@ export class SidebarController {
     }
 
     initListeners() {
+        this.sidebar?.querySelectorAll('.sidebar-github').forEach((button) => {
+            button.addEventListener('click', () => {
+                window.parent.postMessage(
+                    {
+                        action: 'OPEN_EXTERNAL_URL',
+                        payload: { url: 'https://github.com/yeahhe365/Gemini-Nexus' },
+                    },
+                    '*'
+                );
+            });
+        });
         if (this.toggleBtn) {
             this.toggleBtn.addEventListener('click', () => this.toggle());
         }
@@ -331,7 +341,6 @@ export class SidebarController {
 
         this.searchContainer.hidden = false;
         this.searchToggleBtn.hidden = true;
-        this.searchOpen = true;
         document.body.classList.add('sidebar-search-open');
         this.searchInput.focus({ preventScroll: true });
         this.searchInput.select();
@@ -349,7 +358,6 @@ export class SidebarController {
             this.searchToggleBtn.hidden = false;
         }
 
-        this.searchOpen = false;
         document.body.classList.remove('sidebar-search-open');
 
         this.closeItemMenu();
@@ -377,7 +385,7 @@ export class SidebarController {
               )
             : this.allSessions;
 
-        this._renderDOM(displayList);
+        this._renderDOM(displayList, Boolean(normalizedQuery));
     }
 
     _sessionMatchesQuery(session, normalizedQuery) {
@@ -491,16 +499,12 @@ export class SidebarController {
         }
     }
 
-    _renderDOM(sessions) {
+    _renderDOM(sessions, isSearching = Boolean(this.searchInput?.value.trim())) {
         const fragment = document.createDocumentFragment();
         const groups = Array.isArray(this.allGroups) ? this.allGroups : [];
 
-        if (sessions.length === 0 && groups.length === 0) {
-            const emptyState = document.createElement('div');
-            emptyState.className = 'empty-list-state';
-            emptyState.textContent = t('noConversations');
-            fragment.appendChild(emptyState);
-            this.listEl.replaceChildren(fragment);
+        if (sessions.length === 0 && (groups.length === 0 || isSearching)) {
+            this.listEl.replaceChildren(sidebarRendering.createHistoryEmptyState(isSearching));
             return;
         }
 

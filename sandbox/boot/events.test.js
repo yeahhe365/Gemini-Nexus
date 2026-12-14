@@ -10,7 +10,7 @@ vi.mock('../../shared/messaging/index.js', () => ({
 
 function installFooterDom() {
     document.body.innerHTML = `
-        <button id="new-chat-composer-btn"></button>
+        <button id="new-chat-header-btn"></button>
         <button id="tab-switcher-btn"></button>
         <button id="open-full-page-btn"></button>
         <div class="tools-container">
@@ -19,19 +19,14 @@ function installFooterDom() {
                 <button id="browser-control-btn" class="tool-toggle" aria-pressed="false"></button>
                 <button id="live-artifacts-btn" class="tool-toggle" aria-pressed="false"></button>
             </div>
-            <div class="tools-more-dropdown" id="tools-more-dropdown">
-                <button id="tools-more-btn" aria-expanded="false"></button>
-                <div id="tools-more-menu" hidden>
-                    <button id="quote-btn"></button>
-                    <button id="screen-capture-btn"></button>
-                </div>
-            </div>
+            <button id="quote-btn"></button>
             <div class="capture-dropdown" id="capture-dropdown">
                 <button id="capture-menu-btn" aria-expanded="false"></button>
                 <div id="capture-menu" hidden>
                     <button id="ocr-btn"></button>
                     <button id="screenshot-translate-btn"></button>
                     <button id="snip-btn"></button>
+                    <button id="screen-capture-btn"></button>
                 </div>
             </div>
         </div>
@@ -67,6 +62,29 @@ describe('app events', () => {
     afterEach(() => {
         vi.runOnlyPendingTimers();
         vi.useRealTimers();
+    });
+
+    it('shares the theme setting and opens keyboard shortcuts without clearing the prompt', () => {
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            `<div class="theme-switch"><button data-appearance="dark"><span>Dark</span></button></div>
+            <select id="theme-select"><option>system</option><option>dark</option></select>
+            <button id="shortcuts-btn"></button><button id="settings-tab-shortcuts"></button>`
+        );
+        const inputFn = document.getElementById('prompt');
+        inputFn.value = 'draft';
+        const open = vi.fn();
+        bindAppEvents({}, { inputFn, settings: { open } });
+        const theme = document.getElementById('theme-select');
+        const change = vi.fn();
+        theme.addEventListener('change', change);
+        document.querySelector('[data-appearance] span').click();
+        expect(theme.value).toBe('dark');
+        expect(change).toHaveBeenCalledOnce();
+        document.getElementById('shortcuts-btn').click();
+        expect(open).toHaveBeenCalledOnce();
+        expect(document.activeElement.id).toBe('settings-tab-shortcuts');
+        expect(inputFn.value).toBe('draft');
     });
 
     it('requests the independent screen-capture mode from the parent bridge', () => {
@@ -151,7 +169,7 @@ describe('app events', () => {
         );
     });
 
-    it('starts a new chat from the composer action bar', () => {
+    it('starts a new chat from the panel header', () => {
         const app = {
             handleNewChat: vi.fn(),
             handleTabSwitcher: vi.fn(),
@@ -168,7 +186,7 @@ describe('app events', () => {
         };
 
         bindAppEvents(app, ui);
-        document.getElementById('new-chat-composer-btn').click();
+        document.getElementById('new-chat-header-btn').click();
 
         expect(app.handleNewChat).toHaveBeenCalledTimes(1);
     });
@@ -227,7 +245,7 @@ describe('app events', () => {
         expect(app.handleNewChat).toHaveBeenCalledTimes(1);
     });
 
-    it('opens the more tools menu without requiring horizontal scroll chrome', () => {
+    it('opens the capture menu without requiring horizontal scroll chrome', () => {
         const app = {
             handleNewChat: vi.fn(),
             handleTabSwitcher: vi.fn(),
@@ -244,11 +262,11 @@ describe('app events', () => {
         };
 
         bindAppEvents(app, ui);
-        const moreMenu = document.getElementById('tools-more-menu');
-        expect(moreMenu.hidden).toBe(true);
-        document.getElementById('tools-more-btn').click();
-        expect(moreMenu.hidden).toBe(false);
-        expect(document.getElementById('tools-more-btn').getAttribute('aria-expanded')).toBe(
+        const captureMenu = document.getElementById('capture-menu');
+        expect(captureMenu.hidden).toBe(true);
+        document.getElementById('capture-menu-btn').click();
+        expect(captureMenu.hidden).toBe(false);
+        expect(document.getElementById('capture-menu-btn').getAttribute('aria-expanded')).toBe(
             'true'
         );
     });

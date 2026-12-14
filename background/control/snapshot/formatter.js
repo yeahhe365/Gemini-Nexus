@@ -1,3 +1,38 @@
+const UNINTERESTING_ROLES = new Set([
+    'generic',
+    'presentation',
+    'none',
+    'div',
+    'text',
+    'paragraph',
+    'section',
+    'StructuralContainer',
+    'unknown',
+    'LayoutTable',
+    'LayoutTableRow',
+    'LayoutTableCell',
+]);
+
+const CONTROL_ROLES = new Set([
+    'button',
+    'checkbox',
+    'combobox',
+    'link',
+    'listbox',
+    'menuitem',
+    'menuitemcheckbox',
+    'menuitemradio',
+    'option',
+    'radio',
+    'searchbox',
+    'slider',
+    'spinbutton',
+    'switch',
+    'tab',
+    'textbox',
+    'treeitem',
+]);
+
 export class SnapshotFormatter {
     constructor(options = {}) {
         this.verbose = options.verbose || false;
@@ -7,7 +42,6 @@ export class SnapshotFormatter {
         this.nodeCounter = 0;
         this.maxNodes = Number.isInteger(options.maxNodes) ? options.maxNodes : 4000;
         this.truncated = false;
-
         // Mappings for boolean capabilities (property name) -> attribute name.
         // Keep these labels aligned with Chrome DevTools MCP snapshot output.
         this.booleanPropertyMap = {
@@ -74,22 +108,7 @@ export class SnapshotFormatter {
         }
 
         // Skip purely structural/generic roles unless they have specific content
-        const uninterestingRoles = new Set([
-            'generic',
-            'presentation',
-            'none',
-            'div',
-            'text',
-            'paragraph',
-            'section',
-            'StructuralContainer',
-            'unknown',
-            'LayoutTable',
-            'LayoutTableRow',
-            'LayoutTableCell',
-        ]);
-
-        if (uninterestingRoles.has(role)) {
+        if (UNINTERESTING_ROLES.has(role)) {
             const hasName = name && String(name).trim().length > 0;
             // Some generic nodes wrap value content
             const hasValue = value !== undefined && String(value).trim().length > 0;
@@ -100,7 +119,48 @@ export class SnapshotFormatter {
         return true;
     }
 
-    format(nodes) {
+    exceedsBudget(nodes) {
+        if (nodes.length <= this.maxNodes) return false;
+        let count = 0;
+        for (const node of nodes) {
+            if ((this.verbose || this._isInteresting(node)) && ++count > this.maxNodes) return true;
+        }
+        return false;
+    }
+
+    // Select by priority, then render in document order. Only emitted nodes get
+    // UIDs. Keep interactive elements even when layout data is unavailable.
+    _selectNodes(root, nodeById, viewport) {
+        const buckets = [[], [], [], [], [], []];
+        const visit = (node) => {
+            if (this.verbose || this._isInteresting(node)) {
+                const inView = viewport?.has(node.backendDOMNodeId);
+                const role = this._getVal(node.role);
+                const control = CONTROL_ROLES.has(role) || this._hasProp(node, 'focusable');
+                let rank;
+                if (node === root || this._hasProp(node, 'focused')) rank = 0;
+                else if (inView) rank = control ? 1 : 2;
+                else if (control) rank = 3;
+                else rank = role === 'InlineTextBox' ? 5 : 4;
+                buckets[rank].push(node);
+            }
+            for (const id of node.childIds || []) {
+                const child = nodeById.get(id);
+                if (child) visit(child);
+            }
+        };
+        visit(root);
+        const selected = new Set();
+        for (const bucket of buckets) {
+            for (const node of bucket) {
+                if (selected.size >= this.maxNodes) return selected;
+                selected.add(node);
+            }
+        }
+        return null;
+    }
+
+    format(nodes, viewport = null) {
         const nodeById = new Map();
         for (const node of nodes) {
             if (node.nodeId) nodeById.set(node.nodeId, node);
@@ -112,21 +172,23 @@ export class SnapshotFormatter {
 
         if (!root) return 'Error: Could not find root of A11y tree.';
 
+        this.selection =
+            nodes.length > this.maxNodes ? this._selectNodes(root, nodeById, viewport) : null;
+        this.viewport = this.selection && viewport;
         const output = this._formatNode(root, nodeById, 0);
-        if (this.truncated) {
-            return (
-                output +
-                `\n[Snapshot truncated at ${this.nodeCounter} nodes to stay within token limits. Scroll the page and call take_snapshot again to inspect remaining content.]`
-            );
+        if (this.selection || this.truncated) {
+            const hint = this.viewport?.size
+                ? 'Nodes marked inViewport intersect the current viewport. Scroll and take_snapshot to inspect another area.'
+                : 'Controls were prioritized. Some page content was omitted.';
+            return `${output}\n[Snapshot truncated at ${this.nodeCounter} nodes. ${hint}]`;
         }
         return output;
     }
 
     _formatNode(node, nodeById, depth) {
-        const interesting = this._isInteresting(node);
-        // In verbose mode, show everything. In default mode, prune uninteresting nodes.
-        // Even if skipped, we process children (flattening hierarchy).
-        const shouldPrint = this.verbose || interesting;
+        const shouldPrint = this.selection
+            ? this.selection.has(node)
+            : this.verbose || this._isInteresting(node);
 
         let line = '';
 
@@ -196,6 +258,7 @@ export class SnapshotFormatter {
                 }
             }
 
+            if (this.viewport?.has(node.backendDOMNodeId)) parts.push('inViewport');
             line = ' '.repeat(depth * 2) + parts.join(' ') + '\n';
         }
 

@@ -250,7 +250,8 @@ describe('project structure', () => {
         expect(toolLoop).toContain("from '../official_function_response.js'");
         expect(toolLoop).toContain("from '../../../../shared/text/tool_call_text.js'");
         expect(promptBuilder).toContain("from '../active_tab_content.js'");
-        expect(toolExecutor).toContain("from '../../../../shared/text/tool_call_text.js'");
+        expect(toolLoop).toContain('toolExecutor.executeCommand(');
+        expect(toolExecutor).not.toContain('parseToolCommand');
     });
 
     it('names browser-control action helpers by behavior', async () => {

@@ -66,7 +66,6 @@
                     summarize: getToolbarElement('btn-summarize'),
                     generateImage: getToolbarElement('btn-generate-image'),
                     readSelection: getToolbarElement('btn-read-selection'),
-                    customSelectionMore: getToolbarElement('btn-custom-selection-more'),
                     headerClose: getToolbarElement('btn-header-close'),
                     stop: getToolbarElement('btn-stop-gen'),
                     continue: getToolbarElement('btn-continue-chat'),
@@ -171,15 +170,6 @@
                 this.elements.askProviderSelect.value = provider;
                 if (Layout && Layout.resizeSelect)
                     Layout.resizeSelect(this.elements.askProviderSelect);
-            }
-        }
-
-        setSelectedModel(model) {
-            const Layout = window.GeminiViewLayout;
-            if (this.elements.askModelSelect && model) {
-                this.elements.askModelSelect.value = model;
-                if (Layout && Layout.resizeSelect)
-                    Layout.resizeSelect(this.elements.askModelSelect);
             }
         }
 

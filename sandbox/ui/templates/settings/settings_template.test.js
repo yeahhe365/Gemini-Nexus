@@ -16,8 +16,7 @@ import {
 
 describe('settings templates', () => {
     it('moves explanatory copy into compact help buttons', () => {
-        document.body.innerHTML =
-            GeneralSettingsTemplate + ConnectionSettingsTemplate + ShortcutsSettingsTemplate;
+        document.body.innerHTML = SettingsPageTemplate;
 
         expect(document.querySelectorAll('.setting-desc')).toHaveLength(0);
         expect(document.querySelectorAll('.setting-radio-desc')).toHaveLength(0);
@@ -30,6 +29,8 @@ describe('settings templates', () => {
                 'textSelectionDesc',
                 'textSelectionBlacklistDesc',
                 'imageToolsToggleDesc',
+                'imageToolsBlacklistDesc',
+                'generatedImageWatermarkToggleDesc',
                 'accountIndicesDesc',
                 'contextModeDesc',
                 'contextRecentTurnsDesc',
@@ -127,8 +128,16 @@ describe('settings templates', () => {
         const tabs = [...document.querySelectorAll('.settings-tab')];
 
         expect(tabs).toHaveLength(6);
-        expect(tabs.every((tab) => tab.getAttribute('role') === 'button')).toBe(true);
-        expect(tabs.every((tab) => tab.getAttribute('tabindex') === '0')).toBe(true);
+        expect(document.querySelector('[role="tablist"]')).toBeTruthy();
+        expect(tabs.filter((tab) => tab.tabIndex === 0)).toEqual([tabs[0]]);
+        for (const tab of tabs) {
+            expect(tab.getAttribute('role')).toBe('tab');
+            expect(tab.getAttribute('aria-selected')).toBe(String(tab.tabIndex === 0));
+            const panel = document.getElementById(tab.getAttribute('aria-controls'));
+            expect(panel.getAttribute('role')).toBe('tabpanel');
+            expect(panel.getAttribute('aria-labelledby')).toBe(tab.id);
+            expect(panel.dataset.section).toBe(tab.dataset.tab);
+        }
         expect(tabs.map((tab) => tab.dataset.tab)).toEqual([
             'connection',
             'general',
@@ -137,6 +146,16 @@ describe('settings templates', () => {
             'data',
             'about',
         ]);
+    });
+
+    it('associates every settings field with a localizable label', () => {
+        document.body.innerHTML = SettingsPageTemplate;
+        const fields = document.querySelectorAll('input:not([hidden]), select, textarea');
+        const missing = [...fields].filter(
+            (field) => !field.labels.length && !field.dataset.i18nTitle
+        );
+        expect(missing.map((field) => field.id)).toEqual([]);
+        expect(document.querySelectorAll('label button')).toHaveLength(0);
     });
 
     it('renders data management as its own AMC-style settings tab', () => {

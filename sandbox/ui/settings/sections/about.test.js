@@ -23,7 +23,7 @@ describe('AboutSection', () => {
     it('renders update versions as text inside the release link', () => {
         const section = new AboutSection();
 
-        section.displayUpdateStatus('<img src=x onerror="alert(1)">2.0.0', '1.0.0', true);
+        section.displayUpdateStatus('<img src=x onerror="alert(1)">2.0.0', true);
 
         const updateStatus = document.getElementById('app-update-status');
         const link = updateStatus.querySelector('a.app-update-link');
@@ -47,17 +47,14 @@ describe('AboutSection', () => {
         expect(star.classList.contains('is-visible')).toBe(false);
         expect(star.hasAttribute('style')).toBe(false);
 
-        section.displayUpdateStatus('1.0.0', '1.0.0', false);
+        section.displayUpdateStatus('1.0.0', false);
         const updateStatus = document.getElementById('app-update-status');
         expect(updateStatus.classList.contains('is-muted')).toBe(true);
         expect(updateStatus.hasAttribute('style')).toBe(false);
     });
 
     it('does not own data import and export controls', () => {
-        new AboutSection({
-            onExportHistory: vi.fn(),
-            onExportSettings: vi.fn(),
-        });
+        new AboutSection();
 
         expect(document.getElementById('export-history-data')).toBeNull();
         expect(document.getElementById('import-history-file')).toBeNull();

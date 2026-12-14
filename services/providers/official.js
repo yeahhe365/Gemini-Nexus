@@ -89,11 +89,18 @@ function normalizeFunctionCall(part, partIndex) {
 }
 
 function addAttachmentParts(parts, attachments) {
+    const embedded = parts.filter((part) => part.inlineData);
     normalizeUserAttachments(attachments).forEach((attachment) => {
         const inlineData = attachmentToInlineData(attachment);
-        if (inlineData) {
-            parts.push({ inlineData });
-        }
+        if (!inlineData) return;
+        // A native response may already contain the screenshot as a sibling part.
+        const index = embedded.findIndex(
+            (part) =>
+                part.inlineData.mimeType === inlineData.mimeType &&
+                part.inlineData.data === inlineData.data
+        );
+        if (index >= 0) embedded.splice(index, 1);
+        else parts.push({ inlineData });
     });
 }
 
@@ -254,9 +261,9 @@ export async function sendOfficialMessage(
     }
 
     const currentParts = cloneOfficialParts(config?.officialUserParts);
-    if (currentParts.length === 0 && prompt) currentParts.push({ text: prompt });
-
-    if (currentParts.length === 0 && files && files.length > 0) {
+    const usePrompt = currentParts.length === 0;
+    if (usePrompt && prompt) currentParts.push({ text: prompt });
+    if (files?.length && (usePrompt || currentParts.some((part) => part.functionResponse))) {
         addAttachmentParts(currentParts, files);
     }
 
@@ -275,12 +282,14 @@ export async function sendOfficialMessage(
         payload.tools = [{ google_search: {} }];
     }
 
-    // Apply Thinking Config if requested or user has configured it level
-    // Specifically enable thinking for "Thinking" model variant
     if (thinkingLevel) {
+        // Gemini 4 chat models reject minimal. Keep the saved level for Flash-Lite.
+        const needsLow =
+            thinkingLevel === 'minimal' &&
+            /^gemini-4-(hydrogen|neon|carbon|argon)$/.test(targetModel);
         payload.generationConfig.thinkingConfig = {
-            includeThoughts: true, // Ensure thoughts are returned in response
-            thinkingLevel,
+            includeThoughts: true,
+            thinkingLevel: needsLow ? 'low' : thinkingLevel,
         };
     }
 
