@@ -76,23 +76,6 @@ describe('PromptController generation recovery', () => {
         expect(ui.updateStatus).toHaveBeenCalledWith('cleared');
     });
 
-    it('isGenerationLikelyStuck after silence window', () => {
-        const { app, controller } = createPromptHarness();
-        app.isGenerating = true;
-        controller.generationStartedAt = Date.now() - 20_000;
-        controller.lastGenerationActivityAt = Date.now() - 20_000;
-        expect(controller.isGenerationLikelyStuck()).toBe(true);
-    });
-
-    it('isGenerationLikelyStuck is false when activity is recent even if started long ago', () => {
-        const { app, controller } = createPromptHarness();
-        app.isGenerating = true;
-        // Browser-control runs routinely exceed 12s wall clock while still healthy.
-        controller.generationStartedAt = Date.now() - 120_000;
-        controller.lastGenerationActivityAt = Date.now() - 1_000;
-        expect(controller.isGenerationLikelyStuck()).toBe(false);
-    });
-
     it('markGenerationActivity re-arms the idle watchdog', () => {
         vi.useFakeTimers();
         try {
@@ -135,6 +118,30 @@ describe('PromptController generation recovery', () => {
 describe('PromptController.send', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+    });
+
+    it('includes the original revision in both edit writes without persisting it in chat data', async () => {
+        const { app, controller, sessionManager } = createPromptHarness();
+        app.rerender = vi.fn();
+        const session = sessionManager.createSession();
+        session.title = 'before';
+        session.messages = [
+            { role: 'user', text: 'before' },
+            { role: 'ai', text: 'response' },
+        ];
+        const editBase = { timestamp: session.timestamp, messageCount: 2, title: 'before' };
+        await controller.resendFromMessage(0, 'after');
+        expect(session).not.toHaveProperty('editBase');
+        expect(saveSessionsToStorage.mock.lastCall[1]).toMatchObject({
+            type: 'replaceSession',
+            sessionId: session.id,
+            editBase,
+        });
+        expect(sendToBackground.mock.lastCall[0].sessionSnapshot).toMatchObject({
+            id: session.id,
+            editBase,
+        });
+        controller.cancel();
     });
 
     it('creates and enters a persisted session when sending from draft state', async () => {
@@ -289,11 +296,13 @@ describe('PromptController.send', () => {
     });
 
     it('sends explicit follow-up text without reading the composer value', async () => {
-        const { controller, sessionManager, ui } = createPromptHarness({
+        const { controller, sessionManager, ui, imageManager } = createPromptHarness({
             text: 'stale composer',
         });
 
         await controller.sendText('请继续完善 Artifact');
+        expect(ui.resetInput).not.toHaveBeenCalled();
+        expect(imageManager.clearFile).not.toHaveBeenCalled();
 
         const session = sessionManager.getCurrentSession();
         expect(session.messages[0]).toEqual({
@@ -318,47 +327,38 @@ describe('PromptController.send', () => {
     });
 });
 
-describe('PromptController cancellation window', () => {
-    it('scopes recent cancellation to the cancelled session', () => {
-        const { app, controller } = createPromptHarness();
-        app.isGenerating = true;
-        app.generatingSessionId = 's1';
-
+describe('PromptController request identity', () => {
+    it('uses unique ids for repeated sends and cancels the matching request', async () => {
+        const { controller } = createPromptHarness();
+        await controller.send();
+        const first = sendToBackground.mock.lastCall[0];
+        expect(first.requestId).toMatch(/^sidepanel_/);
         controller.cancel();
-
-        expect(controller.isCancellationRecent('s1')).toBe(true);
-        expect(controller.isCancellationRecent('s2')).toBe(false);
+        expect(sendToBackground).toHaveBeenLastCalledWith({
+            action: 'CANCEL_PROMPT',
+            requestId: first.requestId,
+        });
+        await controller.send();
+        const second = sendToBackground.mock.lastCall[0];
+        expect(second.sessionId).toBe(first.sessionId);
+        expect(second.requestId).not.toBe(first.requestId);
+        expect(controller.requestId).toBe(second.requestId);
+        controller.cancel();
+        expect(controller.requestId).toBeNull();
     });
 
-    it('expires the cancellation window', () => {
+    it('includes the request id when cancelling after watchdog expiry', async () => {
         vi.useFakeTimers();
         try {
-            const { app, controller } = createPromptHarness();
-            app.isGenerating = true;
-            app.generatingSessionId = 's1';
-
-            controller.cancel();
-            expect(controller.isCancellationRecent('s1')).toBe(true);
-
-            vi.setSystemTime(Date.now() + 2001);
-            expect(controller.isCancellationRecent('s1')).toBe(false);
-        } finally {
-            vi.useRealTimers();
-        }
-    });
-
-    it('keeps the legacy session-less check time-based', () => {
-        vi.useFakeTimers();
-        try {
-            const { app, controller } = createPromptHarness();
-            app.isGenerating = true;
-            app.generatingSessionId = 's1';
-
-            controller.cancel();
-            expect(controller.isCancellationRecent()).toBe(true);
-
-            vi.setSystemTime(Date.now() + 2001);
-            expect(controller.isCancellationRecent()).toBe(false);
+            const { controller } = createPromptHarness();
+            await controller.send();
+            const { requestId } = sendToBackground.mock.lastCall[0];
+            vi.advanceTimersByTime(90_000);
+            expect(sendToBackground).toHaveBeenLastCalledWith({
+                action: 'CANCEL_PROMPT',
+                requestId,
+            });
+            expect(controller.requestId).toBeNull();
         } finally {
             vi.useRealTimers();
         }

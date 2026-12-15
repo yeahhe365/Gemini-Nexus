@@ -9,13 +9,26 @@
             this.bridge = bridge;
             this.currentResultText = '';
             this.generatedImageWatermarkRemovalEnabled = true;
+            this.pendingRender = null;
+        }
+
+        reset() {
+            this.pendingRender = null;
+            this.currentResultText = '';
+        }
+
+        stopStreaming() {
+            // STREAM_DONE stops the spinner immediately after queuing the final render.
+            // Invalidate partial updates only, keeping the final result and any visible text.
+            if (this.pendingRender?.isStreaming) this.pendingRender = null;
         }
 
         /**
          * Renders the text result and optionally processes generated images.
          */
-        async show(text, title, isStreaming, images = []) {
-            this.currentResultText = text;
+        async show(text, title, isStreaming, images = [], onRendered) {
+            const render = { isStreaming };
+            this.pendingRender = render;
 
             let renderedHtml = this._escapeAsPlainHtml(text);
             let imageFetchTasks = [];
@@ -26,6 +39,7 @@
                     renderedHtml = renderResult.html;
                     imageFetchTasks = renderResult.fetchTasks || [];
                 } catch {
+                    if (this.pendingRender !== render) return;
                     console.warn('Bridge render failed, falling back to simple escape');
                     renderedHtml = this._escapeAsPlainHtml(text);
                 }
@@ -33,7 +47,13 @@
                 console.warn('Markdown renderer bridge is unavailable; showing escaped plain text');
             }
 
+            // Sandbox replies can arrive out of order. Commit text for copy/insert
+            // and start image requests only for the result that reaches the view.
+            if (this.pendingRender !== render) return;
+            this.pendingRender = null;
+            this.currentResultText = text;
             this.view.showResult(renderedHtml, title, isStreaming);
+            onRendered?.();
 
             if (imageFetchTasks.length > 0) {
                 this._executeImageFetchTasks(imageFetchTasks);

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appendContextCompressionNotice } from './context_compression.js';
 import { appendMessage } from './message.js';
 import { renderContent } from './content.js';
 
@@ -25,6 +26,23 @@ vi.mock('../core/i18n.js', () => ({
 describe('appendMessage copy button', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+    });
+
+    it('removes retry for both fresh and streaming post-send errors', () => {
+        const container = document.createElement('div');
+        const bubble = appendMessage(container, 'partial', 'ai', null, '', null, {
+            isStreaming: true,
+            autoScroll: false,
+        });
+        expect(container.querySelector('.retry-btn')).not.toBeNull();
+        bubble.markError({ webSent: true });
+        appendMessage(container, 'Read failed', 'ai', null, '', null, {
+            isError: true,
+            webSent: true,
+            autoScroll: false,
+        });
+        expect(container.querySelector('.retry-btn')).toBeNull();
+        expect(container.querySelectorAll('.delete-btn')).toHaveLength(2);
     });
 
     it('does not show a copy button when a streaming AI update has no visible text', () => {
@@ -220,5 +238,160 @@ describe('appendMessage artifact cleanup', () => {
         controller.dispose();
 
         expect(cleanup).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('message lifecycle', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.useFakeTimers();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('rerenders an unchanged tool payload when status and duration arrive', () => {
+        const container = document.createElement('div');
+        const tool = appendMessage(container, '', 'user', null, null, null, {
+            autoScroll: false,
+            kind: 'tool-status',
+            toolStatus: 'running',
+            callCount: 2,
+            isCollapsed: true,
+        });
+        tool.update('', undefined, {
+            toolStatus: 'completed',
+            toolDurationMs: 0,
+            callCount: undefined,
+            isCollapsed: false,
+            kind: 'tool-output',
+        });
+        expect(renderContent).toHaveBeenCalledTimes(2);
+        expect(renderContent).toHaveBeenLastCalledWith(
+            expect.any(HTMLDivElement),
+            '',
+            'tool-status',
+            expect.objectContaining({
+                kind: 'tool-status',
+                toolStatus: 'completed',
+                toolDurationMs: 0,
+                callCount: 2,
+                isCollapsed: false,
+            })
+        );
+        expect(tool.div.querySelector('.message-actions')).toBeNull();
+    });
+
+    it('keeps actions in place, passes final text to retry and delegates deletion', () => {
+        const container = document.createElement('div');
+        const onRetry = vi.fn();
+        const onDelete = vi.fn();
+        const reply = appendMessage(container, 'partial', 'ai', null, '', null, {
+            autoScroll: false,
+            isStreaming: true,
+            onRetry,
+            onDelete,
+        });
+        reply.update('answer');
+        reply.finalize('answer');
+        expect(renderContent).toHaveBeenCalledTimes(3);
+        const actions = reply.div.querySelector('.message-actions');
+        expect([...actions.children].map((button) => button.className)).toEqual([
+            'copy-btn',
+            'retry-btn',
+            'delete-btn',
+        ]);
+        actions.querySelector('.retry-btn').click();
+        expect(onRetry).toHaveBeenCalledWith(reply.div, 'answer');
+        actions.querySelector('.delete-btn').click();
+        expect(onDelete).toHaveBeenCalledWith(reply.div);
+        expect(container.firstElementChild).toBe(reply.div);
+    });
+
+    it('does not scroll the next conversation from a detached message or notice', () => {
+        const container = document.createElement('div');
+        container.scrollTo = vi.fn();
+        appendMessage(container, 'old', 'ai');
+        appendContextCompressionNotice(container, 'compressing');
+        container.replaceChildren(document.createElement('div'));
+        vi.advanceTimersByTime(20);
+        expect(container.scrollTo).not.toHaveBeenCalled();
+    });
+
+    it('renders collapsed history thoughts only when expanded and skips unchanged stream content', () => {
+        const container = document.createElement('div');
+        const reply = appendMessage(container, 'answer', 'ai', null, 'hidden', null, {
+            autoScroll: false,
+        });
+        expect(renderContent).toHaveBeenCalledTimes(1);
+        reply.div.querySelector('.thoughts-toggle').click();
+        expect(reply.div.querySelector('.thoughts-content').textContent).toBe('hidden');
+        for (let i = 0; i < 10; i++) reply.update('answer', 'hidden');
+        expect(renderContent).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps user-collapsed thoughts closed across tokens and uses the supplied duration', () => {
+        const container = document.createElement('div');
+        const reply = appendMessage(container, '', 'ai', null, 'first', null, {
+            isStreaming: true,
+            autoScroll: false,
+        });
+        const toggle = reply.div.querySelector('.thoughts-toggle');
+        toggle.click();
+        reply.update('', 'next', { isStreaming: true });
+        expect(toggle.getAttribute('aria-expanded')).toBe('false');
+        toggle.click();
+        expect(reply.div.querySelector('.thoughts-content').textContent).toBe('next');
+        reply.finalize('answer', 'next', { thoughtsDurationSeconds: 37 });
+        expect(reply.getThoughtsDurationSeconds()).toBe(37);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('releases the previous live preview when a stream clears the text', () => {
+        const container = document.createElement('div');
+        const reply = appendMessage(container, 'old', 'ai', null, '', null, { autoScroll: false });
+        const preview = document.createElement('div');
+        preview.dataset.liveArtifactEnhanced = 'true';
+        preview.__liveArtifactCleanup = vi.fn();
+        reply.div.querySelector('.msg-content').appendChild(preview);
+        reply.update('');
+        expect(preview.__liveArtifactCleanup).toHaveBeenCalledOnce();
+    });
+
+    it('prevents late tokens from reviving a disposed message or its timer', () => {
+        const container = document.createElement('div');
+        const reply = appendMessage(container, '', 'ai', null, 'first', null, {
+            isStreaming: true,
+            autoScroll: false,
+        });
+        reply.dispose();
+        container.replaceChildren();
+        vi.clearAllMocks();
+        reply.update('', 'later', { isStreaming: true });
+        expect(vi.getTimerCount()).toBe(0);
+        reply.finalize('old result');
+        expect(renderContent).not.toHaveBeenCalled();
+    });
+
+    it('does not replace a finalized preview just to append unrelated sources', () => {
+        const container = document.createElement('div');
+        const reply = appendMessage(container, 'completed', 'ai', null, '', null, {
+            autoScroll: false,
+        });
+        vi.mocked(renderContent).mockClear();
+        reply.addSources([{ url: 'https://example.test', title: 'Reference' }]);
+        expect(renderContent).not.toHaveBeenCalled();
+        expect(reply.div.querySelector('.source-title').textContent).toBe('Reference');
+    });
+
+    it('stops thinking timers and refreshes the newly adjacent rows on deletion', () => {
+        const container = document.createElement('div');
+        appendMessage(container, 'one', 'ai', null, '', null, { autoScroll: false });
+        const reply = appendMessage(container, '', 'ai', null, 'thinking', null, {
+            isStreaming: true,
+            autoScroll: false,
+        });
+        const next = appendMessage(container, 'two', 'ai', null, '', null, { autoScroll: false });
+        reply.div.querySelector('.delete-btn').click();
+        expect(vi.getTimerCount()).toBe(0);
+        expect(next.div.classList.contains('msg-grouped')).toBe(true);
     });
 });

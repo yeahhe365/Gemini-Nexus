@@ -16,11 +16,7 @@ function isUnavailableWebAuthError(message = '') {
 }
 
 function isRefreshableWebAuthError(message = '') {
-    return (
-        message.includes('401') ||
-        message.includes('403') ||
-        message.includes('Missing Gemini Web upload tokens')
-    );
+    return /\b40[13]\b/.test(message) || message.includes('Missing Gemini Web upload tokens');
 }
 
 function isNetworkError(message = '') {
@@ -36,7 +32,7 @@ function isNetworkError(message = '') {
 }
 
 function isRateLimited(message = '') {
-    return message.includes('429') || message.includes('Too Many Requests');
+    return /\b429\b|Too Many Requests/i.test(message);
 }
 
 function extractHttpStatusCode(message = '') {
@@ -52,7 +48,21 @@ function extractHttpStatusCode(message = '') {
  * @returns {{ kind: string, retryable: boolean }}
  */
 export function classifyProviderError(input) {
-    const message = input instanceof Error ? input.message || '' : String(input || '');
+    // Conversation IDs may contain digits like 429 or 403. Ignore the link
+    // when deciding whether the error actually concerns quotas or sign-in.
+    const raw = input instanceof Error ? input.message || '' : String(input || '');
+    const message = raw.replace(/https:\/\/gemini\.google\.com\/[^\s"'<>]*/gi, '');
+
+    // The provider's HTTP status takes precedence over numbers in the body,
+    // including token counts, request IDs and examples of other errors.
+    const statusCode = extractHttpStatusCode(message);
+    if (statusCode >= 400 && statusCode < 600) {
+        if (statusCode >= 500) return { kind: 'server', retryable: true };
+        if (statusCode === 408) return { kind: 'network', retryable: true };
+        if (statusCode === 429) return { kind: 'rate_limit', retryable: true };
+        if (statusCode === 401 || statusCode === 403) return { kind: 'auth', retryable: true };
+        return { kind: 'validation', retryable: false };
+    }
 
     // Unavailable web auth (not logged in) cannot be retried automatically;
     // the user must sign in or refresh.
@@ -70,22 +80,34 @@ export function classifyProviderError(input) {
         return { kind: 'rate_limit', retryable: true };
     }
 
-    const statusCode = extractHttpStatusCode(message);
-    if (statusCode !== null) {
-        if (statusCode >= 500) return { kind: 'server', retryable: true };
-        if (statusCode === 408) return { kind: 'network', retryable: true };
-        if (statusCode === 429) return { kind: 'rate_limit', retryable: true };
-        // 4xx (other than the handled cases) are request-level problems.
-        if (statusCode >= 400 && statusCode < 500) {
-            return { kind: 'validation', retryable: false };
-        }
-    }
-
     if (isNetworkError(message)) {
         return { kind: 'network', retryable: true };
     }
 
     return { kind: 'unknown', retryable: false };
+}
+
+// A read failure after submission must never invite a duplicate send.
+export function providerErrorDetails(error, message = error) {
+    const { kind: errorKind, retryable } = classifyProviderError(message);
+    return error?.webSent === true
+        ? { errorKind, webSent: true, retryable: false }
+        : { errorKind, retryable: retryable && error?.retryable !== false };
+}
+
+function waitForRetry(ms, signal) {
+    signal?.throwIfAborted();
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        function onAbort() {
+            clearTimeout(timer);
+            reject(signal.reason);
+        }
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
 }
 
 /**
@@ -103,8 +125,8 @@ export function classifyProviderError(input) {
  * to fail again and must NOT be retried. Callers opt into refresh-retries by
  * passing `canRefreshAuth: true`.
  *
- * @param {() => Promise<T>} fn - Operation to run.
- * @param {{ signal?: AbortSignal, maxAttempts?: number, canRefreshAuth?: boolean }} [options]
+ * @param {(emit: Function) => Promise<T>} fn - Run one attempt, reporting output via emit.
+ * @param {{ signal?: AbortSignal, onUpdate?: Function, maxAttempts?: number, canRefreshAuth?: boolean }} [options]
  * @returns {Promise<T>}
  * @template T
  */
@@ -112,13 +134,30 @@ export async function withProviderRetry(fn, options = {}) {
     const maxAttempts = Number.isInteger(options.maxAttempts) ? options.maxAttempts : 3;
     const canRefreshAuth = options.canRefreshAuth === true;
 
+    let receivedOutput = false;
+    const emit = (...args) => {
+        if (options.signal?.aborted) return;
+        receivedOutput = true;
+        options.onUpdate?.(...args);
+    };
+
     let attempt = 0;
     while (true) {
+        options.signal?.throwIfAborted();
         attempt++;
         try {
-            return await fn();
+            return await fn(emit);
         } catch (error) {
-            if (error?.name === 'AbortError') throw error;
+            if (error?.name === 'AbortError' || error?.webSent === true) throw error;
+            options.signal?.throwIfAborted();
+            if (error?.retryable === false) throw error;
+            // Some adapters emit a partial answer before surfacing a generic
+            // network error. Replaying that request could charge for it twice.
+            if (receivedOutput) {
+                const failure = new Error(error?.message || String(error), { cause: error });
+                failure.retryable = false;
+                throw failure;
+            }
 
             const { kind, retryable } = classifyProviderError(error);
             // A static-key caller cannot fix an auth error by retrying, so
@@ -131,7 +170,7 @@ export async function withProviderRetry(fn, options = {}) {
             console.warn(
                 `[Gemini Nexus] Retryable provider error (${error.message}), retrying... (Attempt ${attempt}/${maxAttempts})`
             );
-            await new Promise((resolve) => setTimeout(resolve, baseDelay + jitter));
+            await waitForRetry(baseDelay + jitter, options.signal);
         }
     }
 }

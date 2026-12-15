@@ -79,6 +79,12 @@ describe('settings templates', () => {
         );
     });
 
+    it('labels the MCP batch controls with the localized tools label', () => {
+        document.body.innerHTML = ConnectionSettingsTemplate;
+        const label = document.querySelector('.mcp-segment').getAttribute('aria-labelledby');
+        expect(document.getElementById(label)?.dataset.i18n).toBe('mcpToolMode');
+    });
+
     it('keeps MCP headers and tool exposure status visible in the server editor', () => {
         document.body.innerHTML = ConnectionSettingsTemplate;
 

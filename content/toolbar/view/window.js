@@ -41,7 +41,7 @@
     }
 
     function appendErrorText(target, text) {
-        const raw = String(text || '');
+        const raw = String(text || '').replace(/^Error:\s*/i, '');
         if (!/<a\b/i.test(raw)) {
             target.textContent = raw;
             return;
@@ -94,6 +94,17 @@
         const label = document.createElement('span');
         label.textContent = titleText;
         title.append(createErrorIcon(), label);
+        try {
+            const version = globalThis.chrome?.runtime?.getManifest?.().version;
+            if (version) {
+                const build = document.createElement('span');
+                build.className = 'gemini-error-version';
+                build.textContent = `v${version}`;
+                title.appendChild(build);
+            }
+        } catch {
+            // A previous extension context can be invalidated during a reload.
+        }
 
         const body = document.createElement('div');
         body.className = 'gemini-error-text';
@@ -120,6 +131,8 @@
     class WindowView {
         constructor(elements) {
             this.elements = elements;
+            this.openSequence = 0;
+            this.isOpening = false;
             this.imagePreview = new window.GeminiImagePreviewController({
                 resultText: this.elements.resultText,
                 askWindow: this.elements.askWindow,
@@ -128,9 +141,13 @@
         }
 
         async show(rect, contextText, title, resetDrag = null, mousePoint = null) {
-            if (!this.elements.askWindow) return;
-
+            if (!this.elements.askWindow) return false;
+            const sequence = ++this.openSequence;
+            this.isOpening = true;
+            this.imagePreview.close();
             const savedSize = await getSavedWindowSize();
+            if (sequence !== this.openSequence) return false;
+            this.isOpening = false;
             if (savedSize) {
                 let { w, h } = savedSize;
                 const maxW = window.innerWidth * 0.95;
@@ -163,29 +180,51 @@
             if (this.elements.windowFooter) this.elements.windowFooter.classList.add('hidden');
 
             this.elements.askWindow.classList.add('visible');
-            setTimeout(() => this.elements.askInput.focus(), 50);
+            setTimeout(() => {
+                if (sequence === this.openSequence) this.elements.askInput.focus();
+            }, 50);
         }
 
         hide() {
+            this.openSequence++;
+            this.isOpening = false;
+            this.translationTargets.closeDropdown();
+            this.imagePreview.close();
             if (this.elements.askWindow) this.elements.askWindow.classList.remove('visible');
+        }
+
+        setResultActionsEnabled(enabled) {
+            // Grammar mode controls visibility independently of whether a reply exists.
+            const { insert, replace, copy } = this.elements.buttons;
+            for (const button of [insert, replace, copy]) {
+                if (button) button.disabled = !enabled;
+            }
         }
 
         showLoading(loadingMessage) {
             if (!this.elements.askWindow) return;
 
-            if (loadingMessage) {
-                this.elements.resultText.innerHTML = '';
-                const loading = document.createElement('div');
-                loading.className = 'gemini-loading-message';
-                loading.textContent = loadingMessage;
-                this.elements.resultText.appendChild(loading);
-            } else {
-                this.elements.resultText.innerHTML = '';
-            }
+            this.setResultActionsEnabled(false);
+            const loading = document.createElement('div');
+            loading.className = 'gemini-loading-message';
+            loading.setAttribute('role', 'status');
+            loading.textContent = loadingMessage || '';
+            this.elements.resultText.replaceChildren(loading);
+            this.loadingMessage = loading;
 
-            if (this.elements.windowFooter) this.elements.windowFooter.classList.remove('hidden');
-            if (this.elements.footerStop) this.elements.footerStop.classList.remove('hidden');
-            if (this.elements.footerActions) this.elements.footerActions.classList.add('hidden');
+            this.elements.windowFooter?.classList.remove('hidden');
+            this.updateStreamingState(true);
+        }
+
+        showWebProgress(message) {
+            // Only update our original placeholder, never a partially rendered answer.
+            const loading = this.loadingMessage;
+            if (
+                loading?.parentNode === this.elements.resultText &&
+                loading.textContent !== message
+            ) {
+                loading.textContent = message;
+            }
         }
 
         showResult(htmlContent, title, isStreaming = false) {
@@ -204,14 +243,10 @@
             }
 
             this.elements.resultText.innerHTML = htmlContent;
+            this.setResultActionsEnabled(Boolean(htmlContent));
 
-            if (this.elements.windowFooter) this.elements.windowFooter.classList.remove('hidden');
-
+            this.elements.windowFooter?.classList.toggle('hidden', !isStreaming && !htmlContent);
             this.updateStreamingState(isStreaming);
-
-            if (!isStreaming && !htmlContent) {
-                if (this.elements.windowFooter) this.elements.windowFooter.classList.add('hidden');
-            }
 
             if (resultArea) {
                 if (isStreaming) {
@@ -227,15 +262,12 @@
         updateStreamingState(isStreaming) {
             if (!this.elements.askWindow) return;
 
-            if (isStreaming) {
-                if (this.elements.footerStop) this.elements.footerStop.classList.remove('hidden');
-                if (this.elements.footerActions)
-                    this.elements.footerActions.classList.add('hidden');
-            } else {
-                if (this.elements.footerStop) this.elements.footerStop.classList.add('hidden');
-                if (this.elements.footerActions)
-                    this.elements.footerActions.classList.remove('hidden');
-                if (this.elements.buttons.copy) this.elements.buttons.copy.innerHTML = ICONS.COPY;
+            this.elements.footerStop?.classList.toggle('hidden', !isStreaming);
+            this.elements.footerActions?.classList.toggle('hidden', Boolean(isStreaming));
+            if (!isStreaming) {
+                this.loadingMessage?.remove();
+                this.loadingMessage = null;
+                this.toggleCopyIcon(false);
             }
         }
 
@@ -245,10 +277,10 @@
             const { card, body } = createErrorShell(window.GeminiToolbarStrings?.error || 'Error');
             this.elements.resultText.replaceChildren(card);
             appendErrorText(body, text);
+            this.setResultActionsEnabled(false);
 
             if (this.elements.windowFooter) this.elements.windowFooter.classList.remove('hidden');
-            if (this.elements.footerStop) this.elements.footerStop.classList.add('hidden');
-            if (this.elements.footerActions) this.elements.footerActions.classList.remove('hidden');
+            this.updateStreamingState(false);
         }
 
         toggleCopyIcon(success) {

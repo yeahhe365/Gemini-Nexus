@@ -1,7 +1,7 @@
 import { AuthManager } from './auth_manager.js';
 import { getConnectionSettings } from './session/settings_store.js';
 import { RequestDispatcher } from './session/request_dispatcher.js';
-import { classifyProviderError, isUnavailableWebAuthError } from './session/error_classifier.js';
+import { providerErrorDetails, isUnavailableWebAuthError } from './session/error_classifier.js';
 import { keepAliveManager } from './keep_alive.js';
 
 const REQUEST_CANCELLED_TEXT = 'Request cancelled.';
@@ -34,7 +34,7 @@ export class GeminiSessionManager {
         await this.auth.ensureInitialized();
     }
 
-    async handleSendPrompt(request, onUpdate, abortKey = null) {
+    async handleSendPrompt(request, onUpdate, abortKey = null, onProgress) {
         const key = abortKey || 'default';
         // Cancel only previous request for same key (sequential prompt handling)
         // instead of aborting every in-flight request globally.
@@ -43,9 +43,12 @@ export class GeminiSessionManager {
         const abortController = new AbortController();
         this.abortControllers.set(key, abortController);
         const signal = abortController.signal;
+        const isCurrent = () =>
+            !signal.aborted && this.abortControllers.get(key) === abortController;
         let thoughtsStartedAt = null;
         let thoughtsDurationSeconds = null;
         const trackedOnUpdate = (partialText, partialThoughts) => {
+            if (!isCurrent()) return;
             if (typeof partialThoughts === 'string' && partialThoughts.trim()) {
                 if (!thoughtsStartedAt) {
                     thoughtsStartedAt = Date.now();
@@ -62,8 +65,10 @@ export class GeminiSessionManager {
         // leave the UI stuck on a loading spinner forever.
         keepAliveManager.beginStreamHeartbeat();
 
+        let settings;
         try {
-            const settings = await getConnectionSettings({ provider: request.provider });
+            settings = await getConnectionSettings({ provider: request.provider });
+            signal.throwIfAborted();
 
             let files = [];
             if (request.files && Array.isArray(request.files)) {
@@ -81,15 +86,23 @@ export class GeminiSessionManager {
             // Ensure Auth is ready for Web provider (Dispatcher relies on AuthManager)
             if (settings.provider === 'web') {
                 await this.ensureInitialized();
+                signal.throwIfAborted();
             }
 
+            const progress =
+                onProgress &&
+                ((stage) => {
+                    if (isCurrent()) onProgress(stage);
+                });
             const result = await this.dispatcher.dispatch(
                 request,
                 settings,
                 files,
                 trackedOnUpdate,
-                signal
+                signal,
+                progress
             );
+            signal.throwIfAborted();
             if (result?.thoughts) {
                 result.thoughtsDurationSeconds = thoughtsStartedAt
                     ? (Date.now() - thoughtsStartedAt) / 1000
@@ -97,7 +110,7 @@ export class GeminiSessionManager {
             }
             return result;
         } catch (error) {
-            if (error.name === 'AbortError') {
+            if ((signal.aborted || error.name === 'AbortError') && error.webSent !== true) {
                 return {
                     action: 'GEMINI_REPLY',
                     sessionId: request.sessionId || null,
@@ -111,7 +124,12 @@ export class GeminiSessionManager {
             let errorMessage = error.message || 'Unknown error';
             const isZh = chrome.i18n.getUILanguage().startsWith('zh');
 
-            if (isUnavailableWebAuthError(errorMessage)) {
+            const details = providerErrorDetails(error, errorMessage);
+            if (
+                settings?.provider === 'web' &&
+                error.webSent !== true &&
+                isUnavailableWebAuthError(errorMessage)
+            ) {
                 this.auth.forceContextRefresh();
                 try {
                     await chrome.storage.local.remove(['geminiContext']);
@@ -129,21 +147,18 @@ export class GeminiSessionManager {
                 } else {
                     errorMessage = `Account (Index: ${currentIndex}) is not logged in, the session expired, or Gemini Web request parameters are unavailable. Please log in at ${authLink} or refresh Gemini.`;
                 }
-            } else if (errorMessage.includes('429') || errorMessage.includes('Too Many Requests')) {
+            } else if (error.webSent !== true && details.errorKind === 'rate_limit') {
                 errorMessage = isZh
                     ? '请求过于频繁，请稍后再试 (429)'
                     : 'Too many requests, please try again later (429)';
             }
-
-            const { kind: errorKind, retryable } = classifyProviderError(errorMessage);
 
             return {
                 action: 'GEMINI_REPLY',
                 sessionId: request.sessionId || null,
                 text: 'Error: ' + errorMessage,
                 status: 'error',
-                errorKind,
-                retryable,
+                ...details,
             };
         } finally {
             if (this.abortControllers.get(key) === abortController) {

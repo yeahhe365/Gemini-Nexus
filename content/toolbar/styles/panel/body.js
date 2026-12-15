@@ -69,20 +69,47 @@
             margin-bottom: 8px;
             font-weight: 600;
         }
+        .gemini-error-version {
+            margin-left: auto;
+            color: var(--gnx-fg-muted);
+            font-size: 12px;
+            font-weight: 400;
+        }
         .gemini-error-text {
             font-size: 14px;
             line-height: 1.5;
             color: var(--gnx-fg);
+            white-space: pre-line;
+            overflow-wrap: anywhere;
         }
-        .gemini-error-link {
-            color: inherit;
+        .gemini-error-text .gemini-error-link {
+            color: var(--gnx-link);
             text-decoration: underline;
+            text-underline-offset: 2px;
+        }
+        #btn-retry:disabled,
+        .footer-right .footer-btn:disabled,
+        .footer-right .footer-btn.hidden {
+            display: none;
         }
 
         .gemini-loading-message {
             margin-top: 10px;
-            color: var(--gnx-fg-subtle);
-            font-style: italic;
+            display: flex;
+            gap: 10px;
+            color: var(--gnx-fg-muted);
+            font-size: 14px;
+            line-height: 1.6;
+        }
+        .gemini-loading-message:empty { display: none; }
+        .gemini-loading-message::before {
+            content: '';
+            flex: 0 0 8px;
+            height: 8px;
+            margin-top: calc(0.8em - 4px);
+            border-radius: 50%;
+            background: var(--gnx-primary);
+            box-shadow: 0 0 0 4px var(--gnx-primary-ring);
         }
 
         .gemini-image-preview {

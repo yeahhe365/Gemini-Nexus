@@ -1,12 +1,23 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
     classifyProviderError,
+    providerErrorDetails,
     isRefreshableWebAuthError,
     isUnavailableWebAuthError,
     withProviderRetry,
 } from './error_classifier.js';
 
 describe('classifyProviderError', () => {
+    it.each([
+        ['API Error (400): expected at most 4290 tokens', 'validation', false],
+        ['API Error (422): invalid field 429', 'validation', false],
+        ['API Error (429): request ID 403001', 'rate_limit', true],
+        ['API Error (503): request ID 401', 'server', true],
+        ['Model 14290 does not exist', 'unknown', false],
+        ['Request abc403xyz failed', 'unknown', false],
+    ])('prioritizes HTTP status over numbers in %s', (message, kind, retryable) => {
+        expect(classifyProviderError(message)).toEqual({ kind, retryable });
+    });
     it('classifies rate-limit (429) as retryable', () => {
         expect(classifyProviderError('API Error (429): Too Many Requests')).toEqual({
             kind: 'rate_limit',
@@ -19,6 +30,12 @@ describe('classifyProviderError', () => {
             kind: 'rate_limit',
             retryable: true,
         });
+    });
+
+    it('does not interpret numbers in a Web conversation link as error codes', () => {
+        const message = '<a href="https://gemini.google.com/u/0/app/c429f403">Open Gemini</a>';
+        expect(classifyProviderError(message)).toEqual({ kind: 'unknown', retryable: false });
+        expect(classifyProviderError('429. ' + message).kind).toBe('rate_limit');
     });
 
     it('classifies 5xx server errors as retryable', () => {
@@ -120,6 +137,69 @@ describe('shared auth classifiers', () => {
 });
 
 describe('withProviderRetry', () => {
+    it('does not replay invalid input just because a token count contains 429', async () => {
+        vi.useFakeTimers();
+        try {
+            const error = new Error('API Error (400): input contains 14290 tokens');
+            const fn = vi.fn().mockRejectedValueOnce(error).mockResolvedValue('duplicate');
+            const result = withProviderRetry(fn).catch((cause) => cause);
+            await vi.runAllTimersAsync();
+            expect(await result).toBe(error);
+            expect(fn).toHaveBeenCalledOnce();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    it('respects an explicit retry veto even if the error looks transient', async () => {
+        vi.useFakeTimers();
+        try {
+            const error = Object.assign(new Error('Failed to fetch'), { retryable: false });
+            const fn = vi.fn().mockRejectedValueOnce(error).mockResolvedValue('duplicate');
+            const result = withProviderRetry(fn).catch((cause) => cause);
+            await vi.runAllTimersAsync();
+            expect(await result).toBe(error);
+            expect(fn).toHaveBeenCalledOnce();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('keeps explicit retry vetoes in localized API errors without marking them as Web sends', () => {
+        const error = Object.assign(new Error('API Error (429)'), { retryable: false });
+        expect(providerErrorDetails(error, '请求过于频繁 (429)')).toEqual({
+            errorKind: 'rate_limit',
+            retryable: false,
+        });
+    });
+
+    it('never starts an already cancelled provider request', async () => {
+        const fn = vi.fn();
+        await expect(withProviderRetry(fn, { signal: AbortSignal.abort() })).rejects.toMatchObject({
+            name: 'AbortError',
+        });
+        expect(fn).not.toHaveBeenCalled();
+    });
+
+    it('cancels retry backoff immediately and clears the pending timer', async () => {
+        vi.useFakeTimers();
+        try {
+            const controller = new AbortController();
+            const fn = vi
+                .fn()
+                .mockRejectedValueOnce(new Error('fetch failed'))
+                .mockResolvedValue('unexpected');
+            const run = withProviderRetry(fn, { signal: controller.signal });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(vi.getTimerCount()).toBe(1);
+            controller.abort();
+            expect(vi.getTimerCount()).toBe(0);
+            await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+            expect(fn).toHaveBeenCalledOnce();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('returns the value on first success without retry', async () => {
         const fn = vi.fn().mockResolvedValue('ok');
         await expect(withProviderRetry(fn)).resolves.toBe('ok');
@@ -140,6 +220,13 @@ describe('withProviderRetry', () => {
         const fn = vi.fn().mockRejectedValue(new Error('API Error (400): Bad Request'));
         await expect(withProviderRetry(fn)).rejects.toThrow('API Error (400): Bad Request');
         expect(fn).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not retry even a network error once a Web message has been sent', async () => {
+        const error = Object.assign(new Error('fetch failed'), { webSent: true });
+        const fn = vi.fn().mockRejectedValue(error);
+        await expect(withProviderRetry(fn)).rejects.toBe(error);
+        expect(fn).toHaveBeenCalledOnce();
     });
 
     it('rethrows AbortError immediately without retry', async () => {

@@ -100,6 +100,76 @@ describe('input events', () => {
         document.body.innerHTML = '';
     });
 
+    it('opens the file picker only once on an intentional upload key', () => {
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<label id="upload-btn"><input id="image-input" type="file"></label>'
+        );
+        bindHarness();
+        const upload = document.getElementById('upload-btn');
+        const choose = vi
+            .spyOn(document.getElementById('image-input'), 'click')
+            .mockImplementation(() => {});
+        for (const options of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }, {}]) {
+            upload.dispatchEvent(createKeyboardEvent('Enter', options));
+        }
+        expect(choose).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps shortcuts inside other editors and leaves history search Escape to search', () => {
+        const { app } = bindHarness({ isGenerating: true });
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<input id="history-search"><button id="new-chat-header-btn"></button>'
+        );
+        const search = document.getElementById('history-search');
+        const newChat = vi.fn();
+        document.getElementById('new-chat-header-btn').addEventListener('click', newChat);
+        search.dispatchEvent(createKeyboardEvent('Escape'));
+        search.dispatchEvent(createKeyboardEvent('n', { altKey: true }));
+        expect(app.handleCancel).not.toHaveBeenCalled();
+        expect(newChat).not.toHaveBeenCalled();
+    });
+
+    it('ignores already handled Enter and prevents prompt actions behind a dialog', () => {
+        const { app, inputFn } = bindHarness();
+        const handled = createKeyboardEvent('Enter');
+        handled.preventDefault();
+        inputFn.dispatchEvent(handled);
+        document.body.insertAdjacentHTML('beforeend', '<div class="image-viewer visible"></div>');
+        inputFn.dispatchEvent(createKeyboardEvent('Enter'));
+        inputFn.dispatchEvent(createKeyboardEvent('m', { ctrlKey: true }));
+        expect(app.handleSendMessage).not.toHaveBeenCalled();
+        expect(app.handleModelChange).not.toHaveBeenCalled();
+    });
+
+    it('ignores a held Escape or model shortcut and preserves subsequent Tab focus', () => {
+        const { app, inputFn, sendBtn } = bindHarness({ isGenerating: true });
+        inputFn.focus();
+        inputFn.dispatchEvent(createKeyboardEvent('Escape', { repeat: true }));
+        inputFn.dispatchEvent(createKeyboardEvent('m', { ctrlKey: true }));
+        inputFn.dispatchEvent(createKeyboardEvent('m', { ctrlKey: true, repeat: true }));
+        inputFn.dispatchEvent(createKeyboardEvent('m', { ctrlKey: true, altKey: true }));
+        sendBtn.focus();
+        vi.advanceTimersByTime(60);
+        expect(app.handleCancel).not.toHaveBeenCalled();
+        expect(app.handleModelChange).toHaveBeenCalledExactlyOnceWith('b');
+        expect(document.activeElement).toBe(sendBtn);
+    });
+
+    it('matches Mac Option letters once without consuming shifted or composed input', () => {
+        const { inputFn } = bindHarness();
+        document.body.insertAdjacentHTML('beforeend', '<button id="web-thinking-toggle"></button>');
+        const toggle = vi.fn();
+        document.getElementById('web-thinking-toggle').addEventListener('click', toggle);
+        for (const options of [{}, { repeat: true }, { shiftKey: true }, { isComposing: true }]) {
+            inputFn.dispatchEvent(
+                createKeyboardEvent('†', { altKey: true, code: 'KeyT', ...options })
+            );
+        }
+        expect(toggle).toHaveBeenCalledTimes(1);
+    });
+
     it('routes printable keys from non-editable targets into the chat input', () => {
         const { inputFn } = bindHarness();
         const inputSpy = vi.fn();
@@ -209,6 +279,15 @@ describe('input events', () => {
         expect(app.handleSendMessage).toHaveBeenCalledTimes(1);
     });
 
+    it('does not submit an auto-repeating Enter after changing focus', () => {
+        const { app, inputFn } = bindHarness();
+        inputFn.value = 'unsent question';
+        const keyEvent = createKeyboardEvent('Enter', { repeat: true });
+        inputFn.dispatchEvent(keyEvent);
+        expect(keyEvent.defaultPrevented).toBe(true);
+        expect(app.handleSendMessage).not.toHaveBeenCalled();
+    });
+
     it('cancels generation with Escape from the chat input', () => {
         const { app, inputFn } = bindHarness({ isGenerating: true });
         inputFn.focus();
@@ -253,7 +332,7 @@ describe('input events', () => {
         expect(app.handleSendMessage).not.toHaveBeenCalled();
     });
 
-    it('force-sends after cancel when generation is stuck and draft has text', () => {
+    it('never sends a pending draft while stopping a quiet generation', () => {
         const { app, sendBtn, inputFn } = bindHarness({ isGenerating: true });
         inputFn.value = 'retry me';
         app.prompt = {
@@ -261,7 +340,23 @@ describe('input events', () => {
         };
         sendBtn.click();
         expect(app.handleCancel).toHaveBeenCalledTimes(1);
-        expect(app.handleSendMessage).toHaveBeenCalledTimes(1);
+        expect(app.handleSendMessage).not.toHaveBeenCalled();
+        expect(inputFn.value).toBe('retry me');
+    });
+
+    it('skips disabled models in both directions without saving a fallback', () => {
+        const { app, inputFn, modelSelect } = bindHarness();
+        inputFn.focus();
+        modelSelect.options[1].disabled = true;
+        const cycle = (shiftKey) =>
+            inputFn.dispatchEvent(createKeyboardEvent('m', { ctrlKey: true, shiftKey }));
+        cycle(false);
+        expect(modelSelect.value).toBe('c');
+        cycle(true);
+        expect(modelSelect.value).toBe('a');
+        modelSelect.options[2].disabled = true;
+        cycle(false);
+        expect(app.handleModelChange).toHaveBeenCalledTimes(2);
     });
 
     it('cycles models with Ctrl+M from the prompt, while keeping Tab free for focus navigation', () => {

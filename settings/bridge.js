@@ -4,7 +4,6 @@ import {
     DEFAULT_SIDE_PANEL_SCOPE,
     normalizeShortcutDefaults,
 } from '../shared/config/constants.js';
-import { getRuntimeLastError } from '../shared/logging/runtime_error.js';
 import { createConnectionSettingsPayload } from '../shared/settings/connection.js';
 import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../shared/settings/selection_tools.js';
 import { createSettingsStorageUpdate } from '../shared/settings/save_normalize.js';
@@ -13,28 +12,15 @@ import {
     SETTINGS_STORAGE_KEYS,
     buildDataExportFilename,
     buildHistoryExportPayload,
-    buildHistoryImportStorageUpdate,
     buildSettingsExportPayload,
-    buildSettingsImportStorageUpdate,
 } from '../shared/data_management/index.js';
+import { saveSettingsForm } from '../sidepanel/core/bridge_storage.js';
 import { downloadText } from '../sidepanel/core/downloads.js';
-
-function getLocalStorageData(keys) {
-    return new Promise((resolve, reject) => {
-        try {
-            chrome.storage.local.get(keys, (result) => {
-                const readError = getRuntimeLastError();
-                if (readError) {
-                    reject(readError);
-                    return;
-                }
-                resolve(result || {});
-            });
-        } catch (error) {
-            reject(error);
-        }
-    });
-}
+import {
+    getLocalStorageData,
+    writeHistoryImport,
+    writeSettingsImport,
+} from '../sidepanel/core/data_import.js';
 
 function setLocalStorageData(storageUpdate) {
     try {
@@ -45,33 +31,6 @@ function setLocalStorageData(storageUpdate) {
     } catch (error) {
         console.warn('Unable to save standalone settings:', error);
     }
-}
-
-function setLocalStorageDataAsync(storageUpdate) {
-    return new Promise((resolve, reject) => {
-        let settled = false;
-        const complete = () => {
-            if (settled) return;
-            settled = true;
-            const writeError = getRuntimeLastError();
-            if (writeError) {
-                reject(writeError);
-                return;
-            }
-            resolve();
-        };
-
-        try {
-            const writeResult = chrome.storage.local.set(storageUpdate, complete);
-            if (writeResult && typeof writeResult.then === 'function') {
-                writeResult.then(complete).catch(reject);
-            } else if (chrome.storage.local.set.length < 2) {
-                queueMicrotask(complete);
-            }
-        } catch (error) {
-            reject(error);
-        }
-    });
 }
 
 export class StandaloneSettingsBridge {
@@ -144,6 +103,7 @@ export class StandaloneSettingsBridge {
         }
 
         const { action, payload } = event.data || {};
+        if (action === 'SAVE_SETTINGS_FORM') return saveSettingsForm(payload);
         const update = createSettingsStorageUpdate(action, payload);
         if (update) {
             if (action === 'SAVE_THEME') localStorage.setItem('geminiTheme', update.geminiTheme);
@@ -203,13 +163,7 @@ export class StandaloneSettingsBridge {
 
     async importHistoryData(payload) {
         try {
-            const currentStorageData = await getLocalStorageData([
-                'geminiSessions',
-                'geminiGroups',
-                'geminiDeletedSessionIds',
-            ]);
-            const storageUpdate = buildHistoryImportStorageUpdate(payload, currentStorageData);
-            await setLocalStorageDataAsync(storageUpdate);
+            await writeHistoryImport(payload);
             window.postMessage(
                 {
                     action: 'DATA_IMPORT_RESULT',
@@ -224,8 +178,7 @@ export class StandaloneSettingsBridge {
 
     async importSettingsData(payload) {
         try {
-            const storageUpdate = buildSettingsImportStorageUpdate(payload);
-            await setLocalStorageDataAsync(storageUpdate);
+            await writeSettingsImport(payload);
             await this.restoreInitialState();
             window.postMessage(
                 {

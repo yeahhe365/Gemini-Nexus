@@ -3,7 +3,10 @@ import {
     DEFAULT_CONTEXT_RECENT_TURNS,
     DEFAULT_SIDE_PANEL_SCOPE,
 } from '../../../../shared/config/constants.js';
-import { normalizeCustomSelectionTools } from '../../../../shared/settings/selection_tools.js';
+import {
+    MAX_CUSTOM_SELECTION_TOOLS,
+    normalizeCustomSelectionTools,
+} from '../../../../shared/settings/selection_tools.js';
 import { createPrefixedId } from '../../../../shared/utils/index.js';
 import { t } from '../../../core/i18n.js';
 import { DOM_IDS, CONFIG_LIMITS } from '../constants.js';
@@ -13,10 +16,17 @@ function createCustomSelectionToolId() {
     return createPrefixedId('custom_tool');
 }
 
+function bindRadioGroup(radios, onChange) {
+    for (const radio of radios) {
+        radio.addEventListener('change', () => {
+            if (radio.checked) onChange(radio.value);
+        });
+    }
+}
+
 export class GeneralSection {
     constructor(callbacks) {
         this.callbacks = callbacks || {};
-        this.elements = {};
         this.queryElements();
         this.bindEvents();
     }
@@ -44,86 +54,62 @@ export class GeneralSection {
         const {
             textSelectionToggle,
             imageToolsToggle,
+            imageToolsBlacklistInput,
             generatedImageWatermarkToggle,
-            customSelectionToolAdd,
-            customSelectionToolsList,
             sidebarRadios,
             sidePanelScopeRadios,
             contextRecentTurnsInput,
         } = this.elements;
 
-        if (textSelectionToggle) {
-            textSelectionToggle.addEventListener('change', (event) =>
-                this.fire('onTextSelectionChange', event.target.checked)
-            );
-        }
-        if (imageToolsToggle) {
-            imageToolsToggle.addEventListener('change', (event) =>
-                this.fire('onImageToolsChange', event.target.checked)
-            );
-        }
-        if (this.elements.imageToolsBlacklistInput) {
-            this.elements.imageToolsBlacklistInput.addEventListener('input', (event) => {
-                this.fire('onImageToolsBlacklistChange', event.target.value);
+        textSelectionToggle?.addEventListener('change', (event) =>
+            this.callbacks.onTextSelectionChange?.(event.target.checked)
+        );
+        imageToolsToggle?.addEventListener('change', (event) =>
+            this.callbacks.onImageToolsChange?.(event.target.checked)
+        );
+        imageToolsBlacklistInput?.addEventListener('input', (event) =>
+            this.callbacks.onImageToolsBlacklistChange?.(event.target.value)
+        );
+        generatedImageWatermarkToggle?.addEventListener('change', (event) =>
+            this.callbacks.onGeneratedImageWatermarkRemovalChange?.(event.target.checked)
+        );
+        this.bindToolActions();
+        bindRadioGroup(sidebarRadios, (value) => this.callbacks.onSidebarBehaviorChange?.(value));
+        bindRadioGroup(sidePanelScopeRadios, (value) =>
+            this.callbacks.onSidePanelScopeChange?.(value)
+        );
+        contextRecentTurnsInput?.addEventListener('input', (event) => {
+            const parsedValue = Number.parseInt(event.target.value, 10);
+            if (!Number.isFinite(parsedValue)) return;
+            if (parsedValue < CONFIG_LIMITS.RECENT_TURNS.MIN) {
+                event.target.value = CONFIG_LIMITS.RECENT_TURNS.MIN;
+            } else if (parsedValue > CONFIG_LIMITS.RECENT_TURNS.MAX) {
+                event.target.value = CONFIG_LIMITS.RECENT_TURNS.MAX;
+            }
+        });
+    }
+
+    bindToolActions() {
+        const { customSelectionToolAdd, customSelectionToolsList } = this.elements;
+        customSelectionToolAdd?.addEventListener('click', () => {
+            const name = this.addCustomSelectionToolRow({
+                id: createCustomSelectionToolId(),
+                name: '',
+                prompt: '',
+                enabled: true,
             });
-        }
-        if (generatedImageWatermarkToggle) {
-            generatedImageWatermarkToggle.addEventListener('change', (event) =>
-                this.fire('onGeneratedImageWatermarkRemovalChange', event.target.checked)
-            );
-        }
-        if (customSelectionToolAdd) {
-            customSelectionToolAdd.addEventListener('click', () => {
-                this.addCustomSelectionToolRow({
-                    id: createCustomSelectionToolId(),
-                    name: '',
-                    prompt: '',
-                    enabled: true,
-                });
-            });
-        }
-        if (customSelectionToolsList) {
-            // Event delegation for tool removal button clicks
-            customSelectionToolsList.addEventListener('click', (event) => {
-                const removeButton = event.target.closest('.custom-selection-tool-remove');
-                if (removeButton) {
-                    const row = removeButton.closest('.custom-selection-tool-row');
-                    if (row) {
-                        row.remove();
-                    }
-                }
-            });
-        }
-        if (sidebarRadios) {
-            sidebarRadios.forEach((radio) => {
-                radio.addEventListener('change', (event) => {
-                    if (event.target.checked) {
-                        this.fire('onSidebarBehaviorChange', event.target.value);
-                    }
-                });
-            });
-        }
-        if (sidePanelScopeRadios) {
-            sidePanelScopeRadios.forEach((radio) => {
-                radio.addEventListener('change', (event) => {
-                    if (event.target.checked) {
-                        this.fire('onSidePanelScopeChange', event.target.value);
-                    }
-                });
-            });
-        }
-        if (contextRecentTurnsInput) {
-            contextRecentTurnsInput.addEventListener('input', (event) => {
-                const parsedValue = Number.parseInt(event.target.value, 10);
-                if (Number.isFinite(parsedValue)) {
-                    if (parsedValue < CONFIG_LIMITS.RECENT_TURNS.MIN) {
-                        event.target.value = CONFIG_LIMITS.RECENT_TURNS.MIN;
-                    } else if (parsedValue > CONFIG_LIMITS.RECENT_TURNS.MAX) {
-                        event.target.value = CONFIG_LIMITS.RECENT_TURNS.MAX;
-                    }
-                }
-            });
-        }
+            this.updateToolLimit();
+            name?.focus();
+        });
+        customSelectionToolsList?.addEventListener('click', (event) => {
+            const removeButton = event.target.closest('.custom-selection-tool-remove');
+            const row = removeButton?.closest('.custom-selection-tool-row');
+            if (!row) return;
+            const nextName = row.nextElementSibling?.querySelector('.custom-selection-tool-name');
+            row.remove();
+            this.updateToolLimit();
+            (nextName || customSelectionToolAdd)?.focus();
+        });
     }
 
     setToggles(textSelection, imageTools, generatedImageWatermarkRemoval, imageToolsBlacklist) {
@@ -146,12 +132,23 @@ export class GeneralSection {
     }
 
     setCustomSelectionTools(tools) {
-        if (!this.elements.customSelectionToolsList) return;
+        this.renderCustomSelectionTools(normalizeCustomSelectionTools(tools));
+    }
 
-        this.elements.customSelectionToolsList.replaceChildren();
-        normalizeCustomSelectionTools(tools).forEach((tool) => {
-            this.addCustomSelectionToolRow(tool);
-        });
+    renderCustomSelectionTools(tools) {
+        const { customSelectionToolsList } = this.elements;
+        if (!customSelectionToolsList) return;
+        customSelectionToolsList.replaceChildren();
+        for (const tool of tools) this.addCustomSelectionToolRow(tool);
+        this.updateToolLimit();
+    }
+
+    updateToolLimit() {
+        const { customSelectionToolsList, customSelectionToolAdd } = this.elements;
+        if (customSelectionToolAdd && customSelectionToolsList) {
+            customSelectionToolAdd.disabled =
+                customSelectionToolsList.childElementCount >= MAX_CUSTOM_SELECTION_TOOLS;
+        }
     }
 
     addCustomSelectionToolRow(tool) {
@@ -168,6 +165,8 @@ export class GeneralSection {
         enabled.type = 'checkbox';
         enabled.className = 'custom-selection-tool-enabled';
         enabled.checked = tool.enabled !== false;
+        enabled.dataset.i18nTitle = 'enabled';
+        enabled.setAttribute('aria-label', t('enabled'));
         enabledLabel.appendChild(enabled);
 
         const fields = document.createElement('div');
@@ -176,13 +175,15 @@ export class GeneralSection {
         const name = document.createElement('input');
         name.type = 'text';
         name.className = 'settings-input settings-full-input custom-selection-tool-name';
-        name.placeholder = t('customSelectionToolNamePlaceholder');
+        name.dataset.i18nPlaceholder = 'customSelectionToolNamePlaceholder';
+        name.placeholder = t(name.dataset.i18nPlaceholder);
         name.value = tool.name || '';
 
         const prompt = document.createElement('textarea');
         prompt.className =
             'settings-input settings-full-input settings-monospace-textarea custom-selection-tool-prompt';
-        prompt.placeholder = t('customSelectionToolPromptPlaceholder');
+        prompt.dataset.i18nPlaceholder = 'customSelectionToolPromptPlaceholder';
+        prompt.placeholder = t(prompt.dataset.i18nPlaceholder);
         prompt.value = tool.prompt || '';
 
         fields.appendChild(name);
@@ -191,12 +192,14 @@ export class GeneralSection {
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'btn-secondary settings-secondary-action custom-selection-tool-remove';
-        remove.textContent = t('customSelectionToolRemove');
+        remove.dataset.i18n = 'customSelectionToolRemove';
+        remove.textContent = t(remove.dataset.i18n);
 
         row.appendChild(enabledLabel);
         row.appendChild(fields);
         row.appendChild(remove);
         list.appendChild(row);
+        return name;
     }
 
     setAccountIndices(value) {
@@ -288,9 +291,5 @@ export class GeneralSection {
             prompt: row.querySelector('.custom-selection-tool-prompt')?.value || '',
             enabled: row.querySelector('.custom-selection-tool-enabled')?.checked !== false,
         }));
-    }
-
-    fire(event, data) {
-        if (this.callbacks[event]) this.callbacks[event](data);
     }
 }

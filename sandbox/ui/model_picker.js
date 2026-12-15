@@ -1,3 +1,4 @@
+import { createWebModelLockUpdater } from '../../shared/models/web_models.js';
 import { TemplateIcons } from './templates/icons.js';
 import { t } from '../core/i18n.js';
 import { filterModelCatalog, modelProviderName, webModelHint } from './model_catalog.js';
@@ -49,11 +50,20 @@ function textSpan(className, text) {
     return el;
 }
 
+function lockIcon() {
+    const lock = document.createElement('span');
+    lock.className = 'model-picker-lock';
+    lock.setAttribute('aria-hidden', 'true');
+    lock.innerHTML = TemplateIcons.LOCK_CLOSED;
+    return lock;
+}
+
 function buildOptionRow(controller, entry, index) {
     const { select, activeIndex } = controller;
     const { provider, value, label, nativeIndex } = entry;
     const selected = nativeIndex === select.selectedIndex;
-    const review = nativeIndex == null;
+    const locked = controller.isLocked(entry);
+    const review = nativeIndex == null && !locked;
     const row = document.createElement('button');
     row.type = 'button';
     row.tabIndex = -1;
@@ -67,13 +77,17 @@ function buildOptionRow(controller, entry, index) {
     row.setAttribute('aria-setsize', String(controller.rows.length));
     row.dataset.modelIndex = String(index);
     row.dataset.provider = provider;
+    if (locked) {
+        row.disabled = true;
+        row.setAttribute('aria-disabled', 'true');
+        row.title = t('webModelUnavailable');
+    }
 
     const copy = document.createElement('span');
     copy.className = 'model-picker-option-copy';
-    const heading = textSpan('model-picker-option-name', label);
-    copy.append(heading);
+    copy.append(textSpan('model-picker-option-name', label));
     const web = provider === 'web';
-    const hint = web && webModelHint(value);
+    const hint = locked ? t('webModelUnavailable') : web && webModelHint(value);
     if (hint) {
         copy.append(textSpan('model-picker-web-hint', hint));
     } else if (!web && value !== label) {
@@ -86,7 +100,8 @@ function buildOptionRow(controller, entry, index) {
         const source = textSpan('model-picker-source', modelProviderName(provider));
         row.append(source);
     }
-    if (selected || review) {
+    if (locked) row.append(lockIcon());
+    else if (selected || review) {
         const glyph = document.createElement('span');
         glyph.className = selected ? 'model-picker-check' : 'model-picker-review';
         glyph.innerHTML = selected ? TemplateIcons.CHECK : TemplateIcons.CHEVRON_DOWN;
@@ -107,6 +122,11 @@ class ModelPicker {
         this.isOpen = false;
         this.activeIndex = -1;
         this.catalog = [];
+        this.lockedWebModels = [];
+        this.updateWebModelLocks = createWebModelLockUpdater((values) => {
+            this.lockedWebModels = values;
+            this.sync({ keepPosition: true });
+        });
         this.all = false;
         this.bindEvents();
     }
@@ -117,25 +137,42 @@ class ModelPicker {
         if (this.isOpen) this.refresh();
     }
 
-    sync() {
+    isLocked({ provider, value }) {
+        return provider === 'web' && this.lockedWebModels.includes(value);
+    }
+
+    sync({ keepPosition = false } = {}) {
         const { select } = this;
         if (select.selectedIndex < 0 && select.options.length) select.selectedIndex = 0;
         const current = select.options[select.selectedIndex];
         const provider = select.dataset.provider;
+        if (provider === 'web') {
+            for (const option of select.options) {
+                option.disabled = this.lockedWebModels.includes(option.value);
+            }
+        }
+        const locked = provider === 'web' && current?.disabled;
+        const tooltip = locked ? t('webModelUnavailable') : t('modelSelectTooltip');
+        this.trigger.title = tooltip;
         if (this.family)
             this.family.hidden = provider !== 'web' && !/^Gemini\s+/i.test(current?.text || '');
         this.current.textContent = abbreviateModelName(current?.text);
+        if (locked) this.current.prepend(lockIcon());
         this.trigger.disabled = select.disabled || !current;
         if (this.brand) {
             this.brand.replaceChildren(modelIcon(provider, current?.value));
             this.trigger.setAttribute(
                 'aria-label',
-                `${modelProviderName(provider)} · ${current?.text || ''} · ${t('modelSelectTooltip')}`
+                `${modelProviderName(provider)} · ${current?.text || ''} · ${tooltip}`
             );
         }
         // Avoid rendering large API catalogs on each resize or restore while closed.
         if (!this.isOpen && this.search) return;
-        this.refresh();
+        if (keepPosition && this.rows) {
+            const { scrollTop } = this.listbox;
+            this.renderPage();
+            this.listbox.scrollTop = scrollTop;
+        } else this.refresh();
     }
 
     refresh() {
@@ -244,7 +281,7 @@ class ModelPicker {
 
     choose(index) {
         const entry = this.rows[index];
-        if (!entry) return;
+        if (!entry || this.isLocked(entry)) return;
         this.setOpen(false);
         this.trigger.focus({ preventScroll: true });
         if (entry.nativeIndex == null) {
@@ -359,6 +396,11 @@ export function initModelPicker(select) {
     }
     controller.sync();
     return controller;
+}
+
+export function updateWebModelLocks(select, locks) {
+    const controller = pickerControllers.get(select) || initModelPicker(select);
+    controller?.updateWebModelLocks(locks);
 }
 
 export function syncModelPicker(select) {

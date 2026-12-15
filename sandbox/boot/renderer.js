@@ -1,3 +1,4 @@
+import { renderMessageMath } from '../render/math_placeholders.js';
 import { ensureMarkdownDependencies } from './loader.js';
 import { transformMarkdown } from '../render/pipeline.js';
 import { createPrefixedId, getHighResImageUrl } from '../../shared/utils/index.js';
@@ -45,27 +46,11 @@ export function initRendererMode() {
 
                 let html = transformMarkdown(text);
 
-                if (typeof katex !== 'undefined') {
-                    html = html.replace(/\$\$([\s\S]+?)\$\$/g, (match, content) => {
-                        try {
-                            return katex.renderToString(content, {
-                                displayMode: true,
-                                throwOnError: false,
-                            });
-                        } catch {
-                            return match;
-                        }
-                    });
-                    html = html.replace(/(?<!\$)\$(?!\$)([^$\n]+?)(?<!\$)\$/g, (match, content) => {
-                        try {
-                            return katex.renderToString(content, {
-                                displayMode: false,
-                                throwOnError: false,
-                            });
-                        } catch {
-                            return match;
-                        }
-                    });
+                if (/[$\\&]/.test(html)) {
+                    const template = document.createElement('template');
+                    template.innerHTML = html;
+                    renderMessageMath(template.content);
+                    html = template.innerHTML;
                 }
 
                 const fetchTasks = [];

@@ -29,7 +29,7 @@ describe('project structure', () => {
         const capabilityModules = [
             'shared/attachments/index.js',
             'shared/config/constants.js',
-            'shared/dom/crop_image.js',
+            'shared/dom/crop_global.js',
             'shared/logging/debug.js',
             'shared/mcp/transport.js',
             'shared/media/watermark_remover.js',
@@ -211,19 +211,17 @@ describe('project structure', () => {
         }
     });
 
-    it('names shared DOM crop entry points by their runtime shape', async () => {
+    it('keeps a single content-script image crop implementation', async () => {
         await expect(exists('shared/dom/crop_global.js')).resolves.toBe(true);
-        await expect(exists('shared/dom/crop_image.js')).resolves.toBe(true);
+        await expect(exists('shared/dom/crop_image.js')).resolves.toBe(false);
         await expect(exists('shared/dom/crop_core.js')).resolves.toBe(false);
         await expect(exists('shared/dom/crop_utils.js')).resolves.toBe(false);
 
         const manifest = await readJson('manifest.json');
         const listedFiles = manifest.content_scripts.flatMap((entry) => entry.js ?? []);
-        const cropModule = await readProjectFile('shared/dom/crop_image.js');
 
         expect(listedFiles).toContain('shared/dom/crop_global.js');
         expect(listedFiles).not.toContain('shared/dom/crop_core.js');
-        expect(cropModule).toContain("import './crop_global.js'");
     });
 
     it('keeps session prompt helpers named by responsibility', async () => {

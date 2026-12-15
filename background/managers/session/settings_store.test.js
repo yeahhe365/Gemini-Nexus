@@ -107,6 +107,17 @@ describe('getConnectionSettings', () => {
         );
     });
 
+    it('reads the current Web account for each request after account settings change', async () => {
+        storedSettings = { geminiAccountIndices: '2,3', geminiAccountPointer: 1 };
+        expect((await getConnectionSettings()).webAccountIndex).toBe('3');
+        expect(chrome.storage.local.get).toHaveBeenCalledWith(
+            expect.arrayContaining(['geminiAccountIndices', 'geminiAccountPointer'])
+        );
+        storedSettings.geminiAccountIndices = '7';
+        expect((await getConnectionSettings()).webAccountIndex).toBe('7');
+        expect(chrome.storage.local.set).not.toHaveBeenCalled();
+    });
+
     it('restores the Gemini Web temporary chat switch', async () => {
         storedSettings = {
             geminiProvider: 'web',
@@ -175,6 +186,7 @@ describe('getConnectionSettings', () => {
         const settings = await getConnectionSettings();
 
         expect(settings.provider).toBe('web');
+        expect(settings.webAccountIndex).toBeUndefined();
         expect(settings.openaiBaseUrl).toBe('');
         expect(settings.openaiApiKey).toBe('');
         expect(settings.openaiModel).toBe('');

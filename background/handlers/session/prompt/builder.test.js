@@ -52,6 +52,20 @@ describe('browser prompt state', () => {
             expect(continuationSystemInstruction).toContain(text);
         expect(mcp.buildToolsPreamble).toHaveBeenCalledTimes(1);
     });
+    it('reads a non-control prompt from the requesting panel even with another target locked', async () => {
+        const get = vi.fn(async (id) => ({ id, url: 'https://example.test/' }));
+        const sendMessage = vi.fn(async (id) => ({ content: `tab ${id}` }));
+        vi.stubGlobal('chrome', { tabs: { get, sendMessage } });
+        const manager = { getTargetTabId: () => 17 };
+        const { systemInstruction } = await new PromptBuilder(manager, null).build({
+            includePageContext: true,
+            sidePanelTabId: 42,
+        });
+        expect(get).toHaveBeenCalledExactlyOnceWith(42);
+        expect(systemInstruction).toContain('tab 42');
+        expect(systemInstruction).not.toContain('tab 17');
+    });
+
     it('never substitutes the active tab when the target disappears', async () => {
         const query = vi.fn();
         vi.stubGlobal('chrome', {

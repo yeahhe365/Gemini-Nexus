@@ -10,21 +10,37 @@
             chrome.runtime.onMessage.addListener(this.handleStreamMessage);
         }
 
+        destroy() {
+            chrome.runtime.onMessage.removeListener(this.handleStreamMessage);
+        }
+
         handleStreamMessage(request) {
-            // The toolbar only consumes its own quick-ask stream. Sidepanel
-            // streams are broadcast via chrome.runtime.sendMessage too; reject
-            // them explicitly (a missing source used to fall through here and
-            // leak sidepanel tokens into an open toolbar ask window).
-            if (request.source && request.source !== 'toolbar') return false;
+            // A previous run's last tab message can arrive after Stop or a new ask.
+            if (
+                request.source !== 'toolbar' ||
+                !request.requestId ||
+                request.requestId !== this.ui.activeRequestId
+            )
+                return false;
+
+            if (request.action === 'GEMINI_WEB_PROGRESS') {
+                if (this.ui.isWindowVisible()) {
+                    this.ui.showWebProgress(request.stage);
+                }
+                return false;
+            }
 
             if (request.action === 'GEMINI_STREAM_UPDATE') {
-                if (this.ui.isVisible()) {
+                if (this.ui.isWindowVisible()) {
                     this.ui.showResult(request.text, null, true);
                 }
             }
 
             if (request.action === 'GEMINI_STREAM_DONE') {
                 const result = request.result;
+                if (result?.status === 'error' && result.webSent === true) {
+                    this.ui.setRetryBlocked(true);
+                }
 
                 if (request.sessionId) {
                     if (this.callbacks.onSessionId) {
@@ -32,7 +48,7 @@
                     }
                 }
 
-                if (this.ui.isVisible()) {
+                if (this.ui.isWindowVisible()) {
                     if (result && result.status === 'success') {
                         this.ui.showResult(result.text, null, false, result.images);
                     } else if (result && result.status === 'error') {

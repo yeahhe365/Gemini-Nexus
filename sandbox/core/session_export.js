@@ -1,3 +1,5 @@
+import { getDataUrlMime, normalizeMessageImages } from '../../shared/attachments/index.js';
+
 const EXPORT_TYPE = 'GeminiNexus-Chat';
 
 function cloneJsonSafe(value) {
@@ -44,9 +46,9 @@ function formatAttachmentList(message) {
         });
     }
 
-    const images = Array.isArray(message?.image) ? message.image : [];
+    const images = normalizeMessageImages(message?.image);
     return images.map((image, index) => {
-        const mime = typeof image === 'string' ? image.match(/^data:([^;]+);/)?.[1] : '';
+        const mime = getDataUrlMime(image);
         const type = mime ? ` (${mime})` : '';
         return `- image-${index + 1}${type}`;
     });
@@ -65,7 +67,7 @@ function formatSources(message) {
     const sources = Array.isArray(message?.sources) ? message.sources : [];
     return sources.map((source, index) => {
         const title = source?.title || source?.name || `source-${index + 1}`;
-        return source?.url ? `- ${title}: ${source.url}` : `- ${title}`;
+        return source?.url && title !== source.url ? `- ${title}: ${source.url}` : `- ${title}`;
     });
 }
 
@@ -91,44 +93,28 @@ export function buildSessionTextExport(
     lines.push('='.repeat(messagesLabel.length));
 
     const messages = Array.isArray(session?.messages) ? session.messages : [];
-    messages.forEach((message, index) => {
+    let number = 0;
+    for (const message of messages) {
+        const text = typeof message?.text === 'string' ? message.text : '';
+        const thoughts = String(message?.thoughts || '').trim();
+        const sections = [
+            [attachmentsLabel, formatAttachmentList(message)],
+            [generatedImagesLabel, formatGeneratedImages(message)],
+            [sourcesLabel, formatSources(message)],
+            [thoughtsLabel, thoughts ? [thoughts] : []],
+        ].filter(([, entries]) => entries.length > 0);
+        // Protocol-only turns have no visible content, but remain in the JSON export.
+        const hasText = Boolean(text.trim());
+        if (!hasText && !sections.length) continue;
+
         const role = message?.role === 'user' ? userRole : assistantRole;
-        lines.push('');
-        lines.push(`[${index + 1}] ${role}`);
-        lines.push('-'.repeat(`[${index + 1}] ${role}`.length));
-
-        const text = typeof message?.text === 'string' ? message.text.trim() : '';
-        if (text) {
-            lines.push(text);
+        const heading = `[${++number}] ${role}`;
+        lines.push('', heading, '-'.repeat(heading.length));
+        if (hasText) lines.push(text);
+        for (const [label, entries] of sections) {
+            lines.push('', `${label}:`, ...entries);
         }
-
-        const attachments = formatAttachmentList(message);
-        if (attachments.length > 0) {
-            lines.push('');
-            lines.push(`${attachmentsLabel}:`);
-            lines.push(...attachments);
-        }
-
-        const generatedImages = formatGeneratedImages(message);
-        if (generatedImages.length > 0) {
-            lines.push('');
-            lines.push(`${generatedImagesLabel}:`);
-            lines.push(...generatedImages);
-        }
-
-        const sources = formatSources(message);
-        if (sources.length > 0) {
-            lines.push('');
-            lines.push(`${sourcesLabel}:`);
-            lines.push(...sources);
-        }
-
-        if (message?.thoughts) {
-            lines.push('');
-            lines.push(`${thoughtsLabel}:`);
-            lines.push(String(message.thoughts).trim());
-        }
-    });
+    }
 
     return `${lines.join('\n')}\n`;
 }

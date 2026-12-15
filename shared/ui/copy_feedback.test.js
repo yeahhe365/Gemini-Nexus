@@ -30,6 +30,23 @@ describe('GeminiCopyFeedback', () => {
         vi.useRealTimers();
     });
 
+    it('restarts the delay without losing the original button after a second click', () => {
+        vi.useFakeTimers();
+        try {
+            const button = document.createElement('button');
+            button.innerHTML = '<span>Copy</span>';
+            globalThis.GeminiCopyFeedback.showCopied(button, 'Copied');
+            vi.advanceTimersByTime(1000);
+            globalThis.GeminiCopyFeedback.showCopied(button, 'Copied again');
+            vi.advanceTimersByTime(1000);
+            expect(button.textContent).toBe('Copied again');
+            vi.advanceTimersByTime(1000);
+            expect(button.innerHTML).toBe('<span>Copy</span>');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('renders the copied label as text instead of HTML', () => {
         vi.useFakeTimers();
         const button = document.createElement('button');

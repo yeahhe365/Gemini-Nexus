@@ -1,3 +1,5 @@
+import { isImeEvent } from '../core/input_helpers.js';
+
 export class ViewerController {
     constructor() {
         this.state = this.createInitialState();
@@ -67,7 +69,13 @@ export class ViewerController {
         });
 
         document.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape' && this.viewer.classList.contains('visible')) {
+            if (
+                event.key === 'Escape' &&
+                this.viewer.classList.contains('visible') &&
+                !isImeEvent(event) &&
+                !event.defaultPrevented
+            ) {
+                event.preventDefault();
                 this.close();
             }
         });
@@ -75,6 +83,7 @@ export class ViewerController {
 
     open(src) {
         if (this.fullImage) {
+            clearTimeout(this.closeTimer);
             this.fullImage.src = src;
             this.viewer.classList.add('visible');
             this.resetTransform();
@@ -84,8 +93,10 @@ export class ViewerController {
     close() {
         if (this.viewer) {
             this.viewer.classList.remove('visible');
-            setTimeout(() => {
-                if (this.fullImage) this.fullImage.src = '';
+            this.endPan();
+            clearTimeout(this.closeTimer);
+            this.closeTimer = setTimeout(() => {
+                this.fullImage?.removeAttribute('src');
                 this.resetState();
             }, 200);
         }

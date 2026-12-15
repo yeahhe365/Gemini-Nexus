@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://gemini.google.com/app"}
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { attachVisibleGeminiImages, readVisibleGeminiImages } from './web_visible_media.js';
+import { attachVisibleGeminiImages } from './web_visible_media.js';
+import { prepareWebComposer, stageWebPrompt, submitWebPrompt } from './web_visible_composer.js';
 
 const sample = { base64: 'data:image/png;base64,AAEC', name: 'sample.png', type: 'image/png' };
 const attach = Function(`return (${attachVisibleGeminiImages.toString()})`)();
-const read = Function(`return (${readVisibleGeminiImages.toString()})`)();
 const thumbnail =
     '<uploader-file-preview><div data-test-id="image-preview"></div></uploader-file-preview>';
 
-beforeEach(() => {
+beforeEach(async () => {
     vi.useFakeTimers();
     vi.stubGlobal(
         'DataTransfer',
@@ -28,11 +28,24 @@ beforeEach(() => {
         }
     );
     history.replaceState({}, '', '/app');
-    document.body.innerHTML =
-        '<input-area-v2><div role="textbox" contenteditable="true"></div><button aria-label="Send message"></button></input-area-v2>';
+    document.body.innerHTML = `<input-area-v2>
+        <div role="textbox" contenteditable="true"><p>&nbsp;</p></div>
+        <button aria-label="Send message"></button>
+        <button class="input-area-switch">Auto</button>
+        </input-area-v2><button role="menuitemradio" aria-checked="true" hidden>Auto</button>`;
+    const row = document.querySelector('[role=menuitemradio]');
+    document.querySelector('.input-area-switch').onclick = () => {
+        row.hidden = false;
+    };
+    row.onkeydown = () => {
+        row.hidden = true;
+    };
+    expect(await prepareWebComposer({ model: 'auto', accountIndex: '0' })).toBe('ready');
+    expect(stageWebPrompt('')).toBe('staged');
 });
 
 afterEach(() => {
+    delete globalThis.geminiNexusComposer;
     vi.useRealTimers();
     vi.unstubAllGlobals();
     document.body.replaceChildren();
@@ -40,7 +53,7 @@ afterEach(() => {
 
 describe('visible Gemini attachment paste', () => {
     it('pastes just the supplied files once and waits for visible upload progress to finish', async () => {
-        history.replaceState({}, '', '/u/1/app?hl=en');
+        history.replaceState({}, '', '/u/0/app?hl=en');
         const composer = document.querySelector('input-area-v2');
         const send = composer.querySelector('button');
         const handle = vi.fn((event) => {
@@ -70,6 +83,32 @@ describe('visible Gemini attachment paste', () => {
         await vi.advanceTimersByTimeAsync(900);
         await pending;
         expect(result).toHaveBeenCalledWith(true);
+        expect(submitWebPrompt()).toBe('sent');
+    });
+    it('does not paste if a draft appears on focus or the account changes', async () => {
+        const editor = document.querySelector('[role=textbox]');
+        const paste = vi.fn();
+        editor.onpaste = paste;
+        history.replaceState({}, '', '/u/1/app');
+        expect(await attach([sample])).toBe(false);
+        history.replaceState({}, '', '/app');
+        editor.onfocus = () => {
+            editor.textContent = 'restored';
+        };
+        expect(await attach([sample])).toBe(false);
+        expect(editor.textContent).toBe('restored');
+        expect(paste).not.toHaveBeenCalled();
+    });
+    it('does not send when a previously verified upload is replaced', async () => {
+        const composer = document.querySelector('input-area-v2');
+        composer.addEventListener('paste', () =>
+            composer.insertAdjacentHTML('beforeend', thumbnail)
+        );
+        const pending = attach([sample]);
+        await vi.advanceTimersByTimeAsync(850);
+        expect(await pending).toBe(true);
+        composer.querySelector('uploader-file-preview').outerHTML = thumbnail;
+        expect(submitWebPrompt()).toBe('attachment');
     });
     it.each([
         [],
@@ -114,41 +153,5 @@ describe('visible Gemini attachment paste', () => {
         const pending = attach([sample, sample]);
         await vi.advanceTimersByTimeAsync(31000);
         expect(await pending).toBe(false);
-    });
-});
-
-describe('visible generated images', () => {
-    const base = 'https://lh3.googleusercontent.com/';
-    const thumb = (source) => `<img src="${source}">`;
-    it('ignores history, collapsed replies, controls and uploaded thumbnails', () => {
-        document.body.innerHTML = `<model-response>${thumb(base + 'gg-dl/old')}</model-response><user-query>new</user-query>`;
-        expect(read()).toEqual([]);
-        document.body.insertAdjacentHTML(
-            'beforeend',
-            `<model-response>
-          ${thumb(base + 'avatar')}
-          <generated-image>${thumb(base + 'output')}${thumb(base + 'output')}<div class="generated-image-controls">${thumb(base + 'controls')}</div></generated-image>
-          <div class="avatar">${thumb(base + 'gg-dl/avatar')}</div>
-          <uploader-file-preview>${thumb(base + 'gg-dl/input')}</uploader-file-preview>
-          <div style="display:none">${thumb(base + 'gg-dl/hidden')}</div>
-          ${thumb(base + 'image_generation_content/photo')}
-        </model-response><model-response hidden>${thumb(base + 'gg-dl/ignored')}</model-response>`
-        );
-        expect(read()).toEqual([base + 'output', base + 'image_generation_content/photo']);
-    });
-    it('only accepts secure Google user content destinations', () => {
-        const sources = [
-            'http://lh3.googleusercontent.com/gg-dl/demo',
-            'https://lh3.googleusercontent.com.evil.test/x',
-            'https://evilgoogleusercontent.com/x',
-            'https://name@lh3.googleusercontent.com/x',
-            'https://lh3.googleusercontent.com:8080/x',
-            'data:image/png;base64,AAEC',
-            'blob:https://gemini.google.com/example',
-            '/app/relative',
-            base + 'normal',
-        ];
-        document.body.innerHTML = `<model-response><div class="generated-image-container">${sources.map(thumb).join('')}</div></model-response>`;
-        expect(read()).toEqual([base + 'normal']);
     });
 });

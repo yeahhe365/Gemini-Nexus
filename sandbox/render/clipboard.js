@@ -25,15 +25,17 @@ export async function copyToClipboard(text) {
     textArea.className = 'clipboard-staging-input';
     document.body.appendChild(textArea);
 
-    textArea.focus();
-    textArea.select();
-
+    const previousFocus = document.activeElement;
     try {
+        textArea.focus({ preventScroll: true });
+        textArea.select();
         const successful = document.execCommand('copy');
         if (!successful) throw new Error('execCommand returned false');
     } catch (error) {
         throw new Error('Fallback copy failed: ' + error.message);
     } finally {
-        document.body.removeChild(textArea);
+        const restoreFocus = document.activeElement === textArea && previousFocus?.isConnected;
+        textArea.remove();
+        if (restoreFocus) previousFocus.focus({ preventScroll: true });
     }
 }

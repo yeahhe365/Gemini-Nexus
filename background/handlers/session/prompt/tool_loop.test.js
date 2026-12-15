@@ -267,7 +267,7 @@ describe('browser-control tool loop handling', () => {
         };
 
         const persistedHistoryText = await persistToolOutputMessages({
-            request: { sessionId: 'session-1' },
+            request: { sessionId: 'session-1', requestId: 'step' },
             result: {
                 text: 'I need a snapshot.',
                 thoughts: 'Thinking',
@@ -287,6 +287,7 @@ describe('browser-control tool loop handling', () => {
         expect(sendRuntimeMessage).toHaveBeenCalledWith(
             expect.objectContaining({
                 action: 'TOOL_OUTPUT_MESSAGE',
+                requestId: 'step',
                 sessionId: 'session-1',
                 toolName: 'take_snapshot',
                 text: 'Snapshot text',

@@ -1,53 +1,59 @@
-export class MathPlaceholderProtector {
-    constructor() {
-        this.blocks = [];
+import { escapeHtml } from '../../shared/utils/escape.js';
+
+// Tokenize formulas inside Markdown prose. Marked consumes code spans, fences and
+// link URLs separately, so their source reaches highlighting and copy unchanged.
+const DISPLAY_MATH = /^(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\$\$([\s\S]+?)\\\$\$)/;
+const INLINE_MATH = /^(?:\$([^$\n`]+?)(?<!\\)\$|\\\(([\s\S]+?)\\\)|\\\$([^$`]+?)\\\$)/;
+
+function mathToken(source, block = false) {
+    const display = DISPLAY_MATH.exec(source);
+    const match = display || (!block && INLINE_MATH.exec(source));
+    if (!match) return;
+    const [raw, ...groups] = match;
+    if (block && raw.length < source.length && source[raw.length] !== '\n') return;
+    // A dollar before the next price or formula is its opener. Keep the
+    // amount in a separate text node so KaTeX cannot pair the dollars again.
+    const amount = !display && /^\\?\$\d+(?:,\d{3})*(?:\.\d+)?/.exec(raw)?.[0];
+    if (
+        amount &&
+        /[a-z0-9(\\{+-]/i.test(source[raw.length] || '') &&
+        /^\s*(?:[，。；、,;:.：\p{Script=Han}]|[-–—~]\s*\\?\$$|(?:and|or|to|through)\b)/iu.test(
+            raw.slice(amount.length)
+        )
+    ) {
+        return { type: 'price', raw: amount, text: amount.replace('\\', '') };
     }
+    const delimiter = display ? '$$' : '$';
+    return { type: 'math', raw, text: delimiter + groups.find(Boolean) + delimiter };
+}
 
-    protect(text) {
-        this.blocks = [];
+export const MathPlaceholderProtector = {
+    block: [(source) => mathToken(source, true)],
+    inline: [(source) => mathToken(source)],
+    startBlock: [(source) => source.search(/(?<=\n)(?:\\?\$\$|\\\[)/)],
+    startInline: [(source) => source.search(/[$\\]/)],
+    renderers: {
+        math: ({ text }) => escapeHtml(text),
+        price: ({ text }) => '<span>' + escapeHtml(text) + '</span>',
+    },
+    childTokens: {},
+};
 
-        const protect = (regex, isDisplay) => {
-            text = text.replace(regex, (match, content) => {
-                const id = `@@MATH_BLOCK_${this.blocks.length}@@`;
-                this.blocks.push({ id, content, isDisplay });
-                return id;
-            });
-        };
-
-        // Gemini escaped double-dollar block math.
-        protect(/\\\$\$([\s\S]+?)\\\$\$/g, true);
-
-        // Standard block math: $$ ... $$
-        protect(/\$\$([\s\S]+?)\$\$/g, true);
-
-        // Bracketed block math: \[ ... \]
-        protect(/\\\[([\s\S]+?)\\\]/g, true);
-
-        // Gemini escaped inline math: \$ ... \$
-        protect(/\\\$([^$]+?)\\\$/g, false);
-
-        // Parenthesized inline math: \( ... \)
-        protect(/\\\(([\s\S]+?)\\\)/g, false);
-
-        // Standard LaTeX inline math: $ ... $
-        protect(/(?<!\\)\$([^$\n]+?)(?<!\\)\$/g, false);
-
-        return text;
-    }
-
-    restore(html) {
-        this.blocks.forEach(({ id, content, isDisplay }) => {
-            // Escape HTML chars inside latex to prevent browser parsing issues
-            const safeContent = content
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;');
-
-            // Use standard delimiters for KaTeX
-            const delim = isDisplay ? '$$' : '$';
-
-            html = html.replace(id, `${delim}${safeContent}${delim}`);
+export function renderMessageMath(element) {
+    if (typeof renderMathInElement !== 'function' || !/[$\\]/.test(element.textContent || ''))
+        return;
+    try {
+        renderMathInElement(element, {
+            delimiters: [
+                { left: '$$', right: '$$', display: true },
+                { left: '$', right: '$', display: false },
+                { left: '\\(', right: '\\)', display: false },
+                { left: '\\[', right: '\\]', display: true },
+            ],
+            throwOnError: false,
         });
-        return html;
+    } catch (error) {
+        // Keep the rendered message if KaTeX cannot enhance it.
+        console.error('[Gemini Nexus] Math rendering failed', error);
     }
 }

@@ -108,10 +108,9 @@ describe('project code hygiene', () => {
         const toolbarUi = await readProjectFile('content/toolbar/ui/toolbar_ui.js');
         const controller = await readProjectFile('content/toolbar/controller.js');
 
-        expect(toolbarUi).not.toContain('toolbarDragController');
-        // streamHandler stays local (init-only). selectionObserver is retained
-        // on `this` so destroy() can disconnect document-level listeners.
-        expect(controller).not.toMatch(/\bthis\.streamHandler\s*=/);
+        expect(toolbarUi).toMatch(/this\.toolbarDragController\?\.reset\?\.\(\)/);
+        // Both retained listeners must be disconnected on toolbar teardown.
+        expect(controller).toMatch(/\bthis\.streamHandler\.destroy\(\)/);
         expect(controller).toMatch(/\bthis\.selectionObserver\s*=/);
         expect(controller).toMatch(/selectionObserver\.disconnect/);
     });

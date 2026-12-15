@@ -213,13 +213,16 @@ export class ModelListEditor {
         refresh.addEventListener('click', () => this.refresh());
         for (const field of [baseUrl, apiKey]) {
             field.addEventListener('input', () => {
-                if (this.form !== form) return;
-                this.cancelRequest();
-                this.draft.remote.clear();
-                this.draft.error = null;
-                this.render();
+                if (this.form === form) this.clearRemote();
             });
         }
+    }
+
+    clearRemote() {
+        this.cancelRequest();
+        this.draft.remote.clear();
+        this.draft.error = null;
+        this.render();
     }
 
     edit(value, typing = false, keepRows = false) {
@@ -247,9 +250,9 @@ export class ModelListEditor {
         if (presets) presets.hidden = !this.missing().length;
         undo.hidden = !history.length;
         defaults.hidden = selected.size > 0 || !this.presets.size;
-        refresh.disabled = Boolean(this.requestId);
+        refresh.disabled = Boolean(this.pending);
         status.classList.toggle('is-error', Boolean(error));
-        status.textContent = this.requestId
+        status.textContent = this.pending
             ? t('modelListFetching')
             : error
               ? (errorMessages.get(error.code)?.() || t('modelListFailed')) + error.details
@@ -320,14 +323,19 @@ export class ModelListEditor {
 
     cancelRequest() {
         clearTimeout(this.timeout);
-        this.requestId = null;
+        this.pending = null;
     }
 
     refresh() {
         const { provider, form } = this;
-        if (this.requestId || !supportsModelList(provider)) return;
-        this.requestId = createPrefixedId('models');
-        const requestId = this.requestId;
+        if (!form || this.pending || !supportsModelList(provider)) return;
+        const requestId = createPrefixedId('models');
+        this.pending = {
+            provider,
+            requestId,
+            baseUrl: form.baseUrl.value.trim(),
+            apiKey: form.apiKey.value.trim(),
+        };
         this.draft.error = null;
         this.render(true);
         // The background worker times out first. Recover even if the bridge disappears.
@@ -335,22 +343,25 @@ export class ModelListEditor {
             () => this.receive({ provider, requestId, errorCode: 'timeout' }),
             20000
         );
-        sendToBackground({
-            action: 'GET_PROVIDER_MODELS',
-            provider,
-            requestId,
-            baseUrl: form.baseUrl.value.trim(),
-            apiKey: form.apiKey.value.trim(),
-        });
+        sendToBackground({ action: 'GET_PROVIDER_MODELS', ...this.pending });
     }
 
     receive(result) {
+        const { pending, form } = this;
         if (
-            !this.requestId ||
-            result?.requestId !== this.requestId ||
-            result.provider !== this.provider
+            !pending ||
+            result?.requestId !== pending.requestId ||
+            result.provider !== pending.provider
         )
             return;
+        // Autofill can replace a field without dispatching an input event.
+        if (
+            form.baseUrl.value.trim() !== pending.baseUrl ||
+            form.apiKey.value.trim() !== pending.apiKey
+        ) {
+            this.clearRemote();
+            return;
+        }
         this.cancelRequest();
         const ids = new Set(
             Array.isArray(result.models)

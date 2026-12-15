@@ -39,6 +39,40 @@ describe('session export helpers', () => {
         });
     });
 
+    it('keeps code indentation and a legacy single image in shared transcripts', () => {
+        const text = buildSessionTextExport({
+            messages: [
+                { role: 'user', image: 'data:image/jpeg;base64,AAAA' },
+                { role: 'ai', text: '    run()\n\n    finish()' },
+            ],
+        });
+        expect(text).toContain('- image-1 (image/jpeg)');
+        expect(text).toContain('\n    run()\n\n    finish()\n');
+    });
+
+    it('excludes empty protocol rows and numbers only visible messages in text', () => {
+        const session = {
+            messages: [
+                { role: 'user', text: 'Find docs' },
+                { role: 'ai', text: '', thoughtSignature: 'opaque' },
+                { role: 'user', text: '', officialContent: { parts: [{ functionResponse: {} }] } },
+                { role: 'ai', text: 'Done' },
+            ],
+        };
+        const text = buildSessionTextExport(session);
+        expect(text).toContain('[2] Assistant\n-------------\nDone');
+        expect(text).not.toContain('[3]');
+        expect(serializeSessionForExport(session).session.messages).toEqual(session.messages);
+    });
+
+    it('prints source URLs once when a provider uses the URL as its title', () => {
+        const url = 'https://example.org/docs';
+        const text = buildSessionTextExport({
+            messages: [{ role: 'ai', text: 'Answer', sources: [{ url, title: url }] }],
+        });
+        expect(text.split(url)).toHaveLength(2);
+    });
+
     it('builds a readable text transcript with attachments, sources, images, and thoughts', () => {
         const text = buildSessionTextExport(
             {

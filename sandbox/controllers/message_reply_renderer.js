@@ -94,7 +94,7 @@ export function renderGeminiReply(handler, session, request) {
                 request.status === 'error' &&
                 typeof handler.streamingBubble.markError === 'function'
             ) {
-                handler.streamingBubble.markError();
+                handler.streamingBubble.markError({ webSent: request.webSent === true });
             }
 
             handler.streamingBubble = null;
@@ -124,6 +124,7 @@ export function renderGeminiReply(handler, session, request) {
             isError: request.status === 'error',
             errorKind: request.status === 'error' ? request.errorKind : undefined,
             retryable: request.status === 'error' ? request.retryable : undefined,
+            ...(request.status === 'error' && request.webSent === true && { webSent: true }),
         }
     );
 }

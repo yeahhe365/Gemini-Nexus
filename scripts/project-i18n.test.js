@@ -16,6 +16,15 @@ function isSandboxI18nSourceFile(sourcePath) {
 }
 
 describe('project i18n', () => {
+    it('tracks translated labels assigned to dynamic form controls', () => {
+        const keys = collectI18nKeysFromSource(`
+            field.dataset.i18nPlaceholder = 'nameHint';
+            box.dataset.i18nTitle = 'enabled';
+            label.dataset.i18n = 'remove';
+        `);
+        expect(keys).toEqual(new Set(['nameHint', 'enabled', 'remove']));
+    });
+
     it('keeps i18n dictionaries free of untranslated orphan keys', async () => {
         const runtimeFiles = (await collectProjectSourceFiles()).filter(isSandboxI18nSourceFile);
         const i18n = await readProjectFile('sandbox/core/translations.js');

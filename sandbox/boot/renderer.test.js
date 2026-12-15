@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Marked } from 'marked';
+import katex from 'katex';
+import renderMathInElement from 'katex/contrib/auto-render';
 import { initRendererMode } from './renderer.js';
 import { ensureMarkdownDependencies } from './loader.js';
 
@@ -74,6 +77,32 @@ describe('renderer mode', () => {
             },
         ]);
         postMessage.mockRestore();
+    });
+
+    it('renders math in prose while leaving toolbar code and links intact', async () => {
+        const postMessage = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+        vi.stubGlobal('marked', new Marked());
+        vi.stubGlobal('katex', katex);
+        vi.stubGlobal('renderMathInElement', renderMathInElement);
+        try {
+            initRendererMode();
+            const text = '`$A $B`\n\n$$a < b$$\n\n[link](https://example.test/$list/$id)';
+            window.dispatchEvent(
+                new MessageEvent('message', {
+                    source: window.parent,
+                    data: { action: 'RENDER', reqId: 11, text },
+                })
+            );
+            await flushRenderer();
+            const content = document.createElement('div');
+            content.innerHTML = postMessage.mock.calls[0][0].html;
+            expect(content.querySelector('code').textContent).toBe('$A $B');
+            expect(content.querySelector('.katex-display annotation').textContent).toBe('a < b');
+            expect(content.querySelector('a').href).toBe('https://example.test/$list/$id');
+        } finally {
+            postMessage.mockRestore();
+            vi.unstubAllGlobals();
+        }
     });
 
     it('ignores non-object renderer messages', () => {

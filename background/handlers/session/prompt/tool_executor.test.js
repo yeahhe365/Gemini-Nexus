@@ -22,11 +22,18 @@ describe('ToolExecutor routing', () => {
         const executor = new ToolExecutor({ execute }, null);
         const { toolResult: result } = await executePendingToolResult({
             result: { text: captureCommand },
-            request: { enableBrowserControl: true },
+            request: { ...request, requestId: 'step' },
             toolExecutor: executor,
             options,
         });
         expect(execute).toHaveBeenCalledWith(screenshot, expect.objectContaining(options));
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(2);
+        for (const [message] of chrome.runtime.sendMessage.mock.calls) {
+            expect(message).toMatchObject({
+                action: 'TOOL_CALL_STATUS_MESSAGE',
+                requestId: 'step',
+            });
+        }
         expect(result.output).toBe('Captured');
         expect(result.files).toEqual([
             { type: 'image/png', name: 'screenshot.png', base64: 'data:image/png;base64,AABB' },

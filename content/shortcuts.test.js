@@ -64,6 +64,61 @@ describe('ShortcutManager', () => {
         ).toBe(true);
     });
 
+    it.each([
+        ['Alt+Space', ' ', ''],
+        ['Alt+Space', ' ', 'Space'],
+        ['Alt+Plus', '+', 'NumpadAdd'],
+        ['Alt++', '+', 'NumpadAdd'],
+    ])('recognizes the recorded shortcut %s for %s', (shortcut, key, code) => {
+        storageChangeListener({ geminiShortcuts: { newValue: { openPanel: shortcut } } }, 'local');
+        document.dispatchEvent(createKeyboardEvent(key, { altKey: true, code }));
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({
+            action: 'TOGGLE_SIDE_PANEL',
+        });
+    });
+
+    it('leaves input method, repeated and already handled keydowns alone', () => {
+        for (const props of [
+            { isComposing: true },
+            { keyCode: 229 },
+            { which: 229 },
+            { key: 'Process' },
+            { repeat: true },
+        ]) {
+            const event = new KeyboardEvent('keydown', {
+                key: 'g',
+                code: 'KeyG',
+                altKey: true,
+                cancelable: true,
+                ...props,
+            });
+            document.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(false);
+        }
+        const handled = createKeyboardEvent('g', { altKey: true });
+        handled.preventDefault();
+        document.dispatchEvent(handled);
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('leaves Option input in an open shadow root alone', () => {
+        const host = document.createElement('div');
+        document.body.append(host);
+        const input = document.createElement('input');
+        host.attachShadow({ mode: 'open' }).append(input);
+        input.dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: 'ø',
+                code: 'KeyO',
+                altKey: true,
+                composed: true,
+                bubbles: true,
+            })
+        );
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+        host.remove();
+    });
+
     it('toggles the side panel for the configured shortcut', () => {
         const event = createKeyboardEvent('G', { altKey: true });
 

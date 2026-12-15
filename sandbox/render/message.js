@@ -6,17 +6,32 @@ import { createGeneratedImagesGrid, createUserImagesGrid } from './message_media
 import { getMessageSpacingKind, isToolMessageKind, syncMessageSpacing } from './message_spacing.js';
 import { cleanupStructuredSourceText, createSourcesElement } from './sources.js';
 import { createThoughtsBlock } from './thoughts_block.js';
-import { hasDisplayableText } from '../core/displayable_content.js';
 import { t } from '../core/i18n.js';
+import { hasDisplayableText } from '../core/displayable_content.js';
+import { createActionButton, createMessageRow } from './message_row.js';
 import { TemplateIcons } from '../ui/templates/icons.js';
 
-const ASSISTANT_AVATAR_SRC = new URL('../../assets/icons/nexus.svg', import.meta.url).href;
+// An update may change the tool card while leaving its text untouched. Only
+// these fields can change after the row has been associated with a tool call.
+const TOOL_UPDATE_FIELDS = [
+    'toolStatus',
+    'isCollapsed',
+    'toolCallText',
+    'callIndex',
+    'callCount',
+    'toolDurationMs',
+    'toolStartedAt',
+    'toolCompletedAt',
+    'toolPhase',
+];
 
-// Appends a message to the chat history and returns an update controller
-// attachment can be:
-// - string: single user image (URL/Base64)
-// - array of strings: multiple user images
-// - array of objects {url, alt}: generated-image objects
+function applyStreamOptions(options, state) {
+    if (state.isStreaming !== undefined) options.isStreaming = state.isStreaming === true;
+    if (state.isFinal !== undefined) options.isFinal = state.isFinal === true;
+}
+
+// A single row owns its content and resources across initial render, streamed
+// updates, finalization and late arrivals of generated images or sources.
 export function appendMessage(
     container,
     text,
@@ -26,451 +41,239 @@ export function appendMessage(
     sources = null,
     options = {}
 ) {
-    const messageElement = document.createElement('div');
-    messageElement.className = `msg ${role}`;
-    messageElement.dataset.messageRole = role === 'ai' ? 'model' : role;
-    if (options.kind) messageElement.classList.add(`msg-${options.kind}`);
-    if (options.toolOutputKey) messageElement.dataset.toolOutputKey = options.toolOutputKey;
-    if (options.toolStatusKey) messageElement.dataset.toolStatusKey = options.toolStatusKey;
     const isToolMessage = isToolMessageKind(options.kind);
-    const contentHost = document.createElement('div');
-    let actionsHost = null;
-
-    const row = document.createElement('div');
-    row.className = isToolMessage ? 'msg-row tool-message-row' : 'msg-row';
-
-    contentHost.className = isToolMessage
-        ? 'message-content-container tool-message-content-container'
-        : 'message-content-container';
-
-    if (isToolMessage) {
-        actionsHost = createToolMessageRail();
-        row.appendChild(actionsHost);
-        row.appendChild(contentHost);
-    } else {
-        actionsHost = createMessageActionRail(role, { onEdit: options.onEdit });
-
-        if (role === 'user') {
-            row.appendChild(contentHost);
-            row.appendChild(actionsHost);
-        } else {
-            row.appendChild(actionsHost);
-            row.appendChild(contentHost);
-        }
-    }
-
-    messageElement.appendChild(row);
-
+    const renderRole = isToolMessage ? options.kind : role;
+    const { messageElement, contentHost, actions } = createMessageRow(role, options, isToolMessage);
     let currentText = text || '';
     let currentThoughts = thoughts || '';
-
-    // User-uploaded images render before message text.
-    if (role === 'user' && attachment) {
-        const imagesContainer = createUserImagesGrid(attachment);
-        if (imagesContainer) {
-            contentHost.appendChild(imagesContainer);
-        }
-    }
+    let currentSources = Array.isArray(sources) ? sources : [];
+    let visibleText;
+    let disposed = false;
 
     let contentDiv = null;
     let thoughtsController = null;
     let sourcesDiv = null;
     let editController = null;
-    let copyBtn = null;
-    let currentSources = Array.isArray(sources) ? sources : [];
+    let copyButton = null;
 
-    const renderMessageContent = () => {
+    function renderMessageContent({ skipUnchanged = false } = {}) {
         if (!contentDiv) return;
-        const renderRole = isToolMessageKind(options.kind) ? options.kind : role;
         const displayText =
             renderRole === 'ai'
                 ? cleanupStructuredSourceText(currentText, currentSources)
                 : currentText;
-        const hideEmptyAiContent = renderRole === 'ai' && !hasDisplayableText(displayText);
-        contentDiv.hidden = hideEmptyAiContent;
-        if (hideEmptyAiContent) {
-            contentDiv.innerHTML = '';
-            return;
+        if (skipUnchanged && visibleText === displayText) return;
+        visibleText = displayText;
+        contentDiv.hidden = renderRole === 'ai' && !hasDisplayableText(displayText);
+        if (!contentDiv.hidden) {
+            renderContent(contentDiv, displayText, renderRole, options);
+        } else if (contentDiv.hasChildNodes()) {
+            cleanupLiveArtifacts(contentDiv);
+            contentDiv.replaceChildren();
         }
-        renderContent(contentDiv, displayText, renderRole, options);
-    };
+    }
 
-    const syncRenderOptions = (state = {}) => {
-        if (state.isStreaming !== undefined) {
-            options.isStreaming = state.isStreaming === true;
-        }
-        if (state.isFinal !== undefined) {
-            options.isFinal = state.isFinal === true;
-        }
-    };
-
-    const getVisibleMessageText = () => {
-        return role === 'ai'
-            ? cleanupStructuredSourceText(currentText, currentSources)
-            : currentText;
-    };
-
-    const hasCopyableMessageText = () => {
-        if (isToolMessageKind(options.kind)) return false;
-        if (options.suppressCopy === true) return false;
-        return hasDisplayableText(getVisibleMessageText());
-    };
-
-    const getCopyText = () => {
-        return getVisibleMessageText();
-    };
-
-    const getSpacingKind = () => {
+    function getSpacingKind() {
         return getMessageSpacingKind({
             kind: options.kind,
             role,
             thoughts: currentThoughts,
-            visibleText: getVisibleMessageText(),
+            visibleText,
         });
-    };
+    }
 
-    const syncCompactSpacing = ({ skipNext = false } = {}) => {
+    function syncCompactSpacing({ skipNext = false } = {}) {
         syncMessageSpacing(container, messageElement, getSpacingKind, { skipNext });
-    };
+    }
 
-    const syncCopyButton = () => {
-        const shouldShowCopy = hasCopyableMessageText();
-        if (shouldShowCopy && !copyBtn) {
-            copyBtn = createCopyButton(getCopyText);
-            getMessageActionsHost()?.appendChild(copyBtn);
+    function syncCopyButton() {
+        if (!actions) return;
+        const canCopy = options.suppressCopy !== true && hasDisplayableText(visibleText);
+        if (canCopy && !copyButton) {
+            copyButton = createCopyButton(() => visibleText);
+            actions.appendChild(copyButton);
+        } else if (!canCopy && copyButton) {
+            copyButton.remove();
+            copyButton = null;
+        }
+    }
+
+    function deleteMessage() {
+        if (typeof options.onDelete === 'function') {
+            options.onDelete(messageElement);
             return;
         }
-        if (!shouldShowCopy && copyBtn) {
-            copyBtn.remove();
-            copyBtn = null;
-        }
-    };
+        const next = messageElement.nextElementSibling;
+        dispose();
+        messageElement.remove();
+        next?.__messageController?.syncCompactSpacing();
+    }
 
-    const updateThoughts = (nextThoughts, state = {}) => {
-        if (nextThoughts !== undefined) {
-            currentThoughts = nextThoughts || '';
-        }
+    function retryMessage() {
+        if (typeof options.onRetry === 'function') options.onRetry(messageElement, currentText);
+    }
 
-        thoughtsController?.update(nextThoughts, state);
-        syncCompactSpacing();
-    };
-
-    // Every message renders a content host, including an empty streaming bubble
-    // that has not received its first token yet.
-    if (currentText || currentThoughts || role === 'ai' || role === 'user') {
-        if (role === 'ai') {
-            thoughtsController = createThoughtsBlock(currentThoughts, options, syncCompactSpacing);
-            contentHost.appendChild(thoughtsController.root);
-            updateThoughts(undefined, {
-                isStreaming: options.isStreaming,
-                isFinal: options.isFinal,
-            });
-        }
-
-        contentDiv = document.createElement('div');
-        contentDiv.className = 'msg-content';
-        // Error replies get a distinct class so CSS can style them (error
-        // tint, retry affordance) and screen readers can announce them.
-        if (options.isError) {
-            contentDiv.classList.add('msg-content-error');
-            messageElement.classList.add('msg-error');
-        }
-        renderMessageContent();
-        contentHost.appendChild(contentDiv);
-
-        if (role === 'ai' && Array.isArray(sources) && sources.length > 0) {
-            sourcesDiv = createSourcesElement(sources);
-            if (sourcesDiv) {
-                contentHost.appendChild(sourcesDiv);
-            }
-        }
-
-        // AI-generated images are distinct from user attachments.
-        if (role === 'ai') {
-            const grid = createGeneratedImagesGrid(attachment);
-            if (grid) contentHost.appendChild(grid);
-        }
-
+    function mountActions() {
+        if (!actions) return;
         syncCopyButton();
-        syncCompactSpacing();
-
-        if (role === 'user' && !isToolMessage && typeof options.onEdit === 'function') {
+        if (role === 'user' && typeof options.onEdit === 'function') {
             editController = createMessageEditControl({
                 messageEl: messageElement,
                 contentEl: contentDiv,
                 editorHost: contentHost,
-                getCopyButton: () => copyBtn,
+                getCopyButton: () => copyButton,
                 getCurrentText: () => currentText,
                 onEdit: options.onEdit,
             });
-
-            getMessageActionsHost()?.appendChild(editController.button);
+            actions.appendChild(editController.button);
         }
-
-        // AMC-like additional actions: delete (both), retry (model)
-        const createDeleteButton = () => {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'delete-btn';
-            btn.title = t('delete');
-            btn.setAttribute('aria-label', t('delete'));
-            btn.innerHTML = TemplateIcons.TRASH;
-            btn.addEventListener('click', () => {
-                if (typeof options.onDelete === 'function') {
-                    options.onDelete(messageElement);
-                } else {
-                    // Release Live Artifact listeners/iframes before dropping
-                    // the node: remove() alone would leak them.
-                    cleanupLiveArtifacts(messageElement);
-                    messageElement.remove();
-                    const prev = messageElement.previousElementSibling;
-                    const next = messageElement.nextElementSibling;
-                    if (prev?.__messageController) prev.__messageController.syncCompactSpacing();
-                    if (next?.__messageController) next.__messageController.syncCompactSpacing();
-                }
-            });
-            return btn;
-        };
-
-        const createRetryButton = () => {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'retry-btn';
-            btn.title = t('retryButtonTitle');
-            btn.setAttribute('aria-label', t('retryButtonTitle'));
-            btn.innerHTML = TemplateIcons.REFRESH;
-            btn.addEventListener('click', () => {
-                if (typeof options.onRetry === 'function') {
-                    options.onRetry(messageElement, currentText);
-                }
-            });
-            return btn;
-        };
-
-        if (!isToolMessage) {
-            const actionsHostEl = getMessageActionsHost();
-            if (actionsHostEl) {
-                // Delete for both
-                const deleteBtn = createDeleteButton();
-                actionsHostEl.appendChild(deleteBtn);
-
-                // Retry for model
-                if (role === 'ai') {
-                    const retryBtn = createRetryButton();
-                    // Insert retry before delete, after copy
-                    const copyEl = actionsHostEl.querySelector('.copy-btn');
-                    if (copyEl && copyEl.nextSibling) {
-                        actionsHostEl.insertBefore(retryBtn, copyEl.nextSibling);
-                    } else if (copyEl) {
-                        actionsHostEl.appendChild(retryBtn);
-                    } else {
-                        actionsHostEl.insertBefore(retryBtn, deleteBtn);
-                    }
-                }
-            }
+        if (role === 'ai' && !options.webSent) {
+            actions.appendChild(
+                createActionButton(
+                    'retry-btn',
+                    t('retryButtonTitle'),
+                    TemplateIcons.REFRESH,
+                    retryMessage
+                )
+            );
         }
+        actions.appendChild(
+            createActionButton('delete-btn', t('delete'), TemplateIcons.TRASH, deleteMessage)
+        );
     }
 
+    function mountSources() {
+        sourcesDiv = createSourcesElement(currentSources);
+        if (sourcesDiv) contentHost.appendChild(sourcesDiv);
+    }
+
+    function mountContent() {
+        if (role === 'user' && attachment) {
+            const grid = createUserImagesGrid(attachment);
+            if (grid) contentHost.appendChild(grid);
+        }
+        if (role === 'ai') {
+            thoughtsController = createThoughtsBlock(currentThoughts, options);
+            contentHost.appendChild(thoughtsController.root);
+            thoughtsController.update(undefined, {
+                isStreaming: options.isStreaming,
+                isFinal: options.isFinal,
+            });
+        }
+        contentDiv = document.createElement('div');
+        contentDiv.className = 'msg-content';
+        if (options.isError) showError();
+        renderMessageContent();
+        contentHost.appendChild(contentDiv);
+        if (role === 'ai') {
+            if (currentSources.length) mountSources();
+            const grid = createGeneratedImagesGrid(attachment);
+            if (grid) contentHost.appendChild(grid);
+        }
+        mountActions();
+    }
+
+    // A missing text field leaves the current answer in place. Empty text clears it.
+    function updateText(newText, state, needsRender) {
+        if (newText === undefined) return;
+        currentText = newText;
+        if (state.suppressCopy !== undefined) options.suppressCopy = state.suppressCopy === true;
+        if (needsRender) renderMessageContent();
+        syncCopyButton();
+    }
+
+    function updateThoughts(newThoughts, state) {
+        if (newThoughts !== undefined) currentThoughts = newThoughts || '';
+        thoughtsController?.update(newThoughts, state);
+        syncCompactSpacing();
+    }
+
+    function update(newText, newThoughts, state = {}) {
+        if (disposed) return;
+        const becameFinal = state.isFinal === true && !options.isFinal;
+        applyStreamOptions(options, state);
+        if (newText !== undefined) {
+            for (const key of TOOL_UPDATE_FIELDS) {
+                if (state[key] !== undefined) options[key] = state[key];
+            }
+        }
+        const needsRender = isToolMessage || becameFinal || newText !== currentText;
+        updateText(newText, state, needsRender);
+        updateThoughts(newThoughts, {
+            ...state,
+            hasDisplayableText: hasDisplayableText(visibleText),
+        });
+    }
+
+    function finalize(newText, newThoughts, state = {}) {
+        if (disposed) return;
+        options.isStreaming = false;
+        options.isFinal = true;
+        // Final diagram previews must resolve deferred errors even for identical text.
+        updateText(newText, state, true);
+        if (Number.isFinite(state.thoughtsDurationSeconds)) {
+            thoughtsController?.setDurationSeconds(state.thoughtsDurationSeconds);
+        }
+        updateThoughts(newThoughts, { isFinal: true });
+    }
+
+    function dispose({ cleanupArtifacts = true } = {}) {
+        if (disposed) return;
+        disposed = true;
+        thoughtsController?.dispose();
+        editController?.cancel();
+        if (cleanupArtifacts) cleanupLiveArtifacts(messageElement);
+    }
+
+    function addImages(images) {
+        if (disposed || !Array.isArray(images) || !images.length) return;
+        if (contentHost.querySelector('.generated-images-grid')) return;
+        const grid = createGeneratedImagesGrid(images);
+        if (grid) contentHost.appendChild(grid);
+    }
+
+    function addSources(sourceList) {
+        if (disposed || sourcesDiv || !Array.isArray(sourceList) || !sourceList.length) return;
+        currentSources = sourceList;
+        renderMessageContent({ skipUnchanged: true });
+        syncCopyButton();
+        syncCompactSpacing();
+        mountSources();
+    }
+
+    function showError() {
+        contentDiv?.classList.add('msg-content-error');
+        messageElement.classList.add('msg-error');
+    }
+
+    function markError({ webSent } = {}) {
+        if (webSent) actions?.querySelector('.retry-btn')?.remove();
+        options.isError = true;
+        showError();
+    }
+
+    // An empty streaming bubble still needs a host for its first token.
+    if (currentText || currentThoughts || role === 'ai' || role === 'user') mountContent();
     container.appendChild(messageElement);
     syncCompactSpacing();
-
-    // Instead of scrolling to bottom, we scroll to the top of the NEW message.
-    // This allows users to read from the start while content streams in below.
-    // Restored history renders disable this and let the session flow choose one
-    // final scroll position after all messages are rebuilt.
+    // Bulk history restore chooses one scroll position after all rows are mounted.
     if (options.autoScroll !== false) {
         setTimeout(() => {
-            const topPos = messageElement.offsetTop - 20; // 20px padding context
-            container.scrollTo({
-                top: topPos,
-                behavior: 'smooth',
-            });
+            if (disposed || messageElement.parentNode !== container) return;
+            container.scrollTo({ top: messageElement.offsetTop - 20, behavior: 'smooth' });
         }, 10);
     }
-
     const controller = {
         div: messageElement,
-        update: (newText, newThoughts, state = {}) => {
-            syncRenderOptions(state);
-            if (newText !== undefined) {
-                currentText = newText;
-                if (state.toolStatus !== undefined) {
-                    options.toolStatus = state.toolStatus;
-                }
-                if (state.isCollapsed !== undefined) {
-                    options.isCollapsed = state.isCollapsed;
-                }
-                if (state.toolCallText !== undefined) {
-                    options.toolCallText = state.toolCallText;
-                }
-                if (state.callIndex !== undefined) {
-                    options.callIndex = state.callIndex;
-                }
-                if (state.callCount !== undefined) {
-                    options.callCount = state.callCount;
-                }
-                if (state.toolDurationMs !== undefined) {
-                    options.toolDurationMs = state.toolDurationMs;
-                }
-                if (state.toolStartedAt !== undefined) {
-                    options.toolStartedAt = state.toolStartedAt;
-                }
-                if (state.toolCompletedAt !== undefined) {
-                    options.toolCompletedAt = state.toolCompletedAt;
-                }
-                if (state.toolPhase !== undefined) {
-                    options.toolPhase = state.toolPhase;
-                }
-                if (state.suppressCopy !== undefined) {
-                    options.suppressCopy = state.suppressCopy === true;
-                }
-                renderMessageContent();
-                syncCopyButton();
-            }
-
-            const displayText = getVisibleMessageText();
-            updateThoughts(newThoughts, {
-                ...state,
-                hasDisplayableText: hasDisplayableText(displayText),
-            });
-            syncCompactSpacing();
-
-            // Note: We removed the auto-scroll-to-bottom logic here.
-            // If the user is at the start of the message, we want them to stay there
-            // as the content expands downwards.
-        },
-        finalize: (newText, newThoughts, state = {}) => {
-            syncRenderOptions({
-                ...state,
-                isStreaming: false,
-                isFinal: true,
-            });
-            if (newText !== undefined) {
-                currentText = newText;
-                if (state.suppressCopy !== undefined) {
-                    options.suppressCopy = state.suppressCopy === true;
-                }
-                renderMessageContent();
-                syncCopyButton();
-            }
-            if (Number.isFinite(state.thoughtsDurationSeconds)) {
-                thoughtsController?.setDurationSeconds(state.thoughtsDurationSeconds);
-            }
-            updateThoughts(newThoughts, { isFinal: true });
-            syncCompactSpacing();
-        },
+        update,
+        finalize,
         syncCompactSpacing,
         getThoughtsDurationSeconds: () => thoughtsController?.getDurationSeconds() ?? null,
-        dispose: () => {
-            thoughtsController?.dispose();
-            editController?.cancel();
-            cleanupLiveArtifacts(messageElement);
-        },
-        addImages: (images) => {
-            if (
-                Array.isArray(images) &&
-                images.length > 0 &&
-                !contentHost.querySelector('.generated-images-grid')
-            ) {
-                const grid = createGeneratedImagesGrid(images);
-                if (!grid) return;
-
-                contentHost.appendChild(grid);
-            }
-        },
-        addSources: (sourceList) => {
-            if (sourcesDiv || !Array.isArray(sourceList) || sourceList.length === 0) return;
-            currentSources = sourceList;
-            renderMessageContent();
-            syncCopyButton();
-            syncCompactSpacing();
-
-            const builtSources = createSourcesElement(sourceList);
-            if (!builtSources) return;
-
-            sourcesDiv = builtSources;
-            contentHost.appendChild(sourcesDiv);
-        },
-        // Mark an already-finalized bubble as an error so CSS can add the error
-        // tint. Called by renderGeminiReply when a streaming bubble receives an
-        // error reply. The retry affordance is not decided here: it is created with
-        // the bubble, so this only restyles an existing row.
-        markError: () => {
-            options.isError = true;
-            if (contentDiv) contentDiv.classList.add('msg-content-error');
-            messageElement.classList.add('msg-error');
-        },
+        dispose,
+        addImages,
+        addSources,
+        markError,
     };
     messageElement.__messageController = controller;
     return controller;
-
-    function getMessageActionsHost() {
-        return actionsHost?.querySelector('.message-actions') || messageElement;
-    }
-}
-
-function createToolMessageRail() {
-    const rail = document.createElement('div');
-    rail.className = 'message-action-rail tool-message-rail';
-    rail.setAttribute('aria-hidden', 'true');
-    return rail;
-}
-
-function createMessageActionRail(role, { onEdit } = {}) {
-    const rail = document.createElement('div');
-    rail.className = 'message-action-rail';
-
-    let avatar;
-    const canEdit = typeof onEdit === 'function' && role === 'user';
-    if (canEdit) {
-        avatar = document.createElement('button');
-        avatar.type = 'button';
-        avatar.className = `message-avatar message-avatar-${role} message-avatar-btn`;
-        avatar.title = t('editMessage');
-        avatar.setAttribute('aria-label', t('editMessage'));
-        avatar.innerHTML = `
-            <svg viewBox="0 0 24 24" width="29" height="29" fill="none"
-                stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                stroke-linejoin="round">
-                <path d="M20 21a8 8 0 0 0-16 0"></path>
-                <circle cx="12" cy="7" r="4"></circle>
-            </svg>
-            <span class="avatar-edit-overlay" aria-hidden="true">${TemplateIcons.EDIT}</span>
-        `;
-        avatar.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            // Trigger the edit button if present, otherwise call onEdit directly
-            const editBtn = rail.querySelector('.edit-btn');
-            if (editBtn) editBtn.click();
-        });
-    } else {
-        avatar = document.createElement('div');
-        avatar.className = `message-avatar message-avatar-${role === 'ai' ? 'ai' : 'user'}`;
-        avatar.setAttribute('aria-hidden', 'true');
-        if (role === 'ai') {
-            const image = document.createElement('img');
-            image.src = ASSISTANT_AVATAR_SRC;
-            image.alt = '';
-            image.width = 29;
-            image.height = 29;
-            avatar.appendChild(image);
-        } else {
-            avatar.innerHTML = `
-                <svg viewBox="0 0 24 24" width="29" height="29" fill="none"
-                    stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                    stroke-linejoin="round">
-                    <path d="M20 21a8 8 0 0 0-16 0"></path>
-                    <circle cx="12" cy="7" r="4"></circle>
-                </svg>
-            `;
-        }
-    }
-
-    const actions = document.createElement('div');
-    actions.className = 'message-actions';
-
-    rail.appendChild(avatar);
-    rail.appendChild(actions);
-    return rail;
 }

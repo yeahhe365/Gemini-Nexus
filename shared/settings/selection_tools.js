@@ -1,5 +1,5 @@
 export const CUSTOM_SELECTION_TOOLS_STORAGE_KEY = 'geminiCustomSelectionTools';
-const MAX_CUSTOM_SELECTION_TOOLS = 12;
+export const MAX_CUSTOM_SELECTION_TOOLS = 12;
 
 function normalizeToolId(id, index) {
     const cleaned = String(id || '')

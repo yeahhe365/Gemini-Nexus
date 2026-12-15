@@ -16,8 +16,7 @@
         constructor() {
             this.toolbarController = null;
             this.selectionOverlay = null;
-            this.captureSource = null;
-            this.captureTargetSidePanelTabId = null;
+            this.capture = null;
             this.handleRuntimeMessage = (request, sender, sendResponse) => {
                 return this.handle(request, sender, sendResponse);
             };
@@ -37,32 +36,76 @@
                 chrome.runtime?.onMessage?.removeListener?.(this.handleRuntimeMessage);
             }
             this.isInitialized = false;
+            this.cancelSelection();
             this.toolbarController = null;
             this.selectionOverlay = null;
         }
 
-        resetCaptureState() {
-            this.captureSource = null;
-            this.captureTargetSidePanelTabId = null;
+        cancelSelection() {
+            if (!this.capture) return;
+            this.capture.cancel();
+            this.selectionOverlay?.cancel?.();
+            this.capture = null;
         }
 
-        handleCaptureFailure(request) {
-            const message = request.error || 'Capture failed';
-
-            if (this.captureSource === 'sidepanel') {
-                forwardSidePanelCaptureMessage({
-                    action: 'SCREEN_CAPTURE_ERROR',
-                    error: message,
-                    tabId: this.captureTargetSidePanelTabId,
-                });
-                this.resetCaptureState();
-                return;
-            }
-
-            if (this.toolbarController) {
-                this.toolbarController.showExtensionError(message);
-            }
-            this.resetCaptureState();
+        startSelection(request) {
+            const { source, requestId, mode, image, targetSidePanelTabId: tabId } = request;
+            const panel = source === 'sidepanel';
+            const route = { requestId, tabId };
+            if (!panel && mode && this.toolbarController) this.toolbarController.currentMode = mode;
+            const capture = {
+                cancel: () => {
+                    if (this.capture !== capture) return;
+                    this.capture = null;
+                    if (panel)
+                        forwardSidePanelCaptureMessage({
+                            action: 'SCREEN_CAPTURE_ERROR',
+                            cancelled: true,
+                            ...route,
+                        });
+                    else this.toolbarController?.cancelCapture?.(requestId);
+                },
+            };
+            this.capture = capture;
+            this.selectionOverlay.start(image, {
+                onCancel: capture.cancel,
+                onSelect: async (area) => {
+                    if (this.capture !== capture || capture.processing) return;
+                    if (!panel) {
+                        this.capture = null;
+                        if (
+                            source !== 'toolbar' ||
+                            this.toolbarController?.isCurrentCapture(requestId)
+                        ) {
+                            await this.toolbarController?.handleCropResult({
+                                action: 'CROP_SCREENSHOT',
+                                source,
+                                requestId,
+                                image,
+                                area,
+                                mode,
+                            });
+                        }
+                        return;
+                    }
+                    // Crop the preview itself. The page or active tab may have changed
+                    // since the user started dragging. Only send the selected region.
+                    capture.processing = true;
+                    let result;
+                    try {
+                        const cropped = await window.GeminiNexusCrop.cropImage(image, area);
+                        result = { action: 'CROP_SCREENSHOT', image: cropped, mode, cropped: true };
+                    } catch (error) {
+                        result = {
+                            action: 'SCREEN_CAPTURE_ERROR',
+                            error: error?.message || 'Capture failed',
+                        };
+                    }
+                    if (this.capture !== capture) return;
+                    this.capture = null;
+                    forwardSidePanelCaptureMessage({ ...result, ...route });
+                },
+            });
         }
 
         handle(request, sender, sendResponse) {
@@ -74,8 +117,18 @@
                 return true;
             }
 
+            const toolbarCapture =
+                request.source === 'toolbar' &&
+                ['SHOW_EXTENSION_ERROR', 'HIDE_FOR_CAPTURE', 'START_SELECTION'].includes(
+                    request.action
+                );
+            if (toolbarCapture && !this.toolbarController?.isCurrentCapture(request.requestId)) {
+                sendResponse({ status: 'stale' });
+                return true;
+            }
             if (request.action === 'SHOW_EXTENSION_ERROR') {
                 if (this.toolbarController) {
+                    if (toolbarCapture) this.toolbarController.cancelCapture(request.requestId);
                     this.toolbarController.showExtensionError(request.message);
                 }
                 sendResponse({ status: 'ok' });
@@ -91,63 +144,23 @@
             }
 
             if (request.action === 'HIDE_FOR_CAPTURE') {
-                // Pre-capture hide: toolbar host sits at z-index 2147483647 and would
-                // otherwise be baked into captureVisibleTab output.
-                if (this.toolbarController) {
-                    this.toolbarController.hideAll();
-                }
+                this.cancelSelection();
+                this.pendingCaptureId = request.requestId;
+                this.toolbarController?.hideAll(toolbarCapture ? request.requestId : undefined);
                 sendResponse({ status: 'hidden' });
                 return true;
             }
 
             if (request.action === 'START_SELECTION') {
-                this.captureSource = request.source;
-                this.captureTargetSidePanelTabId = request.targetSidePanelTabId || null;
-
-                // Hide floating UI to prevent self-capture artifacts
-                if (this.toolbarController) {
-                    this.toolbarController.hideAll();
-                    if (request.mode) {
-                        this.toolbarController.currentMode = request.mode;
-                    }
+                if (request.requestId !== this.pendingCaptureId) {
+                    sendResponse({ status: 'stale' });
+                    return true;
                 }
-
-                this.selectionOverlay.start(request.image, {
-                    onCancel: () => this.resetCaptureState(),
-                });
+                this.pendingCaptureId = null;
+                this.cancelSelection();
+                this.toolbarController?.hideAll(toolbarCapture ? request.requestId : undefined);
+                this.startSelection(request);
                 sendResponse({ status: 'selection_started' });
-                return true;
-            }
-
-            if (request.action === 'CROP_SCREENSHOT') {
-                if (this.captureSource === 'sidepanel') {
-                    // Forward back to sidepanel via background – only minimal fields
-                    const { action, area, image, mode, imageType } = request;
-                    forwardSidePanelCaptureMessage({
-                        action: 'PROCESS_CROP_IN_SIDEPANEL',
-                        payload: {
-                            action,
-                            area,
-                            image,
-                            mode,
-                            imageType,
-                            tabId: this.captureTargetSidePanelTabId,
-                        },
-                    });
-                    this.resetCaptureState();
-                } else {
-                    if (this.toolbarController) {
-                        this.toolbarController.handleCropResult(request);
-                    }
-                    this.resetCaptureState();
-                }
-                sendResponse({ status: 'ok' });
-                return true;
-            }
-
-            if (request.action === 'CROP_SCREENSHOT_FAILED') {
-                this.handleCaptureFailure(request);
-                sendResponse({ status: 'ok' });
                 return true;
             }
 

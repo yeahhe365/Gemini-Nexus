@@ -1,3 +1,9 @@
+import { readControlState, saveControlState } from '../control/control_state.js';
+import {
+    applyNativeTabGroup,
+    clearNativeTabGroup,
+    rememberControlledWindow,
+} from '../control/tab_group.js';
 import { BrowserConnection } from '../control/connection.js';
 import { SnapshotManager } from '../control/snapshot/index.js';
 import { BrowserActions } from '../control/actions/index.js';
@@ -54,8 +60,7 @@ export class BrowserControlManager {
         this.closedLastPage = false;
         this.closingTabId = null;
 
-        // Restore persisted control state from storage.session (SW lifecycle persistence)
-        this._restoreControlState();
+        readControlState((state) => this._restoreControlState(state));
 
         this.connection.onDetach((tabId, requested) => {
             // Switching to B detaches A. A's callback must never release B.
@@ -64,29 +69,29 @@ export class BrowserControlManager {
             }
         });
 
-        // A fresh attach == a new control session starting. Mirror BCB's
-        // startSession -> publishTabState(cursor:null,visible:true): show the
-        // thinking wobble until the first CURSOR_MOVE arrives with a target.
+        // Show the thinking cursor until the first move arrives.
         this.connection.onAttach((tabId) => {
             cursorController.showThinking(tabId).catch(() => {});
         });
 
-        // Listen for updates to the locked tab (URL/Favicon changes)
         chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-            if (tabId === this.lockedTabId) {
-                // If the update contains relevant info, broadcast it
-                if (changeInfo.favIconUrl || changeInfo.title || changeInfo.url) {
-                    this._broadcastLockState(tab);
-                }
+            if (tabId !== this.lockedTabId) return;
+            if (changeInfo.favIconUrl || changeInfo.title || changeInfo.url) {
+                this._broadcastLockState(tab);
             }
         });
 
-        // Listen for closure of the locked tab
+        // A panel can outlive a target switch. Its own tab can close before
+        // pagehide reaches us, especially when the panel is a standalone tab.
         chrome.tabs.onRemoved.addListener((tabId) => {
-            if (tabId === this.lockedTabId && tabId !== this.closingTabId) {
+            if (this._isTargetOrOwner(tabId) && tabId !== this.closingTabId) {
                 void this.disableControl();
             }
         });
+    }
+
+    _isTargetOrOwner(tabId) {
+        return tabId === this.lockedTabId || tabId === this.ownerSidePanelTabId;
     }
 
     getControlEpoch() {
@@ -111,7 +116,6 @@ export class BrowserControlManager {
             this.controlEpoch++;
             this.controlStopped = !tabId;
         }
-        const epoch = this.controlEpoch;
         this.lockedTabId = tabId;
         this.connection.targetTabId = Number.isInteger(tabId) && tabId > 0 ? tabId : null;
         if (previousTabId !== tabId) {
@@ -121,49 +125,36 @@ export class BrowserControlManager {
         debugLog(`[ControlManager] Target tab locked to: ${tabId}`);
 
         if (tabId) {
-            this._persistControlState();
-            const requestedTabId = tabId;
-            // Fetch tab info to broadcast state immediately
-            chrome.tabs
-                .get(tabId)
-                .then((tab) => {
-                    if (epoch !== this.controlEpoch || this.lockedTabId !== requestedTabId) return;
-                    if (options.skipNativeGroup === true) {
-                        this.nativeGroupDisabledForTabId = tab.id;
-                    } else if (this.nativeGroupDisabledForTabId === tab.id) {
-                        this.nativeGroupDisabledForTabId = null;
-                    }
-                    this._applyNativeTabGroup(tab, {
-                        skipNativeGroup: options.skipNativeGroup === true,
-                    });
-                    this._broadcastLockState(tab);
-                })
-                .catch(() => {
-                    if (epoch !== this.controlEpoch || this.lockedTabId !== requestedTabId) return;
-                    void this.disableControl();
-                });
-        } else {
-            const cleanup = this._clearNativeTabGroup();
-            this.controlWindowId = null;
-            this.nativeGroupDisabledForTabId = null;
-            this.closedLastPage = options.fromTool === true;
-            this._broadcastLockState(null);
-            this.ownerSidePanelTabId = null;
-            this._persistControlState();
-            return cleanup;
+            saveControlState(this);
+            this._refreshLockedTab(options);
+            return;
         }
+
+        const cleanup = clearNativeTabGroup(this);
+        this.controlWindowId = null;
+        this.nativeGroupDisabledForTabId = null;
+        this.closedLastPage = options.fromTool === true;
+        // The unlock notification must still be addressed to the previous owner.
+        this._broadcastLockState(null);
+        this.ownerSidePanelTabId = null;
+        saveControlState(this);
+        return cleanup;
     }
 
     setControlTaskTitle(title) {
         const normalized = String(title || '').trim();
         this.controlTaskTitle = normalized ? normalized.slice(0, 32) : 'Browser control';
         if (this.lockedTabId) {
-            this._broadcastCurrentLockState();
+            this._refreshLockedTab();
         }
     }
 
     setOwnerSidePanelTabId(tabId) {
         if (Number.isInteger(tabId) && tabId > 0) this.ownerSidePanelTabId = tabId;
+    }
+
+    isOwnedByAnotherPanel(tabId) {
+        return this.ownerSidePanelTabId !== null && this.ownerSidePanelTabId !== tabId;
     }
 
     _broadcastLockState(tab) {
@@ -181,121 +172,33 @@ export class BrowserControlManager {
             .catch(() => {});
     }
 
-    _broadcastCurrentLockState() {
-        if (!this.lockedTabId) {
+    // Target switches set the grouping policy. Title and connection refreshes
+    // preserve that policy, including when the controlled page is a popup.
+    _refreshLockedTab(targetOptions) {
+        const tabId = this.lockedTabId;
+        if (!tabId) {
             this._broadcastLockState(null);
             return;
         }
-
-        const expectedId = this.lockedTabId;
         const epoch = this.controlEpoch;
+        const isCurrent = () => epoch === this.controlEpoch && tabId === this.lockedTabId;
         chrome.tabs
-            .get(expectedId)
+            .get(tabId)
             .then((tab) => {
-                if (epoch !== this.controlEpoch || this.lockedTabId !== tab.id) return;
-                this._applyNativeTabGroup(tab, {
-                    skipNativeGroup: this.nativeGroupDisabledForTabId === tab.id,
-                });
+                if (!isCurrent()) return;
+                if (targetOptions) {
+                    if (targetOptions.skipNativeGroup === true) {
+                        this.nativeGroupDisabledForTabId = tab.id;
+                    } else if (this.nativeGroupDisabledForTabId === tab.id) {
+                        this.nativeGroupDisabledForTabId = null;
+                    }
+                } else if (tab.id !== tabId) return;
+                void applyNativeTabGroup(this, tab);
                 this._broadcastLockState(tab);
             })
             .catch(() => {
-                if (epoch === this.controlEpoch && this.lockedTabId === expectedId) {
-                    void this.disableControl();
-                }
+                if (isCurrent()) void this.disableControl();
             });
-    }
-
-    _rememberControlledWindow(tab) {
-        if (Number.isInteger(tab?.windowId) && tab.windowId > 0) {
-            this.controlWindowId = tab.windowId;
-        }
-    }
-
-    async _applyNativeTabGroup(tab, { skipNativeGroup = false } = {}) {
-        const epoch = this.controlEpoch;
-        const previousWindowId = this.getControlledWindowId();
-        this._rememberControlledWindow(tab);
-
-        if (skipNativeGroup) {
-            await this._clearNativeTabGroup();
-            return;
-        }
-
-        if (!tab?.id || !chrome.tabs?.group || !chrome.tabGroups?.update) {
-            this.controlGroupId = null;
-            this.controlGroupTabId = null;
-            return;
-        }
-
-        this.controlGroupTabId = tab.id;
-        try {
-            let existingGroupId = this.getControlledGroupId();
-            if (
-                existingGroupId !== null &&
-                Number.isInteger(previousWindowId) &&
-                Number.isInteger(tab.windowId) &&
-                previousWindowId !== tab.windowId
-            ) {
-                await this._clearNativeTabGroup();
-                if (this.controlEpoch !== epoch || this.lockedTabId !== tab.id) return;
-                this.controlGroupTabId = tab.id;
-                existingGroupId = null;
-            }
-            const groupRequest =
-                existingGroupId === null
-                    ? { tabIds: [tab.id] }
-                    : { groupId: existingGroupId, tabIds: [tab.id] };
-            const groupId = await chrome.tabs.group(groupRequest);
-            if (this.controlEpoch !== epoch || !this.lockedTabId) {
-                if (this.lockedTabId !== tab.id && chrome.tabs.ungroup) {
-                    const current = await chrome.tabs.get(tab.id);
-                    if (current.groupId === groupId && this.lockedTabId !== tab.id) {
-                        await chrome.tabs.ungroup(tab.id);
-                    }
-                }
-                return;
-            }
-            this.controlGroupId = groupId;
-            this._persistControlState();
-            await chrome.tabGroups.update(groupId, {
-                title: this.controlTaskTitle,
-                color: 'green',
-                collapsed: false,
-            });
-        } catch (error) {
-            if (epoch === this.controlEpoch && this.controlGroupTabId === tab.id) {
-                this.controlGroupTabId = null;
-                this.controlGroupId = null;
-            }
-            debugLog('[ControlManager] Could not apply tab group indicator:', error);
-        }
-    }
-
-    async _clearNativeTabGroup(tabId = this.controlGroupTabId) {
-        const groupId = this.getControlledGroupId();
-        // Drop the scope synchronously; delayed Chrome callbacks cannot clear a new group.
-        this.controlGroupTabId = null;
-        this.controlGroupId = null;
-        if ((!tabId && groupId === null) || !chrome.tabs?.ungroup) {
-            return;
-        }
-
-        try {
-            let tabIds = tabId ? [tabId] : [];
-            if (groupId !== null && chrome.tabs?.query) {
-                const query = { groupId };
-                const windowId = this.getControlledWindowId();
-                if (windowId !== null) query.windowId = windowId;
-                const tabs = await chrome.tabs.query(query);
-                tabIds = tabs.map((tab) => tab.id).filter((id) => Number.isInteger(id) && id > 0);
-                if (this.lockedTabId) tabIds = tabIds.filter((id) => id !== this.lockedTabId);
-            }
-            if (tabIds.length > 0) {
-                await chrome.tabs.ungroup(tabIds.length === 1 ? tabIds[0] : tabIds);
-            }
-        } catch (error) {
-            debugLog('[ControlManager] Could not clear tab group indicator:', error);
-        }
     }
 
     getControlledGroupId() {
@@ -378,14 +281,17 @@ export class BrowserControlManager {
         const isCancelled = this._cancellationCheck(options);
         if (isCancelled()) return false;
         if (this.connection.attached && this.lockedTabId === this.connection.currentTabId) {
-            this._broadcastCurrentLockState();
+            this._refreshLockedTab();
             return true;
         }
         if (!this.lockedTabId) {
+            const targetTabId = options.targetTabId ?? this.ownerSidePanelTabId;
             const tab =
                 options.createDefaultTab && chrome.tabs?.create
                     ? await this._createDefaultControlTab(isCancelled)
-                    : await this._getActiveTab().catch(() => null);
+                    : targetTabId
+                      ? await chrome.tabs.get(targetTabId).catch(() => null)
+                      : await this._getActiveTab().catch(() => null);
             if (isCancelled()) return false;
             if (tab?.id && getTabControlAvailability(tab).controllable) {
                 this.setTargetTab(tab.id);
@@ -413,7 +319,7 @@ export class BrowserControlManager {
                 : this.connection.lastAttachErrorMessage ||
                   this.connection.lastDetachReason ||
                   'Chrome refused the debugger attachment.';
-        this._broadcastCurrentLockState();
+        this._refreshLockedTab();
         return (
             attached === true && this.connection.attached && this.connection.currentTabId === tabId
         );
@@ -443,7 +349,7 @@ export class BrowserControlManager {
             return false;
         }
         this.connection.targetTabId = tabId;
-        this._rememberControlledWindow(tab);
+        rememberControlledWindow(this, tab);
         return true;
     }
 
@@ -548,13 +454,8 @@ export class BrowserControlManager {
             return result;
         }
 
-        const baseText =
-            typeof result === 'string'
-                ? result
-                : result && typeof result === 'object' && typeof result.output === 'string'
-                  ? result.output
-                  : null;
-        if (baseText == null || baseText.startsWith('Error')) return result;
+        const baseText = typeof result === 'object' ? result?.output : result;
+        if (typeof baseText !== 'string' || baseText.startsWith('Error')) return result;
 
         let follow;
         try {
@@ -565,21 +466,22 @@ export class BrowserControlManager {
             return result;
         }
 
-        const appendNote = (note, textOverride = null) => {
-            if (typeof result === 'string') {
-                return `${textOverride != null ? textOverride : result}${note}`;
-            }
-            if (result && typeof result === 'object' && 'output' in result) {
-                const body = textOverride != null ? textOverride : result.output || '';
-                return { ...result, output: `${body}${note}` };
-            }
-            return result;
+        const appendNote = (note, body = baseText) => {
+            const output = body + note;
+            return typeof result === 'string' ? output : { ...result, output };
         };
 
         // Trusted: opener-linked tab only — safe to auto-switch.
         if (follow.preferred?.id) {
             const tabId = follow.preferred.id;
             const previousTabId = this.lockedTabId;
+            const failedSwitch = () =>
+                appendNote(
+                    formatNewTabFollowNote(follow.preferred, {
+                        autoSwitched: false,
+                        attachFailed: true,
+                    })
+                );
 
             const readyTab = await this._waitForControllableTab(tabId);
             if (isCancelled()) return CANCELLED;
@@ -587,12 +489,7 @@ export class BrowserControlManager {
                 debugLog(
                     `[ControlManager] New tab ${tabId} not controllable yet; skip auto-switch`
                 );
-                return appendNote(
-                    formatNewTabFollowNote(follow.preferred, {
-                        autoSwitched: false,
-                        attachFailed: true,
-                    })
-                );
+                return failedSwitch();
             }
 
             try {
@@ -621,20 +518,14 @@ export class BrowserControlManager {
                 } else {
                     this.setTargetTab(null);
                 }
-                return appendNote(
-                    formatNewTabFollowNote(follow.preferred, {
-                        autoSwitched: false,
-                        attachFailed: true,
-                    })
-                );
+                return failedSwitch();
             }
 
             const note = formatNewTabFollowNote(follow.preferred, { autoSwitched: true });
             debugLog(`[ControlManager] Auto-switched control to new tab ${tabId}`);
 
             // Refresh stale run_steps snapshot that was taken on the opener.
-            let body = baseText;
-            body = await this._refreshSnapshotAfterTabSwitch(body, name);
+            const body = await this._refreshSnapshotAfterTabSwitch(baseText, name);
             return appendNote(note, body);
         }
 
@@ -790,76 +681,28 @@ export class BrowserControlManager {
         }
     }
 
-    _persistControlState() {
-        if (typeof chrome?.storage?.session?.set !== 'function') return;
+    _restoreControlState(state) {
+        // Ignore a late storage response after a new request or a stop.
+        if (this.controlEpoch || this.lockedTabId || this.ownerSidePanelTabId) return;
+        Object.assign(this, state);
+        if (this.lockedTabId) {
+            this.connection.targetTabId = this.lockedTabId;
+            // A worker restart can outlive Chrome's previous attachment.
+            this._detachDebuggerBestEffort(this.lockedTabId);
+        }
 
-        const state = {
-            lockedTabId: this.lockedTabId,
-            ownerSidePanelTabId: this.ownerSidePanelTabId,
-            controlWindowId: this.controlWindowId,
-            controlGroupId: this.controlGroupId,
-            controlGroupTabId: this.controlGroupTabId,
-        };
-
-        chrome.storage.session.set({ geminiControlState: state }).catch((error) => {
-            console.warn('[ControlManager] Failed to persist control state:', error.message);
-        });
-    }
-
-    _restoreControlState() {
-        if (typeof chrome?.storage?.session?.get !== 'function') return;
-
-        chrome.storage.session.get(['geminiControlState'], (result) => {
-            if (chrome.runtime.lastError) {
-                console.warn(
-                    '[ControlManager] Failed to restore control state:',
-                    chrome.runtime.lastError.message
-                );
-                return;
-            }
-
-            const state = result?.geminiControlState;
-            // Do not let an old storage response overwrite a newer request or stop.
-            if (
-                !state?.lockedTabId ||
-                this.controlEpoch ||
-                this.lockedTabId ||
-                this.ownerSidePanelTabId
-            )
-                return;
-
-            // Restore in-memory state. NOTE: connection.attached and
-            // connection.currentTabId are deliberately NOT restored — after an
-            // SW restart the chrome.debugger session from the previous worker
-            // may still exist at the Chrome level (the "Started debugging"
-            // infobar persists), but the new worker has no handle to it. We
-            // treat a restarted worker as "not attached"; the onDetach listener
-            // (which also matches targetTabId) reconciles state when the user
-            // cancels the leaked infobar or the tab closes.
-            if (Number.isInteger(state.lockedTabId) && state.lockedTabId > 0) {
-                this.lockedTabId = state.lockedTabId;
-                this.connection.targetTabId = state.lockedTabId;
-                // Previous SW may have been killed before detach completed,
-                // leaving the tab on the "Started debugging" infobar with no
-                // live handle. Best-effort detach so the next control action
-                // starts clean (attach will re-attach if still needed).
-                this._detachDebuggerBestEffort(state.lockedTabId);
-            }
-            if (Number.isInteger(state.ownerSidePanelTabId) && state.ownerSidePanelTabId > 0) {
-                this.ownerSidePanelTabId = state.ownerSidePanelTabId;
-            }
-            if (Number.isInteger(state.controlWindowId) && state.controlWindowId > 0) {
-                this.controlWindowId = state.controlWindowId;
-            }
-            if (Number.isInteger(state.controlGroupId) && state.controlGroupId >= 0) {
-                this.controlGroupId = state.controlGroupId;
-            }
-            if (Number.isInteger(state.controlGroupTabId) && state.controlGroupTabId > 0) {
-                this.controlGroupTabId = state.controlGroupTabId;
-            }
-
-            debugLog('[ControlManager] Restored control state from session storage:', state);
-        });
+        // A tab may have closed before the storage callback ran.
+        const epoch = this.controlEpoch;
+        const ids = new Set([this.lockedTabId, this.ownerSidePanelTabId]);
+        for (const id of ids) {
+            if (!id) continue;
+            chrome.tabs.get(id).catch(() => {
+                if (this.isControlEpochCurrent(epoch) && this._isTargetOrOwner(id)) {
+                    void this.disableControl();
+                }
+            });
+        }
+        debugLog('[ControlManager] Restored control state from session storage:', state);
     }
 
     _detachDebuggerBestEffort(tabId) {

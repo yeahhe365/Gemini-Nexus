@@ -226,14 +226,14 @@ export const ConnectionSettingsTemplate = `
 
                 <div class="mcp-tools-fieldset">
                     <div class="mcp-tools-head">
-                        <label for="mcp-tool-mode" data-i18n="mcpToolMode">Expose Tools</label>
+                        <label id="mcp-tool-mode-label" for="mcp-tool-mode" data-i18n="mcpToolMode">Expose Tools</label>
                         <div class="mcp-tools-actions">
                             <select id="mcp-tool-mode" class="settings-input settings-select mcp-tool-mode-select">
                                 <option value="all" data-i18n="mcpToolModeAll">All</option>
                                 <option value="selected" data-i18n="mcpToolModeSelected">Selected</option>
                             </select>
                             <button id="mcp-refresh-tools" class="btn-secondary mcp-refresh-btn" type="button" data-i18n="mcpRefreshTools">Refresh</button>
-                            <div class="mcp-segment" role="group" aria-label="Batch selection">
+                            <div class="mcp-segment" role="group" aria-labelledby="mcp-tool-mode-label">
                                 <button id="mcp-enable-all-tools" type="button" data-i18n="mcpEnableAllTools">All</button>
                                 <button id="mcp-disable-all-tools" type="button" data-i18n="mcpDisableAllTools">None</button>
                             </div>

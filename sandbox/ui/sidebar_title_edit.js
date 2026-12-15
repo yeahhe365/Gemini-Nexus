@@ -1,63 +1,84 @@
 import { t } from '../core/i18n.js';
+import { isImeEvent } from '../core/input_helpers.js';
 
-export function createGroupTitleEditor(controller, group) {
+function createTitleEditor(kind, value, onInput, confirm, cancel) {
     const input = document.createElement('input');
     input.type = 'text';
-    input.className = 'history-group-edit-input';
-    input.value = controller.editingGroupTitle || group.title;
-    input.setAttribute('aria-label', t('renameGroup'));
-    input.onclick = (clickEvent) => clickEvent.stopPropagation();
-    input.oninput = (inputEvent) => {
-        controller.editingGroupTitle = inputEvent.target.value;
-    };
-    input.onblur = () => controller.confirmGroupTitleEdit();
-    input.onkeydown = (keyboardEvent) => {
-        keyboardEvent.stopPropagation();
-        if (keyboardEvent.key === 'Enter' && !keyboardEvent.isComposing) {
-            keyboardEvent.preventDefault();
-            controller.confirmGroupTitleEdit();
-        } else if (keyboardEvent.key === 'Escape') {
-            keyboardEvent.preventDefault();
-            controller.cancelGroupTitleEdit();
+    input.className = 'history-' + kind + '-edit-input';
+    input.value = value;
+    input.setAttribute('aria-label', t(kind === 'group' ? 'renameGroup' : 'renameChat'));
+    input.onclick = (event) => event.stopPropagation();
+    input.oninput = () => onInput(input.value);
+    input.onblur = confirm;
+    input.onkeydown = (event) => {
+        event.stopPropagation();
+        if (isImeEvent(event)) return;
+        if (event.key === 'Enter' || event.key === 'Escape') {
+            event.preventDefault();
+            if (event.key === 'Enter') confirm();
+            else cancel();
         }
     };
     return input;
 }
 
-export function focusEditingTitleInput(controller) {
+export function createGroupTitleEditor(controller, group) {
+    return createTitleEditor(
+        'group',
+        controller.editingGroupTitle ?? group.title,
+        (value) => {
+            controller.editingGroupTitle = value;
+        },
+        () => controller.confirmGroupTitleEdit(),
+        () => controller.cancelGroupTitleEdit()
+    );
+}
+
+export function createSessionTitleEditor(controller, session) {
+    return createTitleEditor(
+        'session',
+        controller.editingSessionTitle ?? session.title,
+        (value) => {
+            controller.editingSessionTitle = value;
+        },
+        () => controller.confirmSessionTitleEdit(),
+        () => controller.cancelSessionTitleEdit()
+    );
+}
+
+export function captureEditingTitleInput(list) {
+    const active = document.activeElement;
+    if (!list.contains(active) || !active.matches('input')) return null;
+    // Chromium can fire blur during replaceChildren. A refresh must not submit a partial title.
+    active.onblur = null;
+    return active;
+}
+
+export function focusEditingTitleInput(controller, previous) {
     if (!controller.editingGroupId && !controller.editingSessionId) return;
 
     const input = controller.listEl.querySelector(
         '.history-group-edit-input, .history-session-edit-input'
     );
-    if (!input) return;
+    if (!input) {
+        // The row disappeared during a refresh. Do not reopen its editor later.
+        controller.editingGroupId = null;
+        controller.editingSessionId = null;
+        controller.editingGroupTitle = '';
+        controller.editingSessionTitle = '';
+        return;
+    }
 
     input.focus({ preventScroll: true });
-    input.select();
-}
-
-export function createSessionTitleEditor(controller, session) {
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.className = 'history-session-edit-input';
-    input.value = controller.editingSessionTitle || session.title;
-    input.setAttribute('aria-label', t('renameChat'));
-    input.onclick = (clickEvent) => clickEvent.stopPropagation();
-    input.oninput = (inputEvent) => {
-        controller.editingSessionTitle = inputEvent.target.value;
-    };
-    input.onblur = () => controller.confirmSessionTitleEdit();
-    input.onkeydown = (keyboardEvent) => {
-        keyboardEvent.stopPropagation();
-        if (keyboardEvent.key === 'Enter' && !keyboardEvent.isComposing) {
-            keyboardEvent.preventDefault();
-            controller.confirmSessionTitleEdit();
-        } else if (keyboardEvent.key === 'Escape') {
-            keyboardEvent.preventDefault();
-            controller.cancelSessionTitleEdit();
-        }
-    };
-    return input;
+    if (previous) {
+        input.setSelectionRange(
+            previous.selectionStart,
+            previous.selectionEnd,
+            previous.selectionDirection
+        );
+    } else {
+        input.select();
+    }
 }
 
 export function startSessionTitleEdit(controller, session) {

@@ -60,7 +60,7 @@ describe('page shortcut tab actions', () => {
 
         await startAreaOcrForTab(tab, imageManager);
 
-        expect(imageManager.captureScreenshot).toHaveBeenCalledWith(4);
+        expect(imageManager.captureScreenshot).toHaveBeenCalledWith(tab);
         expect(injectContentScriptsIntoTab).toHaveBeenNthCalledWith(1, tab);
         expect(injectContentScriptsIntoTab).toHaveBeenNthCalledWith(2, tab, { force: true });
         expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(9, {
@@ -120,7 +120,7 @@ describe('page shortcut tab actions', () => {
 
         await startAreaSnipForTab(tab, imageManager);
 
-        expect(imageManager.captureScreenshot).toHaveBeenCalledWith(4);
+        expect(imageManager.captureScreenshot).toHaveBeenCalledWith(tab);
         expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(9, {
             action: 'START_SELECTION',
             image: 'data:image/png;base64,BBBB',

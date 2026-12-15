@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+    appendAiMessage,
     appendAiMessageIfDisplayable,
     appendTurnToHistory,
     appendUserMessage,
@@ -10,6 +11,25 @@ import {
 describe('history_manager', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+    });
+
+    it('retains the duplicate-send guard when storing a Web read error', async () => {
+        const sessions = [{ id: 'session-1', messages: [] }];
+        globalThis.chrome = {
+            runtime: { sendMessage: vi.fn(async () => {}) },
+            storage: {
+                local: {
+                    get: vi.fn(async () => ({ geminiSessions: sessions })),
+                    set: vi.fn(async () => {}),
+                },
+            },
+        };
+        await appendAiMessage('session-1', { text: 'Read failed', webSent: true });
+        expect(sessions[0].messages[0]).toMatchObject({
+            webSent: true,
+            retryable: false,
+            text: 'Read failed',
+        });
     });
 
     it('appends a complete quick-ask continuation turn to an existing session', async () => {
@@ -280,6 +300,96 @@ describe('history_manager', () => {
                 }),
             ],
         });
+    });
+
+    it('rejects edits based on stale messages without overwriting the current reply', async () => {
+        const session = {
+            id: 'chat',
+            timestamp: 200,
+            title: 'Original',
+            messages: [
+                { role: 'user', text: 'Original' },
+                { role: 'ai', text: 'new' },
+            ],
+        };
+        globalThis.chrome = {
+            runtime: { sendMessage: vi.fn(async () => {}) },
+            storage: {
+                local: {
+                    get: vi.fn(async () => ({ geminiSessions: [session] })),
+                    set: vi.fn(async () => {}),
+                },
+            },
+        };
+        await expect(
+            replaceSessionSnapshot({
+                id: 'chat',
+                timestamp: 300,
+                title: 'Edited',
+                messages: [{ role: 'user', text: 'Edited' }],
+                editBase: { timestamp: 100, messageCount: 1, title: 'Original' },
+            })
+        ).resolves.toBe(false);
+        expect(chrome.storage.local.set).not.toHaveBeenCalled();
+    });
+
+    it('applies a valid edit before the side panel saves, without storing edit metadata', async () => {
+        const saved = {
+            id: 'chat',
+            timestamp: 100,
+            title: 'Original',
+            messages: [{ role: 'user', text: 'Original' }],
+        };
+        globalThis.chrome = {
+            runtime: { sendMessage: vi.fn(async () => {}) },
+            storage: {
+                local: {
+                    get: vi.fn(async () => ({ geminiSessions: [saved] })),
+                    set: vi.fn(async () => {}),
+                },
+            },
+        };
+        const edited = {
+            id: 'chat',
+            timestamp: 300,
+            title: 'Edited',
+            messages: [{ role: 'user', text: 'Edited' }],
+        };
+        await expect(
+            replaceSessionSnapshot({
+                ...edited,
+                editBase: { timestamp: 100, messageCount: 1, title: 'Original' },
+            })
+        ).resolves.toBe(true);
+        expect(chrome.storage.local.set).toHaveBeenCalledExactlyOnceWith({
+            geminiSessions: [edited],
+        });
+    });
+
+    it('recognizes the same edit saved by the side panel and preserves a subsequent rename', async () => {
+        const saved = {
+            id: 'chat',
+            timestamp: 300,
+            title: 'Renamed',
+            messages: [{ role: 'user', text: 'Edited' }],
+        };
+        globalThis.chrome = {
+            runtime: { sendMessage: vi.fn(async () => {}) },
+            storage: {
+                local: {
+                    get: vi.fn(async () => ({ geminiSessions: [saved] })),
+                    set: vi.fn(async () => {}),
+                },
+            },
+        };
+        await expect(
+            replaceSessionSnapshot({
+                ...saved,
+                title: 'Edited',
+                editBase: { timestamp: 100, messageCount: 2, title: 'Original' },
+            })
+        ).resolves.toBe(true);
+        expect(chrome.storage.local.set).not.toHaveBeenCalled();
     });
 
     it('serializes concurrent writes so neither clobbers the other', async () => {

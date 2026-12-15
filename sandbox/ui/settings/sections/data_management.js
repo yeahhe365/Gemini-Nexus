@@ -5,7 +5,6 @@ import { getSettingsElement } from '../dom.js';
 export class DataManagementSection {
     constructor(callbacks) {
         this.callbacks = callbacks || {};
-        this.elements = {};
         this.queryElements();
         this.bindEvents();
     }
@@ -23,45 +22,30 @@ export class DataManagementSection {
     }
 
     bindEvents() {
-        if (this.elements.btnDownloadLogs) {
-            this.elements.btnDownloadLogs.addEventListener('click', () => {
-                if (this.callbacks.onDownloadLogs) this.callbacks.onDownloadLogs();
-            });
-        }
+        const {
+            btnDownloadLogs,
+            btnExportHistory,
+            btnExportSettings,
+            btnImportHistory,
+            inputImportHistory,
+            btnImportSettings,
+            inputImportSettings,
+        } = this.elements;
+        btnDownloadLogs?.addEventListener('click', () => this.callbacks.onDownloadLogs?.());
+        btnExportHistory?.addEventListener('click', () => this.callbacks.onExportHistory?.());
+        btnExportSettings?.addEventListener('click', () => this.callbacks.onExportSettings?.());
+        this.bindImport(btnImportHistory, inputImportHistory, (payload) =>
+            this.callbacks.onImportHistory?.(payload)
+        );
+        this.bindImport(btnImportSettings, inputImportSettings, (payload) =>
+            this.callbacks.onImportSettings?.(payload)
+        );
+    }
 
-        if (this.elements.btnExportHistory) {
-            this.elements.btnExportHistory.addEventListener('click', () => {
-                if (this.callbacks.onExportHistory) this.callbacks.onExportHistory();
-            });
-        }
-
-        if (this.elements.btnImportHistory && this.elements.inputImportHistory) {
-            this.elements.btnImportHistory.addEventListener('click', () => {
-                this.elements.inputImportHistory.click();
-            });
-            this.elements.inputImportHistory.addEventListener('change', () => {
-                this.importJsonFile(this.elements.inputImportHistory, (payload) => {
-                    if (this.callbacks.onImportHistory) this.callbacks.onImportHistory(payload);
-                });
-            });
-        }
-
-        if (this.elements.btnExportSettings) {
-            this.elements.btnExportSettings.addEventListener('click', () => {
-                if (this.callbacks.onExportSettings) this.callbacks.onExportSettings();
-            });
-        }
-
-        if (this.elements.btnImportSettings && this.elements.inputImportSettings) {
-            this.elements.btnImportSettings.addEventListener('click', () => {
-                this.elements.inputImportSettings.click();
-            });
-            this.elements.inputImportSettings.addEventListener('change', () => {
-                this.importJsonFile(this.elements.inputImportSettings, (payload) => {
-                    if (this.callbacks.onImportSettings) this.callbacks.onImportSettings(payload);
-                });
-            });
-        }
+    bindImport(button, input, onLoaded) {
+        if (!button || !input) return;
+        button.addEventListener('click', () => input.click());
+        input.addEventListener('change', () => this.importJsonFile(input, onLoaded));
     }
 
     importJsonFile(input, onLoaded) {

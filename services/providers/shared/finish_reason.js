@@ -10,6 +10,15 @@ const FILTER_REASONS = new Set([
     'blocklist',
     'prohibited_content',
     'spii',
+    'image_safety',
+    'image_prohibited_content',
+    'image_recitation',
+]);
+const INCOMPLETE_REASONS = new Set([
+    'pause_turn',
+    'malformed_function_call',
+    'unexpected_tool_call',
+    'too_many_tool_calls',
 ]);
 
 /**
@@ -22,11 +31,17 @@ const FILTER_REASONS = new Set([
 export function describeFinishReason(reason) {
     if (!reason || typeof reason !== 'string') return null;
     const normalized = reason.trim().toLowerCase();
+    if (normalized === 'model_context_window_exceeded') {
+        return 'Response truncated: the model context window was exceeded. Please shorten the conversation.';
+    }
     if (LENGTH_REASONS.has(normalized)) {
         return 'Response truncated: the output token limit was reached. Please retry with a shorter request or a higher limit.';
     }
     if (FILTER_REASONS.has(normalized)) {
         return 'Response blocked: the request or response was flagged by content filters. Please rephrase and retry.';
+    }
+    if (INCOMPLETE_REASONS.has(normalized)) {
+        return `Response incomplete: the provider stopped generation (${normalized}).`;
     }
     return null;
 }
@@ -39,4 +54,8 @@ export function describeFinishReason(reason) {
 export function throwIfTruncated(reason) {
     const message = describeFinishReason(reason);
     if (message) throw new Error(message);
+}
+
+export function assertReplyText(text) {
+    if (!text.trim()) throw new Error('Empty response: the provider returned no text.');
 }

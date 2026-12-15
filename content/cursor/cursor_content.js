@@ -5,7 +5,9 @@
 
 const CURSOR_SIZE = 24;
 const HALF_CURSOR_SIZE = CURSOR_SIZE / 2;
-const DEFAULT_ROTATION = normalizeDegrees(-44);
+const CURSOR_CLICK_ANGLE_DEGREES = -44;
+const DEFAULT_ROTATION = normalizeDegrees(CURSOR_CLICK_ANGLE_DEGREES);
+const CLICK_TANGENT = degreesToPoint(CURSOR_CLICK_ANGLE_DEGREES);
 const FALLBACK_X_RATIO = 0.58;
 const FALLBACK_Y_RATIO = 0.55;
 const SHORT_MOVE_MAX_DISTANCE = 196;
@@ -15,7 +17,6 @@ const FRAME_SECONDS = 1 / 60;
 const SPRING_STEP_SECONDS = 1 / 240;
 const MAX_SPRING_CATCHUP_SECONDS = 1;
 const SPRING_SETTLE_THRESHOLD = 0.001 * 60;
-const CURSOR_CLICK_ANGLE_DEGREES = -44;
 const BEZIER_DAMPING_FRACTION = 0.9;
 const MIN_BEZIER_RESPONSE = 0.12;
 const MAX_BEZIER_RESPONSE = 2.2;
@@ -28,7 +29,7 @@ const PATH_CONFIG = {
     arcSize: 0.2765523188064277,
     boundsMargin: 20,
     candidateCount: 20,
-    clickAngleDegrees: CURSOR_CLICK_ANGLE_DEGREES,
+    samplesPerSegment: 24,
     endpointHandle: 0.15,
     startHandle: 0.41960295031576633,
 };
@@ -69,7 +70,7 @@ class CursorMotion {
         const target = cursorPoint(cursor, input.viewportSize);
         const visible = input.isVisible && cursor?.visible !== false;
         const moveSequence = Number.isInteger(cursor?.moveSequence) ? cursor.moveSequence : null;
-        const cursorKey = moveSequence == null ? null : `${input.turnKey ?? ''}:${moveSequence}`;
+        const cursorKey = moveSequence == null ? null : `${turnKey}:${moveSequence}`;
 
         if (!this.state) {
             this.state = createMotionState(target, visible, now);
@@ -94,46 +95,20 @@ class CursorMotion {
         state.thinkStartedAt = null;
         state.moveSequence = moveSequence;
 
-        const isNewMove = cursorKey !== state.cursorKey;
-        if (isNewMove) {
-            state.cursorKey = cursorKey;
-            state.arrivedKey = null;
-            const distance = pointDistance(state.point, target);
-            const appeared = visible && state.visibilitySpring.value <= 0.001;
+        if (cursorKey === state.cursorKey) return this.tick(now);
 
-            if (cursor.animateMovement === false || appeared || distance < 0.5) {
-                snapToPoint(state, target);
-                state.motion = null;
-                state.arrivedKey = cursorKey;
-                return this.renderFrame(moveSequence);
-            }
-
-            const path = createCursorPath({
-                bounds: input.viewportSize,
-                end: target,
-                start: state.point,
-            });
-            state.thinkStartedAt = null;
-            if (path.mode === 'bezier') {
-                const response = bezierSpringResponse(path);
-                setPositionSpringResponse(
-                    state,
-                    positionSpringResponse(response.response),
-                    response.dampingFraction
-                );
-                state.motion = {
-                    ...path,
-                    progressSpring: spring(0, 1, response.response, response.dampingFraction),
-                };
-            } else {
-                setPositionSpringResponse(state, RESPONSE.position, DAMPING.position);
-                state.motion = {
-                    ...path,
-                    progressSpring: spring(0, 1, RESPONSE.scoot, DAMPING.scoot),
-                };
-            }
+        state.cursorKey = cursorKey;
+        state.arrivedKey = null;
+        const distance = pointDistance(state.point, target);
+        const appeared = visible && state.visibilitySpring.value <= 0.001;
+        if (cursor.animateMovement === false || appeared || distance < 0.5) {
+            snapToPoint(state, target);
+            state.motion = null;
+            state.arrivedKey = cursorKey;
+            return this.renderFrame(moveSequence);
         }
 
+        state.motion = createCursorMotion(state, target, input.viewportSize, distance);
         return this.tick(now);
     }
 
@@ -141,8 +116,7 @@ class CursorMotion {
         const state = this.state;
         if (!state) return emptyFrame();
 
-        // 复刻 browser-control-bridge:用真实 elapsed(含高刷屏 ~1/120s)让动画与墙钟同步;
-        // 仅首帧 elapsed===0 时补一个名义帧。统一垫到 1/60s 会让 120Hz+ 屏幕光标跑快约 2 倍。
+        // Only the first tick needs a nominal frame. Use real elapsed time at high refresh rates.
         const elapsed = (now - state.lastTime) / 1_000;
         const deltaSeconds = elapsed === 0 ? FRAME_SECONDS : Math.max(0, elapsed);
         state.lastTime = now;
@@ -156,51 +130,19 @@ class CursorMotion {
         if (!state) return null;
 
         let arrivedMoveSequence = null;
-        if (state.motion?.mode === 'bezier') {
-            const motion = state.motion;
+        const { motion } = state;
+        if (motion) {
             stepSpring(motion.progressSpring, deltaSeconds);
-            const progress = clamp(motion.progressSpring.value, 0, 1);
-            const sample = sampleBezierPath(motion, progress);
-            state.positionXSpring.target = sample.point.x;
-            state.positionYSpring.target = sample.point.y;
-            setRotationalTarget(state.rotationSpring, rotationForTangent(sample.tangent));
-            state.scootAxisSpring.target = 0;
-            state.scootStretchSpring.target = 1;
-            state.scootRotationSpring.target = 0;
-            state.stretchSpring.target = stretchForSpeed(stepPosition(state, deltaSeconds).speed);
+            const { progress, target } =
+                motion.mode === 'bezier'
+                    ? stepBezier(state, motion, deltaSeconds)
+                    : stepScoot(state, motion, deltaSeconds);
             if (
                 progress >= 0.999 &&
                 Math.abs(motion.progressSpring.velocity) < 0.01 &&
-                pointArrived(state, sample.point)
+                pointArrived(state, target)
             ) {
-                snapToPoint(state, sample.point);
-                state.motion = null;
-                state.thinkStartedAt = state.lastTime;
-                arrivedMoveSequence = this.markArrived();
-            }
-        } else if (state.motion?.mode === 'scoot') {
-            const motion = state.motion;
-            stepSpring(motion.progressSpring, deltaSeconds);
-            state.positionXSpring.target = motion.end.x;
-            state.positionYSpring.target = motion.end.y;
-            state.rotationSpring.target = DEFAULT_ROTATION;
-            state.scootAxisSpring.target = motion.axisRotation;
-            const progress = progressBetween(
-                stepPosition(state, deltaSeconds).point,
-                motion.start,
-                motion.end
-            );
-            const wave = Math.sin(clamp(progress, 0, 1) * Math.PI);
-            state.scootStretchSpring.target = interpolate(1, interpolate(1, 0, wave), 0.15);
-            state.scootRotationSpring.target = motion.rotationTarget * wave;
-            state.stretchSpring.target = 1;
-            if (
-                progress >= 0.999 &&
-                Math.abs(motion.progressSpring.velocity) < 0.01 &&
-                pointArrived(state, motion.end)
-            ) {
-                snapToPoint(state, motion.end);
-                resetScoot(state);
+                snapToPoint(state, target);
                 state.motion = null;
                 state.thinkStartedAt = state.lastTime;
                 arrivedMoveSequence = this.markArrived();
@@ -232,24 +174,22 @@ class CursorMotion {
         const baseScale = interpolate(0.4, 1, visibility);
         const blur = interpolate(5, 0, visibility);
         const scootStretch = clamp(state.scootStretchSpring.value, 0, 1);
-        const rotation = currentRotation(state, state.lastTime);
-        const transform = [
-            `translate3d(${round(state.point.x - HALF_CURSOR_SIZE)}px, ${round(state.point.y - HALF_CURSOR_SIZE)}px, 0)`,
-        ];
+        const scootAxis = state.scootAxisSpring.value;
+        const rotation = currentRotation(state, state.lastTime) + state.scootRotationSpring.value;
+        const x = round(state.point.x - HALF_CURSOR_SIZE);
+        const y = round(state.point.y - HALF_CURSOR_SIZE);
+        const transform = [`translate3d(${x}px, ${y}px, 0)`];
 
-        if (
-            Math.abs(shortestAngle(0, state.scootAxisRotation)) > 0.001 ||
-            Math.abs(scootStretch - 1) > 0.001
-        ) {
+        if (Math.abs(shortestAngle(0, scootAxis)) > 0.001 || Math.abs(scootStretch - 1) > 0.001) {
             transform.push(
-                `rotate(${round(state.scootAxisRotation)}deg)`,
+                `rotate(${round(scootAxis)}deg)`,
                 `scale(1, ${round(scootStretch)})`,
-                `rotate(${round(-state.scootAxisRotation)}deg)`
+                `rotate(${round(-scootAxis)}deg)`
             );
         }
 
         transform.push(
-            `rotate(${round(normalizeDegrees(rotation + state.scootRotationSpring.value))}deg)`,
+            `rotate(${round(normalizeDegrees(rotation))}deg)`,
             `scale(${round(state.stretchSpring.value * baseScale)}, ${round(baseScale)})`
         );
 
@@ -371,194 +311,131 @@ class CursorOverlay {
     }
 }
 
-function createCursorPath(args) {
-    if (pointDistance(args.start, args.end) <= SHORT_MOVE_MAX_DISTANCE) {
-        const direction = normalizePoint({
-            x: args.end.x - args.start.x,
-            y: args.end.y - args.start.y,
-        });
+function createCursorMotion(state, end, bounds, distance) {
+    const start = state.point;
+    const direction = { x: (end.x - start.x) / distance, y: (end.y - start.y) / distance };
+    if (distance <= SHORT_MOVE_MAX_DISTANCE) {
+        setPositionSpringResponse(state, RESPONSE.position, DAMPING.position);
         return {
-            axisRotation:
-                pointDistance({ x: 0, y: 0 }, direction) < 0.001
-                    ? 0
-                    : (Math.atan2(direction.y, direction.x) * 180) / Math.PI,
-            end: args.end,
             mode: 'scoot',
-            rotationTarget: clamp(direction.x * 0.75 + -direction.y * 0.62, -1, 1) * 70,
-            start: args.start,
+            start,
+            end,
+            axisRotation: (Math.atan2(direction.y, direction.x) * 180) / Math.PI,
+            rotationTarget: clamp(direction.x * 0.75 - direction.y * 0.62, -1, 1) * 70,
+            progressSpring: spring(0, 1, RESPONSE.scoot, DAMPING.scoot),
         };
     }
 
-    return selectBezierCandidate(buildBezierCandidates(args), args.bounds);
+    const candidates = buildBezierCandidates(start, end, bounds, distance, direction);
+    const { path, metrics } = selectBezierCandidate(candidates, bounds);
+    const response = pathSpringResponse(path, metrics);
+    setPositionSpringResponse(state, positionSpringResponse(response), BEZIER_DAMPING_FRACTION);
+    return { ...path, progressSpring: spring(0, 1, response, BEZIER_DAMPING_FRACTION) };
 }
 
-function buildBezierCandidates(args) {
-    const clickTangent = degreesToPoint(PATH_CONFIG.clickAngleDegrees);
-    const distance = pointDistance(args.start, args.end);
-    const delta = { x: args.end.x - args.start.x, y: args.end.y - args.start.y };
-    const travelTangent = normalizePoint(delta);
-    const startControlDistance = Math.max(
-        48,
-        Math.min(640, distance * PATH_CONFIG.startHandle, distance * 0.9)
-    );
-    const endControlDistance = Math.max(
-        48,
-        Math.min(640, distance * PATH_CONFIG.endpointHandle, distance * 0.9)
-    );
-    const endTangent = { x: -clickTangent.x, y: -clickTangent.y };
-    const startControl = advanceWithinBounds(
-        args.bounds,
-        args.start,
-        clickTangent,
-        startControlDistance
-    );
-    const endControl = advanceWithinBounds(args.bounds, args.end, endTangent, endControlDistance);
-    const normal = { x: -travelTangent.y, y: travelTangent.x };
-    const normalSign = normal.x * clickTangent.x + normal.y * clickTangent.y >= 0 ? 1 : -1;
-    const naturalArcNormal = { x: normal.x * normalSign, y: normal.y * normalSign };
-    const midpoint = midpointBetween(args.start, args.end);
-    const compactStartControl = advanceWithinBounds(
-        args.bounds,
-        args.start,
-        clickTangent,
-        startControlDistance * 0.65
-    );
-    const compactEndControl = advanceWithinBounds(
-        args.bounds,
-        args.end,
-        endTangent,
-        endControlDistance * 0.65
-    );
-    const arcDistance = Math.max(50, Math.min(520, distance * PATH_CONFIG.arcSize));
-    const arcHandleDistance = Math.max(38, Math.min(440, distance * PATH_CONFIG.arcFlow));
-    const arcDistanceScales = [0.55, 0.8, 1.05];
-    const arcHandleScales = [0.65, 1, 1.35];
-    const candidates = [
-        directBezierPath(args.start, args.end, startControl, endControl),
-        directBezierPath(args.start, args.end, compactStartControl, compactEndControl),
-    ];
+function stepBezier(state, motion, deltaSeconds) {
+    const progress = clamp(motion.progressSpring.value, 0, 1);
+    const { point, tangent } = sampleBezierPath(motion, progress);
+    state.positionXSpring.target = point.x;
+    state.positionYSpring.target = point.y;
+    setRotationalTarget(state.rotationSpring, rotationForTangent(tangent));
+    state.scootAxisSpring.target = 0;
+    state.scootStretchSpring.target = 1;
+    state.scootRotationSpring.target = 0;
+    state.stretchSpring.target = stretchForSpeed(stepPosition(state, deltaSeconds).speed);
+    return { progress, target: point };
+}
 
-    for (const arcDistanceScale of arcDistanceScales) {
-        for (const arcHandleScale of arcHandleScales) {
-            addArcCandidates({
-                arcDistance,
-                arcDistanceScale,
-                arcHandleDistance,
-                arcHandleScale,
-                candidates,
-                clickTangent,
-                end: args.end,
-                endControl,
-                midpoint,
-                naturalArcNormal,
-                start: args.start,
-                startControl,
-                startControlDistance,
-                travelTangent,
-            });
+function stepScoot(state, motion, deltaSeconds) {
+    state.positionXSpring.target = motion.end.x;
+    state.positionYSpring.target = motion.end.y;
+    state.rotationSpring.target = DEFAULT_ROTATION;
+    state.scootAxisSpring.target = motion.axisRotation;
+    // Short moves follow the cursor position, even if the progress spring settles first.
+    const { point } = stepPosition(state, deltaSeconds);
+    const progress = progressBetween(point, motion.start, motion.end);
+    const wave = Math.sin(progress * Math.PI);
+    state.scootStretchSpring.target = interpolate(1, interpolate(1, 0, wave), 0.15);
+    state.scootRotationSpring.target = motion.rotationTarget * wave;
+    state.stretchSpring.target = 1;
+    return { progress, target: motion.end };
+}
+
+function buildBezierCandidates(start, end, bounds, distance, direction) {
+    const handleLength = (ratio) => clamp(Math.min(distance * ratio, distance * 0.9), 48, 640);
+    const startLength = handleLength(PATH_CONFIG.startHandle);
+    const endLength = handleLength(PATH_CONFIG.endpointHandle);
+    const endTangent = { x: -CLICK_TANGENT.x, y: -CLICK_TANGENT.y };
+    const alignment = direction.x * CLICK_TANGENT.x + direction.y * CLICK_TANGENT.y;
+    const alignmentPenalty = clamp((-alignment - 0.08) / 0.92, 0, 1);
+    const directPath = (scale) => {
+        const control1 = advanceWithinBounds(bounds, start, CLICK_TANGENT, startLength * scale);
+        const control2 = advanceWithinBounds(bounds, end, endTangent, endLength * scale);
+        return {
+            mode: 'bezier',
+            start,
+            end,
+            distance,
+            alignmentPenalty,
+            arc: null,
+            segments: [{ control1, control2, end }],
+        };
+    };
+    const direct = directPath(1);
+    const candidates = [direct, directPath(0.65)];
+    const midpoint = midpointBetween(start, end);
+    const normal = { x: -direction.y, y: direction.x };
+    const side = normal.x * CLICK_TANGENT.x + normal.y * CLICK_TANGENT.y >= 0 ? 1 : -1;
+    const arcDistance = clamp(distance * PATH_CONFIG.arcSize, 50, 520);
+    const arcHandle = clamp(distance * PATH_CONFIG.arcFlow, 38, 440);
+    // Keep the preferred side first. Ties are resolved by candidate order.
+    for (const scale of [0.55, 0.8, 1.05]) {
+        const offset = arcDistance * scale;
+        const arcAt = (sign) => ({
+            x: midpoint.x + normal.x * sign * offset + CLICK_TANGENT.x * startLength * 0.16,
+            y: midpoint.y + normal.y * sign * offset + CLICK_TANGENT.y * startLength * 0.16,
+        });
+        const preferred = arcAt(side);
+        const mirrored = arcAt(-side);
+        for (const handleScale of [0.65, 1, 1.35]) {
+            const handle = arcHandle * handleScale;
+            candidates.push(arcBezierPath(direct, preferred, direction, handle));
+            candidates.push(arcBezierPath(direct, mirrored, direction, handle));
         }
     }
-
     return candidates.slice(0, PATH_CONFIG.candidateCount);
 }
 
-function addArcCandidates(args) {
-    addArcCandidate({ ...args, arcNormal: args.naturalArcNormal });
-    addArcCandidate({
-        ...args,
-        arcNormal: { x: -args.naturalArcNormal.x, y: -args.naturalArcNormal.y },
-    });
-}
-
-function addArcCandidate(args) {
-    const arcOffset = args.arcDistance * args.arcDistanceScale;
-    const arcHandle = args.arcHandleDistance * args.arcHandleScale;
-    const arc = {
-        x:
-            args.midpoint.x +
-            args.arcNormal.x * arcOffset +
-            args.clickTangent.x * args.startControlDistance * 0.16,
-        y:
-            args.midpoint.y +
-            args.arcNormal.y * arcOffset +
-            args.clickTangent.y * args.startControlDistance * 0.16,
-    };
-    const arcIn = {
-        x: arc.x - args.travelTangent.x * arcHandle,
-        y: arc.y - args.travelTangent.y * arcHandle,
-    };
-    const arcOut = {
-        x: arc.x + args.travelTangent.x * arcHandle,
-        y: arc.y + args.travelTangent.y * arcHandle,
-    };
-
-    args.candidates.push(
-        arcBezierPath({
-            arc,
-            arcIn,
-            arcOut,
-            end: args.end,
-            endControl: args.endControl,
-            start: args.start,
-            startControl: args.startControl,
-        })
-    );
-}
-
-function directBezierPath(start, end, startControl, endControl) {
+function arcBezierPath(direct, arc, direction, handle) {
+    const { control1, control2, end } = direct.segments[0];
+    const dx = direction.x * handle;
+    const dy = direction.y * handle;
+    const arcIn = { x: arc.x - dx, y: arc.y - dy };
+    const arcOut = { x: arc.x + dx, y: arc.y + dy };
     return {
-        arc: null,
-        arcIn: null,
-        arcOut: null,
-        end,
-        endControl,
-        mode: 'bezier',
-        segments: [{ control1: startControl, control2: endControl, end }],
-        start,
-        startControl,
-    };
-}
-
-function arcBezierPath(args) {
-    return {
-        arc: args.arc,
-        arcIn: args.arcIn,
-        arcOut: args.arcOut,
-        end: args.end,
-        endControl: args.endControl,
-        mode: 'bezier',
+        ...direct,
+        arc,
         segments: [
-            { control1: args.startControl, control2: args.arcIn, end: args.arc },
-            { control1: args.arcOut, control2: args.endControl, end: args.end },
+            { control1, control2: arcIn, end: arc },
+            { control1: arcOut, control2, end },
         ],
-        start: args.start,
-        startControl: args.startControl,
     };
 }
 
 function selectBezierCandidate(candidates, bounds) {
-    const first = candidates[0];
-    if (!first) throw new Error('Cursor motion requires at least one candidate');
-
-    let bestInBounds = first;
-    let bestInBoundsScore = Number.POSITIVE_INFINITY;
-    let bestOverall = first;
-    let bestOverallScore = Number.POSITIVE_INFINITY;
-
-    for (const candidate of candidates) {
-        const metrics = pathMetrics(candidate, bounds);
-        const score = pathScore(candidate, metrics);
-        if (score < bestOverallScore) {
-            bestOverall = candidate;
-            bestOverallScore = score;
-        }
-        if (metrics.staysInBounds && score < bestInBoundsScore) {
+    let bestInBounds = null;
+    let bestOverall = null;
+    for (const path of candidates) {
+        const metrics = pathMetrics(path, bounds);
+        const score = pathScore(path, metrics);
+        const candidate = { path, metrics, score };
+        if (!bestOverall || score < bestOverall.score) bestOverall = candidate;
+        if (metrics.staysInBounds && (!bestInBounds || score < bestInBounds.score)) {
             bestInBounds = candidate;
-            bestInBoundsScore = score;
         }
     }
-
-    return bestInBoundsScore === Number.POSITIVE_INFINITY ? bestOverall : bestInBounds;
+    if (!bestOverall) throw new Error('Cursor motion requires at least one candidate');
+    return bestInBounds ?? bestOverall;
 }
 
 function pathMetrics(path, bounds) {
@@ -573,27 +450,29 @@ function pathMetrics(path, bounds) {
         bounds == null || pointInsideBounds(path.start, bounds, PATH_CONFIG.boundsMargin);
 
     for (const segment of path.segments) {
-        for (let step = 1; step <= 24; step += 1) {
+        for (let step = 1; step <= PATH_CONFIG.samplesPerSegment; step += 1) {
             const point = cubicPoint(
                 segmentStart,
                 segment.control1,
                 segment.control2,
                 segment.end,
-                step / 24
+                step / PATH_CONFIG.samplesPerSegment
             );
-            length += pointDistance(previousPoint, point);
+            const dx = point.x - previousPoint.x;
+            const dy = point.y - previousPoint.y;
+            const stepLength = Math.hypot(dx, dy);
+            length += stepLength;
             if (bounds)
                 staysInBounds =
                     staysInBounds && pointInsideBounds(point, bounds, PATH_CONFIG.boundsMargin);
 
-            const delta = { x: point.x - previousPoint.x, y: point.y - previousPoint.y };
-            if (pointDistance({ x: 0, y: 0 }, delta) > 0.01) {
-                const angle = Math.atan2(delta.y, delta.x);
+            if (stepLength > 0.01) {
+                const angle = Math.atan2(dy, dx);
                 if (previousAngle != null) {
-                    const change = angleDeltaRadians(previousAngle, angle);
+                    const change = Math.abs(angleDeltaRadians(previousAngle, angle));
                     angleChangeEnergy += change * change;
-                    maxAngleChange = Math.max(maxAngleChange, Math.abs(change));
-                    totalTurn += Math.abs(change);
+                    maxAngleChange = Math.max(maxAngleChange, change);
+                    totalTurn += change;
                 }
                 previousAngle = angle;
             }
@@ -603,34 +482,27 @@ function pathMetrics(path, bounds) {
         segmentStart = segment.end;
     }
 
-    return { angleChangeEnergy, length, maxAngleChange, staysInBounds, totalTurn };
+    const extraLengthRatio = Math.max(0, length / path.distance - 1);
+    return {
+        angleChangeEnergy,
+        length,
+        maxAngleChange,
+        staysInBounds,
+        totalTurn,
+        extraLengthRatio,
+    };
 }
 
 function pathScore(path, metrics) {
-    const directDistance = Math.max(1, pointDistance(path.start, path.end));
-    const extraLengthRatio = Math.max(0, metrics.length / directDistance - 1);
     const arcPenalty = path.arc == null ? 0 : 45;
     return (
         metrics.length +
-        extraLengthRatio * 320 +
+        metrics.extraLengthRatio * 320 +
         metrics.angleChangeEnergy * 140 +
         metrics.maxAngleChange * 180 +
         metrics.totalTurn * 18 +
-        pathStartAlignmentPenalty(path) * 90 +
+        path.alignmentPenalty * 90 +
         arcPenalty
-    );
-}
-
-function pathStartAlignmentPenalty(path) {
-    const clickTangent = degreesToPoint(PATH_CONFIG.clickAngleDegrees);
-    const travelTangent = normalizePoint({
-        x: path.end.x - path.start.x,
-        y: path.end.y - path.start.y,
-    });
-    return clamp(
-        (-(travelTangent.x * clickTangent.x + travelTangent.y * clickTangent.y) - 0.08) / 0.92,
-        0,
-        1
     );
 }
 
@@ -643,14 +515,12 @@ function createMotionState(point, visible, now) {
         point,
         positionXSpring: spring(point.x, point.x, RESPONSE.position, DAMPING.position),
         positionYSpring: spring(point.y, point.y, RESPONSE.position, DAMPING.position),
-        rotation: DEFAULT_ROTATION,
         rotationSpring: spring(
             DEFAULT_ROTATION,
             DEFAULT_ROTATION,
             RESPONSE.rotation,
             DAMPING.rotation
         ),
-        scootAxisRotation: 0,
         scootAxisSpring: spring(0, 0, RESPONSE.rotation, DAMPING.rotation),
         scootRotationSpring: spring(0, 0, RESPONSE.scootRotation, DAMPING.scootRotation),
         scootStretchSpring: spring(1, 1, RESPONSE.scootStretch, DAMPING.scootStretch),
@@ -675,8 +545,6 @@ function stepPosition(state, deltaSeconds) {
     stepSpring(state.scootAxisSpring, deltaSeconds);
     const point = { x: state.positionXSpring.value, y: state.positionYSpring.value };
     state.point = point;
-    state.rotation = state.rotationSpring.value;
-    state.scootAxisRotation = state.scootAxisSpring.value;
     return {
         point,
         speed: pointDistance(previous, point) / Math.max(deltaSeconds, SPRING_STEP_SECONDS),
@@ -688,16 +556,10 @@ function snapToPoint(state, point) {
     resetSpring(state.positionXSpring, point.x);
     resetSpring(state.positionYSpring, point.y);
     resetSpring(state.rotationSpring, DEFAULT_ROTATION);
-    state.rotation = DEFAULT_ROTATION;
-    resetScoot(state);
     resetSpring(state.stretchSpring, 1);
-}
-
-function resetScoot(state) {
     resetSpring(state.scootAxisSpring, 0);
     resetSpring(state.scootRotationSpring, 0);
     resetSpring(state.scootStretchSpring, 1);
-    state.scootAxisRotation = 0;
 }
 
 function pointArrived(state, target) {
@@ -775,19 +637,9 @@ function stretchForSpeed(speed) {
     return clamp(1 - speed / 5_500, 0.65, 1);
 }
 
-function bezierSpringResponse(path) {
-    return {
-        dampingFraction: BEZIER_DAMPING_FRACTION,
-        response: pathSpringResponse(path),
-    };
-}
-
-function pathSpringResponse(path) {
-    const metrics = pathMetrics(path);
-    const directDistance = Math.max(1, pointDistance(path.start, path.end));
-    const extraLengthRatio = Math.max(0, metrics.length / directDistance - 1);
+function pathSpringResponse(path, metrics) {
     const lengthAmount = clamp((metrics.length - 180) / 760, 0, 1);
-    const extraLengthAmount = clamp(extraLengthRatio / 0.55, 0, 1);
+    const extraLengthAmount = clamp(metrics.extraLengthRatio / 0.55, 0, 1);
     const turnAmount = clamp(metrics.totalTurn / (Math.PI * 1.4), 0, 1);
     const angleEnergyAmount = clamp(metrics.angleChangeEnergy / 1.25, 0, 1);
     const complexity = clamp(
@@ -795,7 +647,7 @@ function pathSpringResponse(path) {
         0,
         1
     );
-    const alignment = pathStartAlignmentPenalty(path) * 0.28;
+    const alignment = path.alignmentPenalty * 0.28;
     const arcBonus = path.arc == null ? 0 : 0.04;
     const arcMultiplier = path.arc == null ? 1 : 0.9;
     return clamp(
@@ -819,21 +671,19 @@ function setPositionSpringResponse(state, response, dampingFraction) {
 }
 
 function currentRotation(state, now) {
-    if (state.thinkStartedAt == null) return state.rotation;
+    const rotation = state.rotationSpring.value;
+    if (state.thinkStartedAt == null) return rotation;
     const elapsedSeconds = (now - state.thinkStartedAt) / 1_000;
-    if (elapsedSeconds < 0) return state.rotation;
-
-    const progress = Math.min(1, elapsedSeconds / THINK_DURATION_SECONDS);
-    const envelope = Math.sin(progress * Math.PI);
-    const offset =
-        Math.sin((elapsedSeconds / THINK_PERIOD_SECONDS) * Math.PI * 2) *
-        envelope *
-        THINK_ROTATION_DEGREES;
-    if (progress >= 1) {
+    if (elapsedSeconds < 0) return rotation;
+    if (elapsedSeconds >= THINK_DURATION_SECONDS) {
         state.thinkStartedAt = null;
-        return state.rotation;
+        return rotation;
     }
-    return state.rotation + offset;
+
+    const progress = elapsedSeconds / THINK_DURATION_SECONDS;
+    const envelope = Math.sin(progress * Math.PI);
+    const wave = Math.sin((elapsedSeconds / THINK_PERIOD_SECONDS) * Math.PI * 2);
+    return rotation + wave * envelope * THINK_ROTATION_DEGREES;
 }
 
 function spring(value, target, response, dampingFraction) {

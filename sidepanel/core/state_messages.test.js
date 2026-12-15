@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../../shared/settings/selection_tools.js';
-import { createInitialRestoreMessages } from './state_messages.js';
+import {
+    createInitialRestoreMessages,
+    createLocalStorageRestoreMessages,
+} from './state_messages.js';
 
 function bootMessages(localStorageData) {
     return createInitialRestoreMessages(localStorageData, {
@@ -13,6 +16,36 @@ function bootMessages(localStorageData) {
 function findMessage(messages, action) {
     return messages.afterTabContext.find((message) => message.action === action);
 }
+
+describe('Web model lock changes', () => {
+    it('forwards only the affected model values and expiry from a new availability result', () => {
+        const checkedAt = Date.now();
+        const state = {
+            geminiWebModelAvailability: {
+                accountIndex: '0',
+                checkedAt,
+                models: { hydrogen: false, auto: true },
+            },
+        };
+        expect(createLocalStorageRestoreMessages(state, ['geminiWebModelAvailability'])).toEqual([
+            {
+                action: 'RESTORE_WEB_MODEL_LOCKS',
+                payload: { values: ['hydrogen'], expiresAt: checkedAt + 600000 },
+            },
+        ]);
+    });
+
+    it('retains the account update and clears locks when no result matches', () => {
+        expect(
+            createLocalStorageRestoreMessages({ geminiAccountIndices: '3' }, [
+                'geminiAccountIndices',
+            ])
+        ).toEqual([
+            { action: 'RESTORE_ACCOUNT_INDICES', payload: '3' },
+            { action: 'RESTORE_WEB_MODEL_LOCKS', payload: null },
+        ]);
+    });
+});
 
 describe('createInitialRestoreMessages custom selection tools', () => {
     it('restores stored custom tools on first paint', () => {

@@ -42,16 +42,28 @@ function postBackgroundRequestError(bridge, payload, error) {
     bridge.postBackgroundMessage({
         action: 'BACKGROUND_REQUEST_ERROR',
         requestAction: payload?.action || null,
+        ...(payload?.requestId && { requestId: payload.requestId }),
         error: getErrorMessage(error),
     });
 }
 
-function postBrowserControlToggleResult(bridge, payload, response = {}) {
+// Two enables can straddle a stop. Only the most recent click may change
+// the switch, even when the earlier request fails after the new one succeeds.
+async function forwardBrowserControlToggle(bridge, payload) {
+    bridge.pendingControlToggle = payload;
+    let response;
+    try {
+        response = await chrome.runtime.sendMessage(payload);
+    } catch (error) {
+        response = { status: 'error', error: getErrorMessage(error) };
+    }
+    if (bridge.pendingControlToggle !== payload) return;
+    bridge.pendingControlToggle = null;
     bridge.postBackgroundMessage({
         action: 'BROWSER_CONTROL_TOGGLE_RESULT',
         enabled: payload.enabled === true,
-        status: response.status || 'processed',
-        error: response.error || null,
+        status: response?.status || 'error',
+        error: response?.error || null,
     });
 }
 
@@ -66,6 +78,9 @@ export function isMessageForCurrentTab(state, message) {
 
 export function forwardToBackground(bridge, payload) {
     const scopedPayload = attachCurrentTabContext(bridge.state, payload);
+    if (scopedPayload?.action === 'TOGGLE_BROWSER_CONTROL') {
+        return forwardBrowserControlToggle(bridge, scopedPayload);
+    }
     if (scopedPayload?.action === 'SEND_PROMPT') {
         console.info('[Gemini Nexus] Forwarding SEND_PROMPT to background', {
             sessionId: scopedPayload.sessionId || null,
@@ -78,16 +93,16 @@ export function forwardToBackground(bridge, payload) {
     chrome.runtime
         .sendMessage(scopedPayload)
         .then((response) => {
-            if (response && scopedPayload.action === 'TOGGLE_BROWSER_CONTROL') {
-                postBrowserControlToggleResult(bridge, scopedPayload, response);
-                return;
-            }
             if (response?.status === 'error') {
                 postBackgroundRequestError(bridge, scopedPayload, response.error);
                 return;
             }
             if (response && FORWARDED_RESPONSE_ACTIONS.has(scopedPayload.action)) {
-                bridge.postBackgroundMessage(response);
+                bridge.postBackgroundMessage(
+                    scopedPayload.action === 'FETCH_IMAGE' && scopedPayload.requestId
+                        ? { ...response, requestId: scopedPayload.requestId }
+                        : response
+                );
             }
         })
         .catch((error) => {
@@ -96,13 +111,6 @@ export function forwardToBackground(bridge, payload) {
                 scopedPayload?.action,
                 error
             );
-            if (scopedPayload?.action === 'TOGGLE_BROWSER_CONTROL') {
-                postBrowserControlToggleResult(bridge, scopedPayload, {
-                    status: 'error',
-                    error: error?.message || String(error),
-                });
-                return;
-            }
             postBackgroundRequestError(bridge, scopedPayload, error);
         });
 }

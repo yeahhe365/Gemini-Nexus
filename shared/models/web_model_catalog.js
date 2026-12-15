@@ -11,6 +11,53 @@
         ].map((option) => Object.freeze(option))
     );
 
+    const WEB_AVAILABILITY_KEYS = Object.freeze([
+        'geminiAccountIndices',
+        'geminiAccountPointer',
+        'geminiWebModelAvailability',
+    ]);
+    const AVAILABILITY_TTL = 10 * 60 * 1000;
+
+    // Editing the configured list can leave the previous pointer out of range.
+    // Resolve it identically when dispatching a request and displaying model access.
+    function getWebAccountIndex(stored = {}) {
+        const indices = String(stored.geminiAccountIndices ?? '')
+            .split(',')
+            .map((index) => index.trim())
+            .filter(Boolean);
+        const pointer = stored.geminiAccountPointer;
+        return (Number.isInteger(pointer) && indices[pointer]) || indices[0] || '0';
+    }
+
+    // Only carry confirmed locks for this account across the sandbox boundary.
+    function getWebModelLocks(stored = {}) {
+        const snapshot = stored.geminiWebModelAvailability;
+        if (!Number.isFinite(snapshot?.checkedAt)) return null;
+        const now = Date.now();
+        const expiresAt = snapshot.checkedAt + AVAILABILITY_TTL;
+        if (snapshot.checkedAt > now || expiresAt <= now) return null;
+        if (snapshot.accountIndex !== getWebAccountIndex(stored)) return null;
+        const values = getSupportedWebModelValues().filter(
+            (value) => snapshot.models?.[value] === false
+        );
+        return values.length ? { values, expiresAt } : null;
+    }
+
+    // Expire locks even when the picker stays open and no storage events fire.
+    function createWebModelLockUpdater(apply) {
+        let timer;
+        let current = [];
+        return function update(locks) {
+            clearTimeout(timer);
+            const remaining = locks?.expiresAt - Date.now();
+            const values = remaining > 0 ? locks.values : [];
+            if (values.length) timer = setTimeout(() => update(null), remaining);
+            if (values.join() === current.join()) return;
+            current = values;
+            apply(values);
+        };
+    }
+
     // Upgrade saved preferences only. Do not infer access or reuse a different model on failure.
     const SAVED_SELECTIONS = new Map([
         ['56fdd199312815e2', 'hydrogen'],
@@ -128,6 +175,10 @@
 
     globalThis.GeminiNexusWebModelCatalog = Object.freeze({
         DEFAULT_WEB_MODEL,
+        WEB_AVAILABILITY_KEYS,
+        getWebAccountIndex,
+        getWebModelLocks,
+        createWebModelLockUpdater,
         createWebModelOptions,
         createWebModelOptionMarkup,
         getSupportedWebModelValues,

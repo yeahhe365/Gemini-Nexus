@@ -34,4 +34,24 @@ describe('GeminiTranslationTargetStore', () => {
         expect(store.getTargets()).toEqual(['auto']);
         expect(storage.set).toHaveBeenCalledWith({ geminiTranslationTargets: ['auto'] });
     });
+
+    it.each(['local edit', 'second read'])(
+        'ignores a storage read older than a %s',
+        async (change) => {
+            const delayed = Promise.withResolvers();
+            const storage = {
+                get: vi
+                    .fn()
+                    .mockReturnValueOnce(delayed.promise)
+                    .mockResolvedValue({ geminiTranslationTargets: ['zh-Hans'] }),
+            };
+            const store = new window.GeminiTranslationTargetStore({ storage });
+            const stale = store.restore();
+            if (change === 'local edit') store.setTargets(['zh-Hans']);
+            else await store.restore();
+            delayed.resolve({ geminiTranslationTargets: ['auto'] });
+            expect(await stale).toEqual(['zh-Hans']);
+            expect(store.getTargets()).toEqual(['zh-Hans']);
+        }
+    );
 });

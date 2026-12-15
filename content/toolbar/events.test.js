@@ -26,6 +26,78 @@ describe('ToolbarEvents', () => {
         await installEvents();
     });
 
+    it('dismisses the image preview before closing the conversation on Escape', () => {
+        const close = vi.fn();
+        const cancelAsk = vi.fn();
+        const events = new window.GeminiToolbarEvents({
+            isWindowVisible: () => true,
+            actions: { cancelAsk },
+            view: { windowView: { imagePreview: { isOpen: () => true, close } } },
+        });
+        events.handleGlobalKeydown({
+            key: 'Escape',
+            preventDefault: vi.fn(),
+            stopPropagation: vi.fn(),
+        });
+        expect(close).toHaveBeenCalledOnce();
+        expect(cancelAsk).not.toHaveBeenCalled();
+    });
+
+    it('respects IME Escape and closes the open language dropdown before the conversation', () => {
+        const cancelAsk = vi.fn();
+        const closeTranslationTargetDropdown = vi.fn();
+        const trigger = document.createElement('button');
+        trigger.setAttribute('aria-expanded', 'true');
+        const events = new window.GeminiToolbarEvents({
+            isWindowVisible: () => true,
+            actions: { cancelAsk },
+            view: { elements: { translationTargetTrigger: trigger } },
+            closeTranslationTargetDropdown,
+        });
+        const escape = { key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn() };
+        events.handleGlobalKeydown({ ...escape, isComposing: true });
+        expect(escape.preventDefault).not.toHaveBeenCalled();
+        events.handleGlobalKeydown(escape);
+        expect(closeTranslationTargetDropdown).toHaveBeenCalledOnce();
+        expect(cancelAsk).not.toHaveBeenCalled();
+        trigger.setAttribute('aria-expanded', 'false');
+        events.handleGlobalKeydown(escape);
+        expect(cancelAsk).toHaveBeenCalledOnce();
+    });
+
+    it('cancels an opening window on Escape before its saved dimensions arrive', () => {
+        const cancelAsk = vi.fn();
+        const events = new window.GeminiToolbarEvents({
+            isVisible: () => false,
+            isWindowVisible: () => false,
+            isWindowOpening: () => true,
+            actions: { cancelAsk },
+        });
+        events.handleGlobalKeydown({
+            key: 'Escape',
+            preventDefault: vi.fn(),
+            stopPropagation: vi.fn(),
+        });
+        expect(cancelAsk).toHaveBeenCalledOnce();
+    });
+
+    it('ignores Enter key repeat and composition even when the first reply is already complete', () => {
+        const submitAsk = vi.fn();
+        const events = new window.GeminiToolbarEvents({ actions: { submitAsk } });
+        const askInput = document.createElement('input');
+        events.bind({ askInput, buttons: {} }, null);
+        try {
+            for (const props of [{}, { repeat: true }, { isComposing: true }]) {
+                askInput.dispatchEvent(
+                    new document.defaultView.KeyboardEvent('keydown', { key: 'Enter', ...props })
+                );
+            }
+            expect(submitAsk).toHaveBeenCalledOnce();
+        } finally {
+            events.disconnect();
+        }
+    });
+
     it('binds the image translation menu item to the image_translate action', () => {
         const imageBtn = document.createElement('button');
         const imageTranslate = document.createElement('button');

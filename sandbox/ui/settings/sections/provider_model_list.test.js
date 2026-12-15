@@ -306,6 +306,20 @@ describe('connection model presets', () => {
         expect(dedicatedApiModel.value).toBe('other');
     });
 
+    it.each(['dedicatedApiBaseUrl', 'dedicatedApiKey'])(
+        'rechecks %s when autofill changes it without an input event',
+        (field) => {
+            section.setData({ provider: 'openrouter' });
+            const pending = request();
+            section.elements[field].value = 'updated';
+            section.modelEditor.receive({ ...pending, ok: true, models: ['old-endpoint'] });
+            expect(
+                document.getElementById('dedicated-api-model-options').textContent
+            ).not.toContain('old-endpoint');
+            expect(section.elements.dedicatedApiRefreshModels.disabled).toBe(false);
+        }
+    );
+
     it('retains input on empty, failed and timed-out refreshes', () => {
         vi.useFakeTimers();
         section.setData({ provider: 'openrouter' });

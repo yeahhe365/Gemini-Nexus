@@ -132,6 +132,17 @@
     opacity: 1;
 }
 
+.settings-save-action .btn-primary.is-failed {
+    transition: none;
+    color: transparent;
+    background: var(--bg-modal);
+    box-shadow: inset 0 0 0 1px var(--danger);
+}
+
+.settings-save-action .is-failed + .settings-save-status {
+    color: var(--danger);
+}
+
 .settings-save-status {
     position: absolute;
     inset: 0;

@@ -68,53 +68,53 @@ describe('SelectionOverlay capture lifecycle', () => {
         expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
     });
 
-    it('sends selected areas without firing the cancellation callback', async () => {
+    it('returns the selected rectangle once without asking for another screenshot', async () => {
         const Overlay = await installOverlay();
         const onCancel = vi.fn();
+        const onSelect = vi.fn();
         const overlay = new Overlay();
-
-        overlay.start('data:image/png;base64,SCREEN', { onCancel });
-        overlay.onMouseDown(createPointerEvent({ clientX: 10, clientY: 10 }));
+        overlay.start('data:image/png;base64,SCREEN', { onCancel, onSelect });
+        overlay.onMouseDown(createPointerEvent());
         setSelectionRect(overlay, { left: 10, top: 10, width: 30, height: 40 });
         overlay.onMouseUp(createPointerEvent({ clientX: 40, clientY: 50 }));
+        overlay.cancel();
         await vi.advanceTimersByTimeAsync(60);
-
         expect(onCancel).not.toHaveBeenCalled();
-        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
-            action: 'AREA_SELECTED',
-            area: {
-                x: 10,
-                y: 10,
-                width: 30,
-                height: 40,
-                pixelRatio: window.devicePixelRatio,
-            },
+        expect(onSelect).toHaveBeenCalledExactlyOnceWith({
+            x: 10,
+            y: 10,
+            width: 30,
+            height: 40,
+            pixelRatio: window.devicePixelRatio,
         });
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+        expect(document.getElementById('gemini-nexus-overlay')).toBeNull();
+    });
+    it('does not finish a previous drag inside a replacement selection', async () => {
+        const Overlay = await installOverlay();
+        const overlay = new Overlay();
+        const onSelect = vi.fn();
+        overlay.start('first');
+        overlay.onMouseDown(createPointerEvent());
+        overlay.start('second', { onSelect });
+        setSelectionRect(overlay, { left: 10, top: 10, width: 30, height: 40 });
+        overlay.onMouseUp(createPointerEvent());
+        await vi.advanceTimersByTimeAsync(60);
+        expect(onSelect).not.toHaveBeenCalled();
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+        expect(overlay.overlay).not.toBeNull();
+        overlay.cancel();
     });
 
-    it('logs selected area message failures after cleaning up the overlay', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    it('releases the preview and cancels selection when the viewport changes', async () => {
         const Overlay = await installOverlay();
-        chrome.runtime.sendMessage.mockRejectedValueOnce(
-            new Error('Extension context invalidated')
-        );
         const overlay = new Overlay();
-
-        try {
-            overlay.start('data:image/png;base64,SCREEN');
-            overlay.onMouseDown(createPointerEvent({ clientX: 10, clientY: 10 }));
-            setSelectionRect(overlay, { left: 10, top: 10, width: 30, height: 40 });
-            overlay.onMouseUp(createPointerEvent({ clientX: 40, clientY: 50 }));
-            await vi.advanceTimersByTimeAsync(60);
-
-            expect(document.getElementById('gemini-nexus-overlay')).toBeNull();
-            expect(warnSpy).toHaveBeenCalledWith(
-                'Could not send selected capture area:',
-                expect.any(Error)
-            );
-        } finally {
-            warnSpy.mockRestore();
-        }
+        const onCancel = vi.fn();
+        overlay.start('data:image/png;base64,SCREEN', { onCancel });
+        window.dispatchEvent(new Event('resize'));
+        expect(onCancel).toHaveBeenCalledOnce();
+        expect(overlay.overlay).toBeNull();
+        expect(overlay.hint).toBeNull();
     });
 
     it('keeps the new session listeners when restarting inside the cleanup window', async () => {

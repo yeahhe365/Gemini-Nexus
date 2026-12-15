@@ -44,9 +44,16 @@ describe('bindConnectionSectionEvents', () => {
         mcpTestConnection.click();
 
         expect(section._saveCurrentServerEdits).toHaveBeenCalled();
-        expect(section.setMcpTestStatus).toHaveBeenCalledWith('mcpTestingConnection');
+        const requestId = sendToBackground.mock.lastCall[0].requestId;
+        expect(requestId).toMatch(/^mcp_/);
+        expect(section.setMcpTestStatus).toHaveBeenCalledWith(
+            'mcpTestingConnection',
+            false,
+            requestId
+        );
         expect(sendToBackground).toHaveBeenCalledWith({
             action: 'MCP_TEST_CONNECTION',
+            requestId,
             serverId: 'srv-1',
             transport: 'sse',
             url: 'http://localhost/sse',

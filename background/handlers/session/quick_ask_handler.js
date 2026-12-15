@@ -1,6 +1,9 @@
 import { appendTurnToHistory, saveToHistory } from '../../managers/history_manager.js';
 import { getActiveTabContent } from './active_tab_content.js';
-import { classifyProviderError } from '../../managers/session/error_classifier.js';
+import {
+    classifyProviderError,
+    providerErrorDetails,
+} from '../../managers/session/error_classifier.js';
 import { IMAGE_EDIT_MODES } from '../../../shared/config/image_edit_modes.js';
 
 function appendSystemInstruction(request, instruction) {
@@ -8,14 +11,18 @@ function appendSystemInstruction(request, instruction) {
     return [existing, instruction].filter(Boolean).join('\n\n');
 }
 
+function quickAskKey(tabId, source = 'toolbar') {
+    if (tabId == null) return 'quickAsk';
+    const key = `quickAsk:${tabId}`;
+    return source === 'toolbar' ? key : `${key}:${source}`;
+}
+
 function createErrorResult(error) {
     const message = error?.message || String(error);
-    const { kind: errorKind, retryable } = classifyProviderError(message);
     return {
         status: 'error',
         text: message,
-        errorKind,
-        retryable,
+        ...providerErrorDetails(error, message),
     };
 }
 
@@ -23,22 +30,39 @@ export class QuickAskHandler {
     constructor(sessionManager, imageHandler) {
         this.sessionManager = sessionManager;
         this.imageHandler = imageHandler;
-        // Track multiple concurrent quick-ask tabs instead of a single id
-        this.activeTabIds = new Set();
+        this.activeRequests = new Map();
     }
 
-    trackActiveTab(sender) {
-        const tabId = sender?.tab?.id;
-        if (tabId != null) this.activeTabIds.add(tabId);
+    // Track setup too, before the session manager creates its abort controller.
+    _begin(tabId, request) {
+        const key = quickAskKey(tabId, request.source);
+        this._cancel(key);
+        this.activeRequests.set(key, { tabId, request });
+        return key;
     }
 
-    clearActiveTab(sender) {
-        const tabId = sender?.tab?.id;
-        if (tabId != null) this.activeTabIds.delete(tabId);
+    _cancel(key) {
+        if (!this.activeRequests.delete(key)) return false;
+        this.sessionManager.cancelCurrentRequest(key);
+        return true;
     }
 
-    isActiveTab(tabId) {
-        return this.activeTabIds.has(tabId);
+    cancelToolbar(tabId, requestId) {
+        if (tabId == null) return false;
+        const key = quickAskKey(tabId);
+        if (requestId && this.activeRequests.get(key)?.request.requestId !== requestId)
+            return false;
+        return this._cancel(key);
+    }
+
+    cancelTab(tabId) {
+        for (const [key, run] of this.activeRequests) {
+            if (run.tabId === tabId) this._cancel(key);
+        }
+    }
+
+    _isCurrent(key, request) {
+        return this.activeRequests.get(key)?.request === request;
     }
 
     _sendToTab(tabId, payload) {
@@ -55,7 +79,9 @@ export class QuickAskHandler {
 
     _createStreamUpdateHandler(tabId, request = {}) {
         const route = this._createRequestRoute(request);
+        const key = quickAskKey(tabId, request.source);
         return (partialText, partialThoughts) => {
+            if (!this._isCurrent(key, request)) return;
             this._sendToTab(tabId, {
                 action: 'GEMINI_STREAM_UPDATE',
                 text: partialText,
@@ -66,6 +92,7 @@ export class QuickAskHandler {
     }
 
     _sendStreamDone(tabId, result, savedSession, request = {}) {
+        if (!this._isCurrent(quickAskKey(tabId, request.source), request)) return;
         const payload = {
             action: 'GEMINI_STREAM_DONE',
             result,
@@ -82,13 +109,8 @@ export class QuickAskHandler {
     async _saveSuccessfulResult(text, result, filesObj = null, sessionId = null) {
         if (result && result.status === 'success') {
             if (sessionId) {
-                const existingSession = await appendTurnToHistory(
-                    sessionId,
-                    text,
-                    result,
-                    filesObj
-                );
-                if (existingSession) return existingSession;
+                // If the conversation was deleted while waiting, do not recreate it.
+                return appendTurnToHistory(sessionId, text, result, filesObj);
             }
             return await saveToHistory(text, result, filesObj);
         }
@@ -97,11 +119,13 @@ export class QuickAskHandler {
 
     async handleQuickAsk(request, sender) {
         const tabId = sender.tab ? sender.tab.id : null;
+        const key = this._begin(tabId, request);
 
         try {
             const promptRequest = await this._withPageContext(request, tabId);
 
             const result = await this._runQuickAskPrompt(promptRequest, request, tabId);
+            if (!this._isCurrent(key, request)) return;
             const savedSession = await this._saveSuccessfulResult(
                 request.text,
                 result,
@@ -112,11 +136,14 @@ export class QuickAskHandler {
         } catch (error) {
             console.error('[Gemini Nexus] Quick ask failed:', error);
             this._sendStreamDone(tabId, createErrorResult(error), undefined, request);
+        } finally {
+            if (this._isCurrent(key, request)) this.activeRequests.delete(key);
         }
     }
 
     async handleQuickAskImage(request, sender) {
         const tabId = sender.tab ? sender.tab.id : null;
+        const key = this._begin(tabId, request);
 
         try {
             const fetchedImage = await this.imageHandler.fetchImage(request.url);
@@ -151,6 +178,7 @@ export class QuickAskHandler {
             };
 
             const result = await this._runQuickAskPrompt(promptRequest, request, tabId);
+            if (!this._isCurrent(key, request)) return;
             const normalizedResult = this._normalizeImageQuickAskResult(request, result);
             const savedSession = await this._saveSuccessfulResult(
                 request.text,
@@ -162,22 +190,28 @@ export class QuickAskHandler {
         } catch (error) {
             console.error('[Gemini Nexus] Image quick ask failed:', error);
             this._sendStreamDone(tabId, createErrorResult(error), undefined, request);
+        } finally {
+            if (this._isCurrent(key, request)) this.activeRequests.delete(key);
         }
     }
 
-    // Shared by text and image quick asks: a run without a session id starts
-    // from a cleared context, a run that continues one only needs the manager
-    // initialised, and both then stream under the per-tab abort key.
+    // The session manager initializes Web only when needed. A quick ask has
+    // its own history and must never rotate the side panel's Web account.
     async _runQuickAskPrompt(promptRequest, request, tabId) {
-        if (!promptRequest.sessionId) {
-            await this.sessionManager.resetContext();
-        } else {
-            await this.sessionManager.ensureInitialized();
-        }
-
+        const abortKey = quickAskKey(tabId, request.source);
+        if (!this._isCurrent(abortKey, request)) return;
         const onUpdate = this._createStreamUpdateHandler(tabId, request);
-        const abortKey = tabId != null ? `quickAsk:${tabId}` : 'quickAsk';
-        return this.sessionManager.handleSendPrompt(promptRequest, onUpdate, abortKey);
+        const onProgress = (stage) => {
+            if (request.source && request.source !== 'toolbar') return;
+            if (!this._isCurrent(abortKey, request)) return;
+            this._sendToTab(tabId, {
+                action: 'GEMINI_WEB_PROGRESS',
+                source: 'toolbar',
+                stage,
+                ...this._createRequestRoute(request),
+            });
+        };
+        return this.sessionManager.handleSendPrompt(promptRequest, onUpdate, abortKey, onProgress);
     }
 
     async _withPageContext(request, tabId) {

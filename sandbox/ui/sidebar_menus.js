@@ -5,7 +5,38 @@ function triggerId(type, id) {
     return `history-${type}-options-${id}`;
 }
 
-export function createMenuTrigger(controller, type, id, isOpen) {
+export function closeItemMenu(controller) {
+    if (!controller.activeMenuId) return;
+    const button = document.getElementById(
+        triggerId(controller.activeMenuType, controller.activeMenuId)
+    );
+    const owner = button?.closest('.menu-open');
+    button?.setAttribute('aria-expanded', 'false');
+    owner?.classList.remove('menu-open');
+    owner?.querySelector('.history-item-menu')?.remove();
+    controller.activeMenuId = null;
+    controller.activeMenuType = null;
+}
+
+// Rows and group summaries each have a stable trigger, even when sorting changes.
+export function captureListFocus(list) {
+    const active = document.activeElement;
+    if (!list.contains(active)) return;
+    if (active.matches('.history-menu-item')) {
+        const index = Array.from(active.parentElement.children).indexOf(active);
+        return () => list.querySelector('.history-item-menu')?.children[index]?.focus();
+    }
+    const isTrigger = active.matches('.history-menu-trigger');
+    const id = isTrigger ? active.id : active.querySelector('.history-menu-trigger')?.id;
+    if (!id) return;
+    return () => {
+        const trigger = document.getElementById(id);
+        const target = isTrigger ? trigger : trigger?.parentElement;
+        target?.focus({ preventScroll: true });
+    };
+}
+
+export function createMenuTrigger(controller, type, { id, title, isPinned }, isOpen) {
     const button = document.createElement('button');
     button.type = 'button';
     button.id = triggerId(type, id);
@@ -19,16 +50,22 @@ export function createMenuTrigger(controller, type, id, isOpen) {
     button.onclick = (event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (isOpen) {
+        if (button.getAttribute('aria-expanded') === 'true') {
             controller.closeItemMenu();
             return;
         }
-        if (type === 'group') controller.openGroupMenu(id);
-        else controller.openItemMenu(id);
-
-        // The controller rebuilds the list, so focus an item in the new DOM.
-        const menu = controller.listEl.querySelector('.history-item-menu');
-        if (!menu) return;
+        controller.closeItemMenu();
+        controller.closeCollapsedRecentPopover();
+        controller.activeMenuType = type;
+        controller.activeMenuId = id;
+        const owner = button.closest('.history-group, .history-item');
+        const menu =
+            type === 'group'
+                ? controller.createGroupItemMenu({ id, title })
+                : controller.createHistoryItemMenu({ id, title, isPinned });
+        owner.classList.add('menu-open');
+        button.setAttribute('aria-expanded', 'true');
+        owner.appendChild(menu);
         menu.scrollIntoView?.({ block: 'nearest' });
         menu.firstElementChild?.focus();
     };
@@ -121,74 +158,45 @@ export function createHistoryItemMenu(controller, session) {
         label: t('renameChat'),
         onClick: () => controller.startSessionTitleEdit(session),
     });
-    const pinItem = createMenuItem({
-        icon: session.isPinned === true ? TemplateIcons.PIN_OFF : TemplateIcons.PIN,
-        label: session.isPinned === true ? t('unpinChat') : t('pinChat'),
-        onClick: () => {
-            if (controller.itemCallbacks?.onTogglePin) {
-                controller.itemCallbacks.onTogglePin(session.id);
-            }
-            controller.closeItemMenu();
-        },
-    });
-    const duplicateItem = createMenuItem({
-        icon: TemplateIcons.COPY,
-        label: t('duplicateChat'),
-        onClick: () => {
-            if (controller.itemCallbacks?.onDuplicate) {
-                controller.itemCallbacks.onDuplicate(session.id);
-            }
-            controller.closeItemMenu();
-        },
-    });
-    const shareItem = createMenuItem({
-        icon: TemplateIcons.SHARE,
-        label: t('shareChat'),
-        onClick: () => {
-            if (controller.itemCallbacks?.onShare) {
-                controller.itemCallbacks.onShare(session.id);
-            }
-            controller.closeItemMenu();
-        },
-    });
-    const exportTxtItem = createMenuItem({
-        icon: TemplateIcons.DOWNLOAD,
-        label: t('exportChatTxt'),
-        onClick: () => {
-            if (controller.itemCallbacks?.onExport) {
-                controller.itemCallbacks.onExport(session.id, 'txt');
-            }
-            controller.closeItemMenu();
-        },
-    });
-    const exportJsonItem = createMenuItem({
-        icon: TemplateIcons.DOWNLOAD,
-        label: t('exportChatJson'),
-        onClick: () => {
-            if (controller.itemCallbacks?.onExport) {
-                controller.itemCallbacks.onExport(session.id, 'json');
-            }
-            controller.closeItemMenu();
-        },
-    });
-    const deleteItem = createMenuItem({
-        className: 'history-menu-delete',
-        icon: TemplateIcons.TRASH,
-        label: t('delete'),
-        onClick: () => {
-            if (confirm(t('deleteChatConfirm')) && controller.itemCallbacks?.onDelete) {
-                controller.itemCallbacks.onDelete(session.id);
-            }
-            controller.closeItemMenu();
-        },
-    });
-
     menu.appendChild(renameItem);
-    menu.appendChild(pinItem);
-    menu.appendChild(duplicateItem);
-    menu.appendChild(shareItem);
-    menu.appendChild(exportTxtItem);
-    menu.appendChild(exportJsonItem);
-    menu.appendChild(deleteItem);
+
+    const addAction = (icon, label, run, className = '') => {
+        const item = createMenuItem({
+            className,
+            icon,
+            label,
+            onClick: () => {
+                run();
+                controller.closeItemMenu();
+            },
+        });
+        menu.appendChild(item);
+    };
+    const pinned = session.isPinned === true;
+    addAction(
+        pinned ? TemplateIcons.PIN_OFF : TemplateIcons.PIN,
+        pinned ? t('unpinChat') : t('pinChat'),
+        () => controller.itemCallbacks?.onTogglePin?.(session.id)
+    );
+    addAction(TemplateIcons.COPY, t('duplicateChat'), () =>
+        controller.itemCallbacks?.onDuplicate?.(session.id)
+    );
+    addAction(TemplateIcons.SHARE, t('shareChat'), () =>
+        controller.itemCallbacks?.onShare?.(session.id)
+    );
+    addAction(TemplateIcons.DOWNLOAD, t('exportChatTxt'), () =>
+        controller.itemCallbacks?.onExport?.(session.id, 'txt')
+    );
+    addAction(TemplateIcons.DOWNLOAD, t('exportChatJson'), () =>
+        controller.itemCallbacks?.onExport?.(session.id, 'json')
+    );
+    addAction(
+        TemplateIcons.TRASH,
+        t('delete'),
+        () => {
+            if (confirm(t('deleteChatConfirm'))) controller.itemCallbacks?.onDelete?.(session.id);
+        },
+        'history-menu-delete'
+    );
     return menu;
 }

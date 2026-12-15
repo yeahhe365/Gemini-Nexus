@@ -1,4 +1,5 @@
 import { t } from '../core/i18n.js';
+import { hasActiveModal, isImeEvent } from '../core/input_helpers.js';
 import { TemplateIcons } from '../ui/templates/icons.js';
 
 export function createMessageEditControl({
@@ -83,7 +84,7 @@ export function createMessageEditControl({
         let isSaving = false;
 
         const save = async () => {
-            if (isSaving) return;
+            if (isSaving || !editor.isConnected) return;
             const nextText = textarea.value.trim();
             isSaving = true;
             saveBtn.disabled = true;
@@ -109,16 +110,23 @@ export function createMessageEditControl({
         }
 
         function handleDocumentKey(keyEvent) {
+            if (!editor.isConnected) return cleanup();
+            if (isImeEvent(keyEvent) || keyEvent.defaultPrevented || hasActiveModal()) return;
             if (keyEvent.key === 'Escape') {
                 keyEvent.preventDefault();
                 keyEvent.stopPropagation();
                 cancel();
+                editBtn.focus({ preventScroll: true });
                 return;
             }
-            if ((keyEvent.metaKey || keyEvent.ctrlKey) && keyEvent.key === 'Enter') {
+            if (
+                editor.contains(keyEvent.target) &&
+                (keyEvent.metaKey || keyEvent.ctrlKey) &&
+                keyEvent.key === 'Enter'
+            ) {
                 keyEvent.preventDefault();
                 keyEvent.stopPropagation();
-                save();
+                if (!keyEvent.repeat) save();
             }
         }
 
@@ -141,13 +149,11 @@ export function createMessageEditControl({
 
         cancelActiveEdit = cancel;
 
-        setTimeout(() => {
-            document.addEventListener('pointerdown', handleOutsidePointer, true);
-            document.addEventListener('keydown', handleDocumentKey, true);
-            textarea.focus();
-            textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-            textarea.dispatchEvent(new Event('input'));
-        }, 0);
+        document.addEventListener('pointerdown', handleOutsidePointer, true);
+        document.addEventListener('keydown', handleDocumentKey, true);
+        textarea.focus();
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+        textarea.dispatchEvent(new Event('input'));
     });
 
     return {

@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bindAppEvents } from './events.js';
+import { sendToBackground } from '../../shared/messaging/index.js';
 import { LIVE_ARTIFACT_FOLLOWUP_EVENT } from '../core/live_artifacts.js';
 
 vi.mock('../../shared/messaging/index.js', () => ({
@@ -92,7 +93,7 @@ describe('app events', () => {
             handleNewChat: vi.fn(),
             handleTabSwitcher: vi.fn(),
             toggleBrowserControl: vi.fn(),
-            setCaptureMode: vi.fn(),
+            setCaptureMode: vi.fn((mode) => 'request-' + mode),
             togglePageContext: vi.fn(),
             handleModelChange: vi.fn(),
             handleSendMessage: vi.fn(),
@@ -108,10 +109,17 @@ describe('app events', () => {
 
         expect(app.setCaptureMode).toHaveBeenCalledWith('screen_capture');
         expect(window.parent.postMessage).toHaveBeenCalledWith(
-            { action: 'REQUEST_SCREEN_CAPTURE' },
+            { action: 'REQUEST_SCREEN_CAPTURE', payload: { requestId: 'request-screen_capture' } },
             '*'
         );
         expect(ui.updateStatus).toHaveBeenCalledWith('Choose a screen or window to capture...');
+        document.getElementById('ocr-btn').click();
+        expect(sendToBackground).toHaveBeenCalledWith({
+            action: 'INITIATE_CAPTURE',
+            mode: 'ocr',
+            source: 'sidepanel',
+            requestId: 'request-ocr',
+        });
     });
 
     it('opens settings in a standalone extension page', () => {

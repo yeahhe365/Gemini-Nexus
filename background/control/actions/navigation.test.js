@@ -179,6 +179,16 @@ describe('NavigationActions controlled tab group scope', () => {
         });
     });
 
+    it.each([{}, { url: '  ' }, { url: 'about:blank', background: true }])(
+        'keeps control of the current page when new_page would open a blank document %o',
+        async (args) => {
+            const actions = createActions();
+            await expect(actions.newPage(args)).resolves.toMatch(/^Error:/);
+            expect(chrome.tabs.create).not.toHaveBeenCalled();
+            expect(chrome.windows.create).not.toHaveBeenCalled();
+        }
+    );
+
     it('adds newly opened pages to the controlled group', async () => {
         const actions = createActions({ getControlledGroupId: () => 7 });
 

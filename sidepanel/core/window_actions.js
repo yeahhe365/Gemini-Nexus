@@ -21,7 +21,10 @@ import {
     restoreTextSelectionBlacklist,
 } from './preferences.js';
 
+import { saveSettingsForm } from './bridge_storage.js';
+
 const WINDOW_MESSAGE_HANDLERS = {
+    SAVE_SETTINGS_FORM: saveSettingsForm,
     UI_READY(payload, bridge) {
         bridge.state.markUiReady();
         publishHostContext(bridge.frame, () => bridge.isRunningInTab());
@@ -36,7 +39,7 @@ const WINDOW_MESSAGE_HANDLERS = {
         bridge.openExternalUrl(payload);
     },
     REQUEST_SCREEN_CAPTURE(payload, bridge) {
-        bridge.requestScreenCapture();
+        bridge.requestScreenCapture(payload?.requestId);
     },
     FORWARD_TO_BACKGROUND(payload, bridge) {
         bridge.forwardToBackground(payload);
@@ -100,7 +103,7 @@ const WINDOW_MESSAGE_HANDLERS = {
         bridge.saveSessionsSafely(payload);
     },
     SAVE_GROUPS(payload, bridge) {
-        bridge.state.save('geminiGroups', Array.isArray(payload) ? payload : []);
+        bridge.saveGroupSafely(payload);
     },
     SAVE_MODEL(payload, bridge) {
         bridge.saveSelectedModel(payload);

@@ -114,6 +114,9 @@
         showLoading(loadingMessage) {
             this.windowView.showLoading(loadingMessage);
         }
+        showWebProgress(message) {
+            this.windowView.showWebProgress(message);
+        }
 
         showResult(text, title, isStreaming) {
             this.windowView.showResult(text, title, isStreaming);
@@ -182,6 +185,7 @@
                 const optionElement = document.createElement('option');
                 optionElement.value = option.value;
                 optionElement.textContent = option.label;
+                optionElement.disabled = option.disabled === true;
                 select.appendChild(optionElement);
             });
 

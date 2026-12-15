@@ -6,6 +6,14 @@ vi.mock('./session/settings_store.js', () => ({
     getConnectionSettings: vi.fn(),
 }));
 
+vi.mock('./keep_alive.js', () => ({
+    keepAliveManager: {
+        performRotation: vi.fn(async () => {}),
+        beginStreamHeartbeat: vi.fn(),
+        endStreamHeartbeat: vi.fn(),
+    },
+}));
+
 function createAbortError() {
     return Object.assign(new Error('aborted'), { name: 'AbortError' });
 }
@@ -29,6 +37,32 @@ describe('GeminiSessionManager cancellation', () => {
                 },
             },
         };
+    });
+
+    it('does not initialize Web or dispatch after stopping during settings lookup', async () => {
+        getConnectionSettings.mockResolvedValueOnce({ provider: 'web' });
+        const manager = new GeminiSessionManager();
+        manager.ensureInitialized = vi.fn();
+        manager.dispatcher.dispatch = vi.fn();
+        const run = manager.handleSendPrompt({ text: 'cancel me' }, vi.fn(), 'prompt');
+        manager.cancelCurrentRequest('prompt');
+        await expect(run).resolves.toMatchObject({ status: 'cancelled' });
+        expect(manager.ensureInitialized).not.toHaveBeenCalled();
+        expect(manager.dispatcher.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('drops late stream events and a partial success after cancellation', async () => {
+        const manager = new GeminiSessionManager();
+        const update = vi.fn();
+        manager.dispatcher.dispatch = vi.fn(async (_request, _settings, _files, emit) => {
+            emit('early');
+            manager.cancelCurrentRequest('prompt');
+            emit('late');
+            return { status: 'success', text: 'partial' };
+        });
+        const result = await manager.handleSendPrompt({ text: 'test' }, update, 'prompt');
+        expect(update).toHaveBeenCalledExactlyOnceWith('early', undefined);
+        expect(result.status).toBe('cancelled');
     });
 
     it('returns a cancellation reply when a request is aborted', async () => {
@@ -184,6 +218,22 @@ describe('GeminiSessionManager cancellation', () => {
         }
     });
 
+    it.each([
+        ['API Error (400): maximum length 4290 tokens', 'validation'],
+        ['API Error (401): Sign in to your API provider', 'auth'],
+    ])(
+        'preserves the API message without changing Web settings for %s',
+        async (message, errorKind) => {
+            const manager = new GeminiSessionManager();
+            manager.dispatcher.dispatch = vi.fn().mockRejectedValue(new Error(message));
+            manager.auth.forceContextRefresh = vi.fn();
+            const result = await manager.handleSendPrompt({ text: 'hi' }, vi.fn());
+            expect(result).toMatchObject({ status: 'error', text: 'Error: ' + message, errorKind });
+            expect(manager.auth.forceContextRefresh).not.toHaveBeenCalled();
+            expect(chrome.storage.local.remove).not.toHaveBeenCalled();
+        }
+    );
+
     it('passes request provider overrides to connection settings lookup', async () => {
         getConnectionSettings.mockResolvedValue({ provider: 'openai' });
         const manager = new GeminiSessionManager();
@@ -226,7 +276,43 @@ describe('GeminiSessionManager cancellation', () => {
                 },
             ],
             expect.any(Function),
-            expect.any(AbortSignal)
+            expect.any(AbortSignal),
+            undefined
         );
+    });
+
+    it('forwards only live progress and preserves an already-sent warning even for a 429', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        getConnectionSettings.mockResolvedValue({ provider: 'web' });
+        const manager = new GeminiSessionManager();
+        manager.ensureInitialized = vi.fn();
+        const onProgress = vi.fn();
+        const onUpdate = vi.fn();
+        let notify;
+        manager.dispatcher.dispatch = vi.fn(
+            async (_request, _settings, _files, _update, _signal, progress) => {
+                notify = progress;
+                progress('reading');
+                throw Object.assign(new Error('429. Already sent. Check Gemini.'), {
+                    webSent: true,
+                });
+            }
+        );
+        const result = await manager.handleSendPrompt(
+            { text: 'hello' },
+            onUpdate,
+            'prompt',
+            onProgress
+        );
+        notify('recovering');
+        expect(onProgress).toHaveBeenCalledExactlyOnceWith('reading');
+        expect(onUpdate).not.toHaveBeenCalled();
+        expect(result).toMatchObject({
+            status: 'error',
+            webSent: true,
+            retryable: false,
+            errorKind: 'rate_limit',
+            text: expect.stringContaining('Already sent'),
+        });
     });
 });

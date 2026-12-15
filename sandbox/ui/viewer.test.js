@@ -25,6 +25,39 @@ describe('ViewerController', () => {
         renderViewer();
     });
 
+    it('keeps a newly opened image and its zoom when the old fade-out ends', () => {
+        vi.useFakeTimers();
+        const controller = new ViewerController();
+        controller.open('data:image/png;base64,AAAA');
+        controller.container.dispatchEvent(new MouseEvent('mousedown', { button: 0 }));
+        controller.close();
+        vi.advanceTimersByTime(50);
+        controller.open('data:image/png;base64,BBBB');
+        controller.zoomIn();
+        vi.advanceTimersByTime(200);
+        expect(controller.fullImage.src).toBe('data:image/png;base64,BBBB');
+        expect(controller.state.scale).toBe(1.25);
+        expect(controller.state.panning).toBe(false);
+        expect(controller.container.style.cursor).toBe('grab');
+        controller.close();
+        vi.advanceTimersByTime(200);
+        expect(controller.fullImage.getAttribute('src')).toBeFalsy();
+        vi.useRealTimers();
+    });
+
+    it('leaves IME Escape alone and consumes the Escape used to close the viewer', () => {
+        const controller = new ViewerController();
+        controller.open('data:image/png;base64,BBBB');
+        const escape = (isComposing) =>
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, isComposing })
+            );
+        expect(escape(true)).toBe(true);
+        expect(controller.viewer.classList.contains('visible')).toBe(true);
+        expect(escape(false)).toBe(false);
+        expect(controller.viewer.classList.contains('visible')).toBe(false);
+    });
+
     it('zooms and pans the active image viewer', () => {
         const controller = new ViewerController();
 

@@ -51,114 +51,6 @@ describe('GeminiMessageRouter capture routing', () => {
         expect(sendResponse).toHaveBeenCalledWith({ status: 'hidden' });
     });
 
-    it('forwards side panel crop failures back to the requesting side panel tab', async () => {
-        const router = await installMessageRouter();
-        const { overlay, toolbar } = createHarness();
-        router.init(toolbar, overlay);
-
-        const sendResponse = vi.fn();
-        router.handle(
-            {
-                action: 'START_SELECTION',
-                image: 'data:image/png;base64,AAAA',
-                mode: 'snip',
-                source: 'sidepanel',
-                targetSidePanelTabId: 123,
-            },
-            {},
-            sendResponse
-        );
-        router.handle(
-            {
-                action: 'CROP_SCREENSHOT_FAILED',
-                error: 'Capture failed',
-            },
-            {},
-            sendResponse
-        );
-
-        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
-            action: 'SCREEN_CAPTURE_ERROR',
-            error: 'Capture failed',
-            tabId: 123,
-        });
-        expect(toolbar.showExtensionError).not.toHaveBeenCalled();
-        expect(sendResponse).toHaveBeenLastCalledWith({ status: 'ok' });
-    });
-
-    it('logs side panel crop failure forwarding errors without keeping stale routing state', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        const router = await installMessageRouter();
-        chrome.runtime.sendMessage.mockRejectedValueOnce(new Error('Background unavailable'));
-        const { overlay, toolbar } = createHarness();
-        router.init(toolbar, overlay);
-        const sendResponse = vi.fn();
-
-        try {
-            router.handle(
-                {
-                    action: 'START_SELECTION',
-                    image: 'data:image/png;base64,AAAA',
-                    mode: 'snip',
-                    source: 'sidepanel',
-                    targetSidePanelTabId: 123,
-                },
-                {},
-                sendResponse
-            );
-            router.handle(
-                {
-                    action: 'CROP_SCREENSHOT_FAILED',
-                    error: 'Capture failed',
-                },
-                {},
-                sendResponse
-            );
-            await Promise.resolve();
-
-            expect(warnSpy).toHaveBeenCalledWith(
-                'Could not forward side panel capture message:',
-                expect.any(Error)
-            );
-            expect(router.captureSource).toBeNull();
-            expect(router.captureTargetSidePanelTabId).toBeNull();
-            expect(sendResponse).toHaveBeenLastCalledWith({ status: 'ok' });
-        } finally {
-            warnSpy.mockRestore();
-        }
-    });
-
-    it('shows local crop failures in the floating toolbar', async () => {
-        const router = await installMessageRouter();
-        const { overlay, toolbar } = createHarness();
-        router.init(toolbar, overlay);
-
-        const sendResponse = vi.fn();
-        router.handle(
-            {
-                action: 'START_SELECTION',
-                image: 'data:image/png;base64,AAAA',
-                mode: 'snip',
-                source: 'local',
-            },
-            {},
-            sendResponse
-        );
-        router.handle(
-            {
-                action: 'CROP_SCREENSHOT_FAILED',
-                error: 'Capture failed',
-            },
-            {},
-            sendResponse
-        );
-
-        expect(toolbar.showExtensionError).toHaveBeenCalledWith('Capture failed');
-        expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(
-            expect.objectContaining({ action: 'SCREEN_CAPTURE_ERROR' })
-        );
-    });
-
     it('opens quick ask when requested by the browser command', async () => {
         const router = await installMessageRouter();
         const { overlay, toolbar } = createHarness();
@@ -186,87 +78,148 @@ describe('GeminiMessageRouter capture routing', () => {
         expect(window.GeminiMessageRouter).not.toBe(firstRouter);
     });
 
-    it('clears side panel capture routing when the selection overlay is cancelled', async () => {
-        const router = await installMessageRouter();
-        const { overlay, toolbar } = createHarness();
-        router.init(toolbar, overlay);
-
-        const sendResponse = vi.fn();
+    function openSelection(router, requestId, source = 'sidepanel') {
+        const args = { requestId, source };
+        router.handle({ action: 'HIDE_FOR_CAPTURE', ...args }, {}, vi.fn());
         router.handle(
             {
                 action: 'START_SELECTION',
-                image: 'data:image/png;base64,AAAA',
-                mode: 'snip',
-                source: 'sidepanel',
+                ...args,
+                image: 'preview-' + requestId,
+                mode: 'ocr',
                 targetSidePanelTabId: 123,
             },
             {},
-            sendResponse
+            vi.fn()
         );
-
-        const [, options] = overlay.start.mock.calls[0];
-        options.onCancel();
-        router.handle(
-            {
-                action: 'CROP_SCREENSHOT',
-                image: 'data:image/png;base64,BBBB',
-                area: { x: 1, y: 2, width: 10, height: 20 },
-            },
-            {},
-            sendResponse
-        );
-
-        expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(
-            expect.objectContaining({ action: 'PROCESS_CROP_IN_SIDEPANEL' })
-        );
-        expect(toolbar.handleCropResult).toHaveBeenCalledWith({
-            action: 'CROP_SCREENSHOT',
-            image: 'data:image/png;base64,BBBB',
-            area: { x: 1, y: 2, width: 10, height: 20 },
-        });
-    });
-
-    it('logs side panel crop result forwarding errors without keeping stale routing state', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    }
+    it('crops only the shown preview before forwarding the selected region', async () => {
         const router = await installMessageRouter();
-        chrome.runtime.sendMessage.mockRejectedValueOnce(new Error('Background unavailable'));
         const { overlay, toolbar } = createHarness();
         router.init(toolbar, overlay);
-        const sendResponse = vi.fn();
-
-        try {
-            router.handle(
-                {
-                    action: 'START_SELECTION',
-                    image: 'data:image/png;base64,AAAA',
-                    mode: 'snip',
-                    source: 'sidepanel',
-                    targetSidePanelTabId: 123,
-                },
-                {},
-                sendResponse
-            );
-            router.handle(
-                {
-                    action: 'CROP_SCREENSHOT',
-                    image: 'data:image/png;base64,BBBB',
-                    area: { x: 1, y: 2, width: 10, height: 20 },
-                },
-                {},
-                sendResponse
-            );
-            await Promise.resolve();
-
-            expect(warnSpy).toHaveBeenCalledWith(
-                'Could not forward side panel capture message:',
-                expect.any(Error)
-            );
-            expect(router.captureSource).toBeNull();
-            expect(router.captureTargetSidePanelTabId).toBeNull();
-            expect(toolbar.handleCropResult).not.toHaveBeenCalled();
-            expect(sendResponse).toHaveBeenLastCalledWith({ status: 'ok' });
-        } finally {
-            warnSpy.mockRestore();
-        }
+        window.GeminiNexusCrop = { cropImage: vi.fn(async () => 'cropped-image') };
+        openSelection(router, 'current');
+        const area = { x: 2, y: 5, width: 15, height: 10 };
+        const [, options] = overlay.start.mock.calls[0];
+        await options.onSelect(area);
+        await options.onSelect(area);
+        expect(window.GeminiNexusCrop.cropImage).toHaveBeenCalledExactlyOnceWith(
+            'preview-current',
+            area
+        );
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({
+            action: 'CROP_SCREENSHOT',
+            image: 'cropped-image',
+            requestId: 'current',
+            tabId: 123,
+            cropped: true,
+            mode: 'ocr',
+        });
+        expect(toolbar.handleCropResult).not.toHaveBeenCalled();
+        expect(toolbar.currentMode).toBe('ask');
+    });
+    it('invalidates old crop callbacks after replacement or cancellation', async () => {
+        const router = await installMessageRouter();
+        const { overlay, toolbar } = createHarness();
+        router.init(toolbar, overlay);
+        const old = Promise.withResolvers();
+        window.GeminiNexusCrop = { cropImage: vi.fn(() => old.promise) };
+        openSelection(router, 'old');
+        const [, previous] = overlay.start.mock.calls[0];
+        const pending = previous.onSelect({});
+        openSelection(router, 'new');
+        previous.onCancel();
+        old.resolve('stale-image');
+        await pending;
+        const [, current] = overlay.start.mock.calls[1];
+        current.onCancel();
+        await current.onSelect({});
+        expect(window.GeminiNexusCrop.cropImage).toHaveBeenCalledOnce();
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+            action: 'SCREEN_CAPTURE_ERROR',
+            cancelled: true,
+            tabId: 123,
+            requestId: 'old',
+        });
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+            action: 'SCREEN_CAPTURE_ERROR',
+            cancelled: true,
+            tabId: 123,
+            requestId: 'new',
+        });
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'CROP_SCREENSHOT' })
+        );
+        expect(toolbar.handleCropResult).not.toHaveBeenCalled();
+    });
+    it('reports a failed crop only to its panel', async () => {
+        const router = await installMessageRouter();
+        const { overlay, toolbar } = createHarness();
+        router.init(toolbar, overlay);
+        window.GeminiNexusCrop = { cropImage: vi.fn().mockRejectedValue(new Error('crop failed')) };
+        openSelection(router, 'failed');
+        await overlay.start.mock.calls[0][1].onSelect({});
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({
+            action: 'SCREEN_CAPTURE_ERROR',
+            error: 'crop failed',
+            tabId: 123,
+            requestId: 'failed',
+        });
+        expect(toolbar.showExtensionError).not.toHaveBeenCalled();
+    });
+    it('does not let a late preview replace a newer selection', async () => {
+        const router = await installMessageRouter();
+        const { overlay, toolbar } = createHarness();
+        router.init(toolbar, overlay);
+        router.handle(
+            { action: 'HIDE_FOR_CAPTURE', requestId: 'late', source: 'sidepanel' },
+            {},
+            vi.fn()
+        );
+        openSelection(router, 'current');
+        router.handle(
+            {
+                action: 'START_SELECTION',
+                requestId: 'late',
+                source: 'sidepanel',
+                image: 'late-image',
+            },
+            {},
+            vi.fn()
+        );
+        expect(overlay.start).toHaveBeenCalledExactlyOnceWith('preview-current', expect.anything());
+    });
+    it('keeps toolbar capture IDs and ignores stale errors', async () => {
+        const router = await installMessageRouter();
+        const { overlay, toolbar } = createHarness();
+        toolbar.isCurrentCapture = vi.fn((id) => id === 'latest');
+        toolbar.cancelCapture = vi.fn();
+        router.init(toolbar, overlay);
+        openSelection(router, 'old', 'toolbar');
+        openSelection(router, 'latest', 'toolbar');
+        router.handle(
+            {
+                action: 'SHOW_EXTENSION_ERROR',
+                requestId: 'old',
+                source: 'toolbar',
+                message: 'stale',
+            },
+            {},
+            vi.fn()
+        );
+        expect(toolbar.showExtensionError).not.toHaveBeenCalled();
+        expect(overlay.start).toHaveBeenCalledOnce();
+        expect(toolbar.hideAll).toHaveBeenLastCalledWith('latest');
+        const area = { x: 2, y: 5, width: 20, height: 20 };
+        await overlay.start.mock.calls[0][1].onSelect(area);
+        expect(toolbar.handleCropResult).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                requestId: 'latest',
+                source: 'toolbar',
+                area,
+                image: 'preview-latest',
+            })
+        );
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
     });
 });

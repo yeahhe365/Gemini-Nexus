@@ -11,6 +11,23 @@ async function waitForResponse(sendResponse) {
 }
 
 describe('MCP tool loading input validation', () => {
+    it.each([handleMcpListTools, handleMcpTestConnection])(
+        'echoes the request ID on success and failure for %s',
+        async (handle) => {
+            for (const ok of [true, false]) {
+                const sendResponse = vi.fn();
+                handle(
+                    createManager(),
+                    { url: ok ? 'https://server.example.test/mcp' : '', requestId: 'request-1' },
+                    sendResponse
+                );
+                expect(await waitForResponse(sendResponse)).toMatchObject({
+                    ok,
+                    requestId: 'request-1',
+                });
+            }
+        }
+    );
     it('rejects non-http(s) URLs before any fetch', async () => {
         const mcpManager = createManager();
         const sendResponse = vi.fn();

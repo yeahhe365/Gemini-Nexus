@@ -73,6 +73,7 @@ function renderToolRow(tool, enabledSet, onToolsChange) {
 
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
+    checkbox.dataset.toolKey = 'tool:' + toolName;
     checkbox.checked = enabledSet.has(toolName);
     checkbox.addEventListener('change', () => {
         if (checkbox.checked) enabledSet.add(toolName);
@@ -125,6 +126,7 @@ function renderToolGroup(groupName, tools, enabledSet, uiState, onToolsChange) {
 
     const groupCheckbox = document.createElement('input');
     groupCheckbox.type = 'checkbox';
+    groupCheckbox.dataset.toolKey = 'group:' + groupName;
     groupCheckbox.checked = totalInGroup > 0 && enabledCountInGroup === totalInGroup;
     groupCheckbox.indeterminate = enabledCountInGroup > 0 && enabledCountInGroup < totalInGroup;
     groupCheckbox.addEventListener('click', (event) => {
@@ -143,6 +145,7 @@ function renderToolGroup(groupName, tools, enabledSet, uiState, onToolsChange) {
     groupTitle.className = 'mcp-tool-group-title';
     groupTitle.textContent = groupName === UNGROUPED_TOOLS_KEY ? t('mcpOtherTools') : groupName;
 
+    groupCheckbox.setAttribute('aria-label', groupTitle.textContent);
     left.appendChild(groupCheckbox);
     left.appendChild(groupTitle);
 
@@ -202,7 +205,16 @@ export function renderMcpToolsUI({
 
     const handleToolsChange = (enabledTools) => {
         server.enabledTools = enabledTools;
+        // The selection callback synchronously rebuilds the list, including the focused control.
+        const active = document.activeElement;
+        const key = listElement.contains(active) && active.dataset.toolKey;
         onToolsChange();
+        if (key) {
+            const replacement = [...listElement.querySelectorAll('input')].find(
+                (input) => input.dataset.toolKey === key
+            );
+            replacement?.focus({ preventScroll: true });
+        }
     };
 
     for (const group of groupMcpTools(cached, search)) {

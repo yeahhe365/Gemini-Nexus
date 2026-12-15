@@ -1,24 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sendOpenAIMessage } from './openai_compatible.js';
 
-function makeChatSseStream(text = 'ok') {
-    const encoder = new TextEncoder();
-    const payload = `data: ${JSON.stringify({
-        choices: [{ delta: { content: text } }],
-    })}\n\ndata: [DONE]\n\n`;
-
-    return {
-        getReader() {
-            return {
-                read: vi
-                    .fn()
-                    .mockResolvedValueOnce({ done: false, value: encoder.encode(payload) })
-                    .mockResolvedValueOnce({ done: true }),
-            };
-        },
-    };
-}
-
 function makeOpenRouterReasoningStream() {
     const encoder = new TextEncoder();
     const payload = [
@@ -50,9 +32,11 @@ function makeOpenRouterReasoningStream() {
 describe('sendOpenAIMessage', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        global.fetch = vi.fn().mockResolvedValue({
-            ok: true,
-            body: makeChatSseStream('done'),
+        global.fetch = vi.fn().mockImplementation(async (url) => {
+            const event = url.endsWith('/responses')
+                ? { type: 'response.output_text.delta', delta: 'done' }
+                : { choices: [{ delta: { content: 'done' } }] };
+            return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`);
         });
     });
 

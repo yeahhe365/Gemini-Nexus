@@ -15,7 +15,7 @@
   </p>
 </div>
 
-> **v5.8.3** reduces the size of the extension package and removes redundant page snapshot indexes. Both settings views share the same save rules. The page toolbar reads only the model settings it needs.
+> **v5.8.14** reorganizes chat rendering, settings, context compression and browser control. Existing settings, chat history and extension permissions stay the same.
 
 ![Gemini Nexus in Chrome, with the model picker, message composer and three quick actions](docs/images/nexus-en.webp)
 
@@ -29,7 +29,9 @@ On a wide screen, use the keyboard icon for shortcuts and the adjacent buttons f
 
 ### Data flow and risks
 
-**Gemini Web** chat requires no API key. Each time you send a message, the extension opens [Gemini](https://gemini.google.com/app) in a new background tab. It uses the visible controls to select a model, sends your message and the local context of the current conversation to Google, and reads the displayed answer. It closes that tab when finished. Closing the tab does not delete chats from your Google account.
+**Gemini Web** chat requires no API key. Each time you send a message, the extension opens [Gemini](https://gemini.google.com/app) in a new background tab. It uses the visible controls to select a model, sends your message and the local context of the current conversation to Google, and reads the displayed answer. It closes background tabs when finished and leaves tabs you’ve visited open. Closing a tab does not delete chats from your Google account.
+
+After about 12 seconds without new text, the extension may open the saved chat once in a second background tab. It only reads the chat and accepts a complete reply if the account, chat address and original prompt all match. It skips this check for temporary chats, messages with attachments and tabs you’ve visited. If an error occurs after submission, the extension disables **Retry** for that message. Check Gemini before sending it again.
 
 Features such as **Gemini Web read-aloud** may still send selected text to Google through undocumented interfaces and store and use Google session credentials locally. Using these interfaces may violate Google’s terms of service. Regular Web chat no longer uses the old reverse-engineered requests.
 
@@ -80,6 +82,8 @@ Open the model menu in the chat header and search by name, provider or ID. Searc
 | **4 Hydrogen**     | Google AI Plus or higher  | Everyday questions                          |
 | **4 Neon**         | Google AI Pro or higher   | In-depth analysis                           |
 | **4 Carbon**       | Google AI Ultra           | Complex coding tasks                        |
+
+When you use Gemini Web, the extension checks the website’s model menu. The side panel and selection toolbar mark and disable models that Gemini explicitly locks for the current account. The extension uses the locally cached result for up to 10 minutes. If your selected model is locked, the extension keeps your selection and asks you to choose an available model. It won’t switch accounts or models for you.
 
 After selecting a model manually, click the button next to it or press **Alt+T** to cycle through Fast (low), Mid (medium) and Deep (high). Auto hides the button and preserves your last manual level. If the extension cannot confirm the model, access or a manual thinking level, it stops before sending and explains why.
 
@@ -152,16 +156,16 @@ Changes to the Gemini website can affect model selection and how the extension r
 
 ### Quick Start
 
-#### Install from Release
+#### Install from a ZIP file
 
-1. Extract `gemini-nexus-v5.8.3.zip` to a folder you plan to keep. If you already have the unpacked folder, skip this step. Published builds are listed under **Assets** on [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases).
+1. Extract `gemini-nexus-v5.8.14.zip` to a folder you plan to keep. If you already have the unpacked folder, skip this step. Published builds are listed under **Assets** on [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases).
 2. Open `chrome://extensions/` and enable **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder that contains `manifest.json`.
 4. Open Gemini Nexus and choose a provider in **Settings → API**. Check what data the provider receives before sending your first message.
 
 #### Update an unpacked installation
 
-Choose the folder once. Save drafts and close the side panel before updating. Replace the extension files in that folder, keeping `manifest.json` at the same path. Open `chrome://extensions/`, click **Reload** on the Gemini Nexus card and check the version. Refresh existing tabs to use the updated selection toolbar. Keep the extension installed to preserve your local conversations and settings.
+Choose the folder once. Save drafts and close the side panel before updating. Replace the extension files in that folder, keeping `manifest.json` at the same path. Open `chrome://extensions/`, click **Reload** on the Gemini Nexus card and check the version. If the selection toolbar does not appear on an open page, refresh that page. Keep the extension installed to preserve your local conversations and settings.
 
 #### Build and Package from Source
 

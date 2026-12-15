@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
     MAX_BLACKLIST_LENGTH,
+    changedRowIds,
+    mergeSettingsRows,
     normalizeAccountIndicesSetting,
     normalizeBlacklistSetting,
     normalizeLanguageSetting,
@@ -51,5 +53,25 @@ describe('save_normalize', () => {
         expect(normalizeAccountIndicesSetting(3)).toBe('3');
         expect(normalizeAccountIndicesSetting(null)).toBe('0');
         expect(normalizeAccountIndicesSetting('')).toBe('0');
+    });
+});
+
+describe('settings list edits', () => {
+    const a = { id: 'a', name: 'A' };
+    const b = { id: 'b', name: 'B' };
+    const c = { id: 'c', name: 'C' };
+    const base = [a, b];
+    it('keeps additions and edits made to other rows while applying a local deletion', () => {
+        const draft = [a, { id: 'd', name: 'D' }];
+        const edits = changedRowIds(base, draft);
+        const incoming = [{ ...a, name: 'Updated A' }, b, c];
+        expect(mergeSettingsRows(incoming, draft, edits)).toEqual([incoming[0], c, draft[1]]);
+    });
+    it('never brings back an unchanged row removed by a different window', () => {
+        const draft = [a, { ...b, name: 'Updated B' }];
+        expect(mergeSettingsRows([b], draft, changedRowIds(base, draft))).toEqual([draft[1]]);
+    });
+    it('preserves a migrated list when the previous format had no stable ID', () => {
+        expect(mergeSettingsRows([{ name: 'A' }], base, ['b'])).toEqual(base);
     });
 });

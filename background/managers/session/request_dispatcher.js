@@ -1,7 +1,7 @@
 import { sendOfficialMessage } from '../../../services/providers/official.js';
 import { sendWebTabMessage } from '../../../services/providers/web_tab.js';
 import { sendOpenAIMessage } from '../../../services/providers/openai_compatible.js';
-import { sendAnthropicMessage } from '../../../services/providers/anthropic.js';
+import { createDedicatedRequest, createOpenAIConfig } from './api_request_config.js';
 import {
     DEFAULT_CONTEXT_MODE,
     DEFAULT_CONTEXT_RECENT_TURNS,
@@ -16,10 +16,6 @@ import {
     normalizeMessageImages,
 } from '../../../shared/attachments/index.js';
 import {
-    createDedicatedApiChatPayload,
-    getDedicatedApiHeaders,
-    getDedicatedApiProviderConfig,
-    getDedicatedApiReasoningEffort,
     getDedicatedApiRuntimeSettings,
     getDedicatedApiDefaultModel,
     isDedicatedApiProvider,
@@ -28,20 +24,9 @@ import { getHistory } from './history_store.js';
 import { prepareManagedContext } from './context_manager.js';
 import { withProviderRetry } from './error_classifier.js';
 import { IMAGE_EDIT_MODES as WEB_IMAGE_EDIT_MODES } from '../../../shared/config/image_edit_modes.js';
+
 const WEB_IMAGE_EDIT_INTENT_PATTERN =
     /\b(edit|modify|change|alter|retouch|upscale|expand|remove|replace|recolor)\b|修图|编辑|修改|改成|改为|改一下|换成|替换|变成|去掉|移除|删除|抠图|抠除|去背景|去水印|扩图|放大|重绘|生成.*图/i;
-
-function getRequestHistory(request) {
-    if (Array.isArray(request.historyOverride)) {
-        return request.historyOverride;
-    }
-    return null;
-}
-
-function getFileImages(files) {
-    if (!Array.isArray(files)) return [];
-    return getAttachmentDataUrls(files);
-}
 
 function getMessageAttachmentDataUrls(message) {
     if (Array.isArray(message?.attachments) && message.attachments.length > 0) {
@@ -50,16 +35,8 @@ function getMessageAttachmentDataUrls(message) {
     return normalizeMessageImages(message?.image);
 }
 
-function hasImageAttachments(files) {
-    return getImageAttachmentDataUrls(files).length > 0;
-}
-
-function getImageUrl(image) {
-    return typeof image === 'string' ? image : image?.url;
-}
-
 function isLikelyGeneratedWebImage(image) {
-    const url = String(getImageUrl(image) || '');
+    const url = String((typeof image === 'string' ? image : image?.url) || '');
     if (!url) return false;
 
     try {
@@ -78,37 +55,23 @@ function isLikelyImageEditRequest(request = {}) {
     return WEB_IMAGE_EDIT_INTENT_PATTERN.test(String(request.text || ''));
 }
 
-function shouldKeepUploadedImageResponseImages(response, request = {}) {
-    if (!Array.isArray(response?.images) || response.images.length === 0) return false;
-    if (response?.hasGeneratedImagePlaceholder) return true;
-    if (isLikelyImageEditRequest(request)) return true;
-    if (response.images.some(isLikelyGeneratedWebImage)) return true;
-    return String(response?.text || '').trim() === '';
-}
+function suppressWebImageEchoes(response, files, request) {
+    if (!getImageAttachmentDataUrls(files).length) return response;
+    const images = Array.isArray(response?.images) ? response.images : [];
+    if (!images.length) return { ...response, images: [] };
 
-function suppressWebImageEchoes(response, files, request = {}) {
-    if (!hasImageAttachments(files)) return response;
-    if (shouldKeepUploadedImageResponseImages(response, request)) {
-        const generatedImages = response.images.filter(isLikelyGeneratedWebImage);
-        if (generatedImages.length === 0) {
-            if (isLikelyImageEditRequest(request) && response.images.length > 1) {
-                return {
-                    ...response,
-                    images: response.images.slice(0, 1),
-                };
-            }
-            return response;
-        }
-        return {
-            ...response,
-            images: generatedImages,
-        };
+    const generated = images.filter(isLikelyGeneratedWebImage);
+    if (generated.length) return { ...response, images: generated };
+
+    // Some edit results use ordinary URLs. The first image is the result and
+    // the remaining images may include the upload echoed by the Web client.
+    if (isLikelyImageEditRequest(request)) {
+        return images.length > 1 ? { ...response, images: images.slice(0, 1) } : response;
     }
-
-    return {
-        ...response,
-        images: [],
-    };
+    if (response.hasGeneratedImagePlaceholder || !String(response.text || '').trim()) {
+        return response;
+    }
+    return { ...response, images: [] };
 }
 
 function arraysEqual(left, right) {
@@ -121,7 +84,8 @@ function isCurrentUserMessage(message, request, files) {
     const expectedText = request.historyPromptText ?? request.text ?? '';
     const actualText = message.text ?? '';
     if (actualText !== expectedText) return false;
-    return arraysEqual(getMessageAttachmentDataUrls(message), getFileImages(files));
+    const attachments = Array.isArray(files) ? getAttachmentDataUrls(files) : [];
+    return arraysEqual(getMessageAttachmentDataUrls(message), attachments);
 }
 
 function omitCurrentUserMessage(history, request, files) {
@@ -135,9 +99,8 @@ function omitCurrentUserMessage(history, request, files) {
         }
     }
 
-    const trimmed = end === history.length ? history : history.slice(0, end);
-    const lastMessage = trimmed[trimmed.length - 1];
-    return isCurrentUserMessage(lastMessage, request, files) ? trimmed.slice(0, -1) : trimmed;
+    if (isCurrentUserMessage(history[end - 1], request, files)) end--;
+    return end === history.length ? history : history.slice(0, end);
 }
 
 function assertOpenAIWebSearchSupported(model, reasoningEffort) {
@@ -192,7 +155,7 @@ function assertOpenAIChatWebSearchSupported(model, baseUrl) {
     }
 }
 
-function selectConfiguredModel(
+function selectRequestModel(
     [requestedModel, selectedModel],
     rawConfiguredModels,
     fallbackModel = '',
@@ -218,26 +181,22 @@ function selectConfiguredModel(
     return configured.includes(selected) ? selected : configured[0] || fallback;
 }
 
-function getSelectedDedicatedModel(request, providerSettings, provider) {
-    return selectConfiguredModel(
-        [request.model, providerSettings?.selectedModel],
-        providerSettings?.model,
-        getDedicatedApiDefaultModel(provider)
-    );
-}
-
 async function resolveRequestHistory(request, files = request.files) {
-    const overrideHistory = getRequestHistory(request);
-    if (overrideHistory) return overrideHistory;
-    const storedHistory = await getHistory(request.sessionId);
-    return omitCurrentUserMessage(storedHistory, request, files);
+    const history = Array.isArray(request.historyOverride)
+        ? request.historyOverride
+        : omitCurrentUserMessage(await getHistory(request.sessionId), request, files);
+    // Post-send errors are local UI notices. Never quote a private chat link as a
+    // model reply in a follow-up, including after switching providers.
+    return history.filter((message) => message?.webSent !== true);
 }
 
-function createContextStatusSender(request, settings) {
+function createContextStatusSender(request, settings, signal) {
     return (state, detail = {}) => {
+        if (signal?.aborted || request.action?.startsWith('QUICK_ASK')) return;
         chrome.runtime
             .sendMessage({
                 action: 'GEMINI_CONTEXT_STATUS',
+                requestId: request.requestId,
                 sessionId: request.sessionId || null,
                 state,
                 mode: settings.contextMode || DEFAULT_CONTEXT_MODE,
@@ -259,22 +218,15 @@ function createSuccessReply(request, response, overrides = {}) {
         sources: response.sources || [],
         images: response.images,
         status: 'success',
+        context: null,
         ...overrides,
     };
 }
 
-function compactWebHistoryText(text) {
-    return String(text || '').trim();
-}
-
-function describeWebHistoryAttachments(message) {
-    return describeMessageAttachmentMarkers(message).join(' ');
-}
-
 function formatWebHistoryMessage(message) {
     const role = message?.role === 'ai' ? 'Assistant' : 'User';
-    const text = compactWebHistoryText(message?.text);
-    const attachments = describeWebHistoryAttachments(message);
+    const text = String(message?.text || '').trim();
+    const attachments = describeMessageAttachmentMarkers(message).join(' ');
     if (!text && !attachments) return null;
     return `${role}: ${[text, attachments].filter(Boolean).join(' ')}`;
 }
@@ -296,48 +248,63 @@ function buildWebPromptWithHistory(currentText, history) {
     ].join('\n');
 }
 
+async function prepareApiContext(request, settings, files, signal, model) {
+    const history = await resolveRequestHistory(request, files);
+    return prepareManagedContext(
+        { ...request, model },
+        settings,
+        history,
+        signal,
+        createContextStatusSender(request, settings, signal)
+    );
+}
+
+function sendChatRequest({ sendMessage, config }, request, context, files, signal, onUpdate) {
+    return withProviderRetry(
+        (emit) =>
+            sendMessage(
+                request.text,
+                context.systemInstruction,
+                context.history,
+                config,
+                files,
+                signal,
+                emit
+            ),
+        { signal, onUpdate }
+    );
+}
+
 export class RequestDispatcher {
     constructor(authManager) {
         this.auth = authManager;
     }
 
-    async dispatch(request, settings, files, onUpdate, signal) {
+    async dispatch(request, settings, files, onUpdate, signal, onProgress) {
         if (settings.provider === 'official') {
-            return await this._handleOfficialRequest(request, settings, files, onUpdate, signal);
-        } else if (settings.provider === 'openai') {
-            return await this._handleOpenAIRequest(request, settings, files, onUpdate, signal);
-        } else if (isDedicatedApiProvider(settings.provider)) {
-            return await this._handleDedicatedApiRequest(
-                request,
-                settings,
-                files,
-                onUpdate,
-                signal
-            );
-        } else {
-            return await this._handleWebRequest(request, settings, files, onUpdate, signal);
+            return this._handleOfficialRequest(request, settings, files, onUpdate, signal);
         }
+        if (settings.provider === 'openai') {
+            return this._handleOpenAIRequest(request, settings, files, onUpdate, signal);
+        }
+        if (isDedicatedApiProvider(settings.provider)) {
+            return this._handleDedicatedApiRequest(request, settings, files, onUpdate, signal);
+        }
+        return this._handleWebRequest(request, settings, files, onUpdate, signal, onProgress);
     }
 
     async _handleOfficialRequest(request, settings, files, onUpdate, signal) {
         if (!settings.apiKey) throw new Error('API Key is missing. Please check settings.');
 
-        const targetModel = selectConfiguredModel(
+        const targetModel = selectRequestModel(
             [request.model, settings.selectedModel],
             settings.officialModel,
             DEFAULT_OFFICIAL_MODEL
         );
-        const history = await resolveRequestHistory(request, files);
-        const context = await prepareManagedContext(
-            { ...request, model: targetModel },
-            settings,
-            history,
-            signal,
-            createContextStatusSender(request, settings)
-        );
+        const context = await prepareApiContext(request, settings, files, signal, targetModel);
 
         const response = await withProviderRetry(
-            () =>
+            (emit) =>
                 sendOfficialMessage(
                     request.text,
                     context.systemInstruction,
@@ -353,13 +320,12 @@ export class RequestDispatcher {
                     files,
                     settings.officialWebSearch === true,
                     signal,
-                    onUpdate
+                    emit
                 ),
-            { signal }
+            { signal, onUpdate }
         );
 
         return createSuccessReply(request, response, {
-            context: null, // Official API is stateless
             thoughtSignature: response.thoughtSignature,
             officialContent: response.officialContent || null,
             functionCalls: Array.isArray(response.functionCalls) ? response.functionCalls : [],
@@ -367,22 +333,15 @@ export class RequestDispatcher {
     }
 
     async _handleOpenAIRequest(request, settings, files, onUpdate, signal) {
-        const targetModel = selectConfiguredModel(
+        const targetModel = selectRequestModel(
             [request.model, settings.selectedModel],
             settings.openaiModel,
             '',
             { placeholderModels: [DEFAULT_OPENAI_MODEL] }
         );
 
-        const config = {
-            baseUrl: settings.openaiBaseUrl,
-            apiKey: settings.openaiApiKey,
-            model: targetModel,
-            reasoningEffort: settings.openaiThinkingLevel,
-            useResponsesApi: settings.openaiUseResponsesApi === true,
-            webSearch: settings.openaiWebSearch === true,
-        };
-
+        const config = createOpenAIConfig(settings, targetModel);
+        config.webSearch = settings.openaiWebSearch === true;
         if (config.webSearch) {
             assertOpenAIWebSearchSupported(config.model, config.reasoningEffort);
             if (!config.useResponsesApi) {
@@ -390,137 +349,63 @@ export class RequestDispatcher {
             }
         }
 
-        const history = await resolveRequestHistory(request, files);
-        const context = await prepareManagedContext(
-            { ...request, model: targetModel },
-            settings,
-            history,
+        const context = await prepareApiContext(request, settings, files, signal, targetModel);
+
+        const response = await sendChatRequest(
+            { sendMessage: sendOpenAIMessage, config },
+            request,
+            context,
+            files,
             signal,
-            createContextStatusSender(request, settings)
+            onUpdate
         );
-
-        const response = await withProviderRetry(
-            () =>
-                sendOpenAIMessage(
-                    request.text,
-                    context.systemInstruction,
-                    context.history,
-                    config,
-                    files,
-                    signal,
-                    onUpdate
-                ),
-            { signal }
-        );
-
-        return createSuccessReply(request, response, {
-            context: null,
-        });
+        return createSuccessReply(request, response);
     }
 
     async _handleDedicatedApiRequest(request, settings, files, onUpdate, signal) {
-        const provider = settings.provider;
-        const providerSettings = getDedicatedApiRuntimeSettings(settings, provider);
-        const providerConfig = getDedicatedApiProviderConfig(provider);
-        const targetModel = getSelectedDedicatedModel(request, providerSettings, provider);
-
+        const providerSettings = getDedicatedApiRuntimeSettings(settings, settings.provider);
         if (!providerSettings?.apiKey) {
             throw new Error('API Key is missing. Please check settings.');
         }
-
-        const history = await resolveRequestHistory(request, files);
-        const context = await prepareManagedContext(
-            { ...request, model: targetModel },
-            settings,
-            history,
-            signal,
-            createContextStatusSender(request, settings)
+        const targetModel = selectRequestModel(
+            [request.model, providerSettings.selectedModel],
+            providerSettings.model,
+            getDedicatedApiDefaultModel(settings.provider)
         );
-
-        if (providerConfig?.transport === 'anthropic-messages') {
-            const response = await withProviderRetry(
-                () =>
-                    sendAnthropicMessage(
-                        request.text,
-                        context.systemInstruction,
-                        context.history,
-                        {
-                            baseUrl: providerSettings.baseUrl,
-                            apiKey: providerSettings.apiKey,
-                            model: targetModel,
-                            thinkingLevel: providerSettings.thinkingLevel,
-                        },
-                        files,
-                        signal,
-                        onUpdate
-                    ),
-                { signal }
-            );
-
-            return createSuccessReply(request, response, { context: null });
+        const context = await prepareApiContext(request, settings, files, signal, targetModel);
+        const provider = createDedicatedRequest(providerSettings, targetModel, { forChat: true });
+        if (provider.config.webSearch) {
+            assertOpenAIWebSearchSupported(targetModel, provider.config.reasoningEffort);
         }
-
-        const useResponsesApi = providerConfig?.transport === 'openai-responses';
-        const config = {
-            baseUrl: providerSettings.baseUrl,
-            apiKey: providerSettings.apiKey,
-            model: targetModel,
-            reasoningEffort: getDedicatedApiReasoningEffort(
-                provider,
-                providerSettings.thinkingLevel,
-                targetModel
-            ),
-            useResponsesApi,
-            webSearch: useResponsesApi && providerSettings.webSearch === true,
-            chatPayload: createDedicatedApiChatPayload(provider, providerSettings, targetModel),
-            headers: getDedicatedApiHeaders(provider),
-        };
-
-        if (config.webSearch) {
-            assertOpenAIWebSearchSupported(config.model, config.reasoningEffort);
-        }
-
-        const response = await withProviderRetry(
-            () =>
-                sendOpenAIMessage(
-                    request.text,
-                    context.systemInstruction,
-                    context.history,
-                    config,
-                    files,
-                    signal,
-                    onUpdate
-                ),
-            { signal }
-        );
-
-        return createSuccessReply(request, response, { context: null });
+        const response = await sendChatRequest(provider, request, context, files, signal, onUpdate);
+        return createSuccessReply(request, response);
     }
 
-    async _handleWebRequest(request, settings, files, onUpdate, signal) {
-        if (getRequestHistory(request)) {
+    async _handleWebRequest(request, settings, files, onUpdate, signal, onProgress) {
+        if (Array.isArray(request.historyOverride)) {
             throw new Error('History editing is not supported for Gemini Web Client.');
         }
 
         const history = await resolveRequestHistory(request, files);
+        signal?.throwIfAborted();
 
-        // Concatenate System Instruction for Web Client
-        let fullText = request.text;
-        if (request.systemInstruction) {
-            fullText = request.systemInstruction + '\n\nQuestion: ' + fullText;
-        }
-        fullText = buildWebPromptWithHistory(fullText, history);
+        const question = request.systemInstruction
+            ? request.systemInstruction + '\n\nQuestion: ' + request.text
+            : request.text;
+        const fullText = buildWebPromptWithHistory(question, history);
         const response = await sendWebTabMessage(fullText, {
-            accountIndex: this.auth.getCurrentIndex?.() || '0',
+            // Use the same settings snapshot as the model picker, even after a live account edit.
+            accountIndex: settings.webAccountIndex ?? this.auth.getCurrentIndex?.() ?? '0',
+            selectionTranslation:
+                request.action === 'QUICK_ASK' && request.selectionAction === 'translate',
             model: request.model || settings.selectedModel,
             thinkingLevel: request.webThinkingLevel || settings.webThinkingLevel,
             temporaryChat: request.webTemporaryChat === true || settings.webTemporaryChat === true,
             files,
             signal,
             onUpdate,
+            onProgress,
         });
-        return createSuccessReply(request, suppressWebImageEchoes(response, files, request), {
-            context: null,
-        });
+        return createSuccessReply(request, suppressWebImageEchoes(response, files, request));
     }
 }

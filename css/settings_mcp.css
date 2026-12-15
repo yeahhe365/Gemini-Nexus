@@ -164,6 +164,11 @@
         color var(--duration-normal) var(--ease-standard);
 }
 
+.mcp-segment button:focus-visible,
+.mcp-tool-group > summary:focus-visible {
+    outline-offset: -2px;
+}
+
 .mcp-segment button + button {
     border-left: 1px solid var(--border-color);
 }
@@ -246,6 +251,7 @@
 }
 
 .mcp-tool-row-text {
+    overflow-wrap: anywhere;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -270,7 +276,6 @@
     border-radius: calc(var(--radius-sm) - 2px);
     width: max-content;
     max-width: 100%;
-    overflow-wrap: anywhere;
 }
 
 .mcp-tool-description {

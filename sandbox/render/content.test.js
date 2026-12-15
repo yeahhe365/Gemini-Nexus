@@ -60,6 +60,34 @@ describe('renderContent tool disclosure', () => {
         expect(contentDiv.querySelector('.tool-disclosure-meta')?.textContent).toContain('1.5s');
     });
 
+    it('keeps the step metadata, separate JSON blocks and toggle in sync', () => {
+        const content = document.createElement('div');
+        renderContent(
+            content,
+            '[Tool Output: lookup]\n{"result":"done"}\n\n[Proceeding to step 2]',
+            'tool-output',
+            {
+                toolCallText: '{"args":42}',
+                callIndex: 1,
+                callCount: 3,
+                isCollapsed: false,
+            }
+        );
+        const toggle = content.querySelector('.tool-disclosure-toggle');
+        const body = content.querySelector('.tool-disclosure-body');
+        expect(toggle.getAttribute('aria-controls')).toBe(body.id);
+        expect(body.hidden).toBe(false);
+        expect(body.querySelector('.tool-disclosure-meta').textContent).toContain(
+            'Step 2 · Call 1/3'
+        );
+        expect(body.querySelector('.tool-call-body').textContent).toContain('"args": 42');
+        expect(body.querySelector('.tool-output-body').textContent).toContain('"result": "done"');
+        toggle.click();
+        expect(body.hidden).toBe(true);
+        expect(toggle.getAttribute('aria-expanded')).toBe('false');
+        expect(toggle.getAttribute('aria-label')).toBe('Expand lookup');
+    });
+
     it('renders the Control button icon for every browser-control tool card', () => {
         const toolNames = [
             'navigate_page',

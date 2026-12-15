@@ -66,6 +66,39 @@ describe('DragController', () => {
         expect(target.classList.contains('dragging')).toBe(false);
     });
 
+    it('stops listening when a drag is interrupted by a toolbar reset', () => {
+        const { target, handle } = createDragElements();
+        const onDragEnd = vi.fn();
+        const drag = new window.GeminiDragController(target, handle, { onDragEnd });
+        drag.startDrag(70, 55);
+        drag.reset();
+        const left = target.style.left;
+        document.dispatchEvent(new MouseEvent('mousemove', { clientX: 120, clientY: 95 }));
+        document.dispatchEvent(new MouseEvent('mouseup'));
+        expect(target.style.left).toBe(left);
+        expect(onDragEnd).not.toHaveBeenCalled();
+    });
+
+    it.each(['touchcancel', 'blur'])('cleans up an interrupted drag on %s', (type) => {
+        const { target, handle } = createDragElements();
+        const onDragEnd = vi.fn();
+        const drag = new window.GeminiDragController(target, handle, { onDragEnd });
+        drag.startDrag(70, 55);
+        const left = target.style.left;
+        (type === 'blur' ? window : document).dispatchEvent(new Event(type));
+        document.dispatchEvent(new MouseEvent('mousemove', { clientX: 130, clientY: 90 }));
+        document.dispatchEvent(new MouseEvent('mouseup'));
+        expect(target.style.left).toBe(left);
+        expect(onDragEnd).not.toHaveBeenCalled();
+    });
+
+    it('leaves a secondary mouse click to the normal context menu', () => {
+        const { target, handle } = createDragElements();
+        const drag = new window.GeminiDragController(target, handle);
+        handle.dispatchEvent(new MouseEvent('mousedown', { button: 2 }));
+        expect(drag.isDragging).toBe(false);
+    });
+
     it('snaps to the closest horizontal edge after dragging', () => {
         const { target, handle } = createDragElements();
         target.style.position = 'fixed';

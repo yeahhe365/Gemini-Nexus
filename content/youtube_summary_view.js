@@ -18,6 +18,7 @@
         title: 'gemini-nexus-youtube-summary-title',
     });
     const PANEL_ACTIONS = Object.freeze({
+        close: 'close',
         continueChat: 'continue-chat',
         regenerate: 'regenerate',
     });
@@ -120,11 +121,6 @@
             #${BUTTON_ID}:disabled {
                 cursor: default;
                 opacity: 0.72;
-            }
-
-            #${BUTTON_ID}.${CLASS_NAMES.error} {
-                background: rgba(242, 139, 130, 0.22);
-                color: var(--gemini-nexus-youtube-summary-text);
             }
 
             #${BUTTON_ID}.${CLASS_NAMES.floating} {
@@ -406,7 +402,7 @@
             labelElement.className = CLASS_NAMES.label;
             button.appendChild(labelElement);
         }
-        labelElement.textContent = label;
+        if (labelElement.textContent !== label) labelElement.textContent = label;
     }
 
     function createPanelActionButton(className, action, label) {
@@ -437,9 +433,7 @@
         closeButton.innerHTML = CLOSE_ICON;
         closeButton.title = strings.close;
         closeButton.setAttribute('aria-label', strings.close);
-        closeButton.addEventListener('click', () => {
-            panel.hidden = true;
-        });
+        closeButton.dataset[PANEL_ACTION_DATA_KEY] = PANEL_ACTIONS.close;
 
         const actions = document.createElement('div');
         actions.className = CLASS_NAMES.actions;

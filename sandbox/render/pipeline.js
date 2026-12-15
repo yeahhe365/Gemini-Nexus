@@ -176,7 +176,7 @@ function normalizePreviewableMarkdownContent(text) {
 }
 
 /**
- * Transforms raw text into HTML with Math placeholders protected/restored.
+ * Transforms Markdown into sanitized HTML while preserving math for KaTeX.
  * @param {string} text - Raw Markdown text
  * @returns {string} - HTML string
  */
@@ -188,14 +188,10 @@ export function transformMarkdown(text) {
             return escapeHtml(text);
         }
 
-        const mathHandler = new MathPlaceholderProtector();
-
-        let processedText = mathHandler.protect(normalizePreviewableMarkdownContent(text));
-
-        let html = marked.parse(processedText);
-
-        html = mathHandler.restore(html);
-
+        const markdown = normalizePreviewableMarkdownContent(text);
+        const html = /[$\\]/.test(markdown)
+            ? marked.parse(markdown, { extensions: MathPlaceholderProtector })
+            : marked.parse(markdown);
         return sanitizeHtml(html);
     } catch (error) {
         // One bad input must not break the whole message update (notably

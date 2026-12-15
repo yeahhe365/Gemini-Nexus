@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://gemini.google.com/u/2/app/current"}
 import { beforeEach, describe, expect, it } from 'vitest';
 import { readVisibleGeminiReply } from './web_visible_reply.js';
 
@@ -73,11 +74,16 @@ describe('reading the visible Gemini answer', () => {
         '<img src="https://lh3.googleusercontent.com/image_generation_content/output">',
     ])('completes an image-only answer after generation stops and actions appear %s', (image) => {
         document.body.innerHTML = turn(image, '');
-        expect(readVisibleGeminiReply()).toEqual(empty);
+        expect(readVisibleGeminiReply()).toEqual({ ...empty, hasImage: true });
         document.body.innerHTML = turn(image) + '<button aria-label="停止生成"></button>';
-        expect(readVisibleGeminiReply()).toEqual(empty);
+        expect(readVisibleGeminiReply()).toEqual({ ...empty, hasImage: true });
         document.body.lastElementChild.remove();
-        expect(readVisibleGeminiReply()).toEqual({ ...empty, done: true });
+        expect(readVisibleGeminiReply()).toMatchObject({
+            ...empty,
+            done: true,
+            hasImage: true,
+            images: [expect.stringContaining('googleusercontent.com')],
+        });
     });
 
     it('ignores previous images, hidden images, busy placeholders and unrelated icons', () => {
@@ -87,14 +93,14 @@ describe('reading the visible Gemini answer', () => {
             turn(image) + turn(`<div hidden>${image}</div><img src="avatar.png">`);
         expect(readVisibleGeminiReply()).toEqual(empty);
         document.body.innerHTML = turn(`<div aria-busy="true">${image}</div>`);
-        expect(readVisibleGeminiReply()).toEqual(empty);
+        expect(readVisibleGeminiReply()).toEqual({ ...empty, hasImage: true });
         document.body.innerHTML = turn(
             '<img src="https://example.org/gg-dl/output"><img src="https://lh3.googleusercontent.com/avatar">'
         );
         expect(readVisibleGeminiReply()).toEqual(empty);
     });
 
-    it.each(['Copy response', 'Good response', '复制回答', '赞同'])(
+    it.each(['Copy response', 'Good response', '复制回答', '赞同', '答得好', '答得不好'])(
         'recognizes a visible feedback/copy action %s',
         (label) => {
             document.body.innerHTML = turn('finished', `<button aria-label="${label}"></button>`);
@@ -118,6 +124,83 @@ describe('reading the visible Gemini answer', () => {
         expect(readVisibleGeminiReply()).toEqual({ ...empty, error: '发生了错误，请稍后重试。' });
     });
 
+    it('finishes when audio is playing and the response toolbar is waiting for hover', () => {
+        const footer =
+            '<message-actions style="opacity:0"><copy-button><button aria-label="复制回复内容"></button></copy-button></message-actions>';
+        document.body.innerHTML =
+            turn('finished', footer) + '<button aria-label="停止收听"></button>';
+        expect(readVisibleGeminiReply()).toEqual({ ...empty, done: true, text: 'finished' });
+        document.querySelector('message-actions').hidden = true;
+        expect(readVisibleGeminiReply().done).toBe(false);
+        document.body.innerHTML =
+            turn('partial', footer) + '<button aria-label="停止回答"></button>';
+        expect(readVisibleGeminiReply().done).toBe(false);
+        document.querySelector('model-response').style.opacity = '0';
+        expect(readVisibleGeminiReply()).toEqual(empty);
+    });
+
+    it('recognizes Chinese model usage notices before a response', () => {
+        const message = '您已达到 4 Hydrogen 使用上限';
+        document.body.innerHTML = `<div class="response-error">${message}</div>`;
+        expect(readVisibleGeminiReply()).toEqual({ ...empty, error: message });
+    });
+
+    it('verifies only the query paragraphs after a tab switch and pins the chat URL', () => {
+        const read = Function(`return (${readVisibleGeminiReply.toString()})`)();
+        const expected = { prompt: 'first\n\nlast line', accountIndex: '2' };
+        const path = '/u/2/app/current';
+        const question = `<user-query><div class="query-text"><h5 class="cdk-visually-hidden">screen reader copy</h5>
+            <p class="query-text-line">first</p><p class="query-text-line"><br></p><p class="query-text-line">last&nbsp;line</p>
+            <button>收起</button></div></user-query>`;
+        document.body.innerHTML = question + turn('translated');
+        expect(read(expected)).toEqual({ ...empty, text: 'translated', done: true, path });
+        expect(read({ ...expected, prompt: 'different' })).toBeNull();
+        expect(read({ ...expected, path: '/u/2/app/another' })).toBeNull();
+        expect(read({ ...expected, accountIndex: '1' })).toBeNull();
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div role="textbox" contenteditable="true">new draft</div>'
+        );
+        expect(read(expected)).toBeNull();
+        document.body.innerHTML = question + turn('translated') + question + turn('other');
+        expect(read(expected)).toBeNull();
+        document.body.innerHTML = question + `<div>${turn('other')}</div>`;
+        expect(read(expected)).toBeNull();
+        document.body.innerHTML = turn('unrelated');
+        expect(read(expected)).toBeNull();
+        document.body.innerHTML = '';
+        expect(read(expected)).toEqual({ ...empty, path });
+    });
+
+    it('waits for the saved question before returning a reply rendered first', () => {
+        const path = '/u/2/app/current';
+        const expected = { accountIndex: '2', path, prompt: 'match me' };
+        document.body.innerHTML =
+            '<user-query><div class="query-text"></div></user-query>' + turn('ready');
+        expect(readVisibleGeminiReply(expected)).toEqual({ ...empty, path });
+        document.querySelector('.query-text').innerHTML = '<p class="query-text-line">match me</p>';
+        expect(readVisibleGeminiReply(expected)).toEqual({
+            ...empty,
+            path,
+            text: 'ready',
+            done: true,
+        });
+        expect(readVisibleGeminiReply({ ...expected, prompt: 'different' })).toBeNull();
+    });
+    it('flags temporary and mixed image answers during a prompt-verified read', () => {
+        const expected = { accountIndex: '2', path: '/u/2/app/current', prompt: 'draw' };
+        document.body.innerHTML =
+            '<temporary-chat-header></temporary-chat-header><user-query><div class="query-text"><p class="query-text-line">draw</p></div></user-query>' +
+            turn(
+                'caption<generated-image><img src="https://lh3.googleusercontent.com/output"></generated-image>'
+            );
+        expect(readVisibleGeminiReply(expected)).toMatchObject({
+            text: 'caption',
+            done: true,
+            hasImage: true,
+            temporary: true,
+        });
+    });
     it('leaves blank lines and nested fences in source code intact', () => {
         document.body.innerHTML = turn('<pre>line 1\n\n\nline 4\n```</pre>');
         expect(readVisibleGeminiReply().text).toBe('````\nline 1\n\n\nline 4\n```\n````');
@@ -130,5 +213,67 @@ describe('reading the visible Gemini answer', () => {
         expect(readVisibleGeminiReply().text).toBe(
             '### Title\n\n2. A\n3. B\n\n```js\nx\n  y\n```\n\n[docs](<https://example.org/>) label\n\n| X | Y |\n| --- | --- |\n| A | B |'
         );
+    });
+});
+
+describe('visible generated images', () => {
+    const base = 'https://lh3.googleusercontent.com/';
+    const read = () => readVisibleGeminiReply().images || [];
+    it('excludes image processing overlays but keeps the same words in the actual answer', () => {
+        document.body.innerHTML = turn(
+            '<p>Processing...</p><generated-image><img src="https://lh3.googleusercontent.com/output"><div data-gwr-processing-overlay="true">Processing...</div></generated-image>'
+        );
+        expect(readVisibleGeminiReply()).toEqual({
+            ...empty,
+            done: true,
+            text: 'Processing...',
+            hasImage: true,
+            images: [base + 'output'],
+        });
+    });
+    it('waits for the image URL even after the caption and buttons appear', () => {
+        const injected = Function(`return (${readVisibleGeminiReply.toString()})`)();
+        document.body.innerHTML = turn('caption<generated-image><img></generated-image>');
+        expect(injected()).toEqual({ ...empty, text: 'caption', hasImage: true });
+        document.querySelector('img').src = base + 'output';
+        expect(injected()).toEqual({
+            ...empty,
+            done: true,
+            text: 'caption',
+            hasImage: true,
+            images: [base + 'output'],
+        });
+    });
+    const thumb = (source) => `<img src="${source}">`;
+    it('ignores history, collapsed replies, controls and uploaded thumbnails', () => {
+        document.body.innerHTML = `<model-response>${thumb(base + 'gg-dl/old')}</model-response><user-query>new</user-query>`;
+        expect(read()).toEqual([]);
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            `<model-response>
+          ${thumb(base + 'avatar')}
+          <generated-image>${thumb(base + 'output')}${thumb(base + 'output')}<div class="generated-image-controls">${thumb(base + 'controls')}</div></generated-image>
+          <div class="avatar">${thumb(base + 'gg-dl/avatar')}</div>
+          <uploader-file-preview>${thumb(base + 'gg-dl/input')}</uploader-file-preview>
+          <div style="display:none">${thumb(base + 'gg-dl/hidden')}</div>
+          ${thumb(base + 'image_generation_content/photo')}
+        ${copy}</model-response><model-response hidden>${thumb(base + 'gg-dl/ignored')}</model-response>`
+        );
+        expect(read()).toEqual([base + 'output', base + 'image_generation_content/photo']);
+    });
+    it('only accepts secure Google user content destinations', () => {
+        const sources = [
+            'http://lh3.googleusercontent.com/gg-dl/demo',
+            'https://lh3.googleusercontent.com.evil.test/x',
+            'https://evilgoogleusercontent.com/x',
+            'https://name@lh3.googleusercontent.com/x',
+            'https://lh3.googleusercontent.com:8080/x',
+            'data:image/png;base64,AAEC',
+            'blob:https://gemini.google.com/example',
+            '/app/relative',
+            base + 'normal',
+        ];
+        document.body.innerHTML = `<model-response><div class="generated-image-container">${sources.map(thumb).join('')}</div>${copy}</model-response>`;
+        expect(read()).toEqual([base + 'normal']);
     });
 });

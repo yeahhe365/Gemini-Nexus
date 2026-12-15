@@ -5,10 +5,9 @@ function getTabLabel(tab) {
     return tab?.title || getTabUrl(tab) || 'Untitled';
 }
 
-function assertSafeNavigationUrl(url, { allowAboutBlank = false } = {}) {
+function assertSafeNavigationUrl(url) {
     const trimmed = String(url || '').trim();
     if (!trimmed) return 'URL must not be empty.';
-    if (allowAboutBlank && trimmed === 'about:blank') return null;
     try {
         const parsed = new URL(trimmed);
         if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return null;
@@ -102,13 +101,12 @@ export class NavigationActions extends BaseActionHandler {
             : action;
     }
 
-    async newPage({ url, background = false }) {
+    async newPage({ url, background = false } = {}) {
         if (this.connection.isActionCancelled?.()) return 'Error: Browser control stopped.';
-        const targetUrl = url || 'about:blank';
-        if (url) {
-            const schemeError = assertSafeNavigationUrl(url, { allowAboutBlank: true });
-            if (schemeError) return `Error: ${schemeError}`;
-        }
+        // A blank target would strand the task: even page selection needs a controllable tab.
+        const targetUrl = typeof url === 'string' ? url.trim() : '';
+        const schemeError = assertSafeNavigationUrl(targetUrl);
+        if (schemeError) return `Error: ${schemeError}`;
         let tab;
 
         if (background) {

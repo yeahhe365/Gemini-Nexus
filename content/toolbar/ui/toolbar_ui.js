@@ -29,28 +29,29 @@
         );
     }
 
-    function getDefaultOfficialModel() {
-        return getConfig().DEFAULT_OFFICIAL_MODEL || '';
-    }
-
-    function getDefaultOpenAIModel() {
-        return getConfig().DEFAULT_OPENAI_MODEL || '';
-    }
-
-    function getDedicatedProviderConfig(provider) {
-        return getConfig().DEDICATED_API_PROVIDERS?.[provider] || null;
-    }
-
-    function createDedicatedModelOptions(settings, provider) {
-        const providerConfig = getDedicatedProviderConfig(provider);
-        const providerSettings = settings.dedicatedApiProviders?.[provider] || {};
-        const fallback = providerConfig?.defaultModel || '';
+    function createApiModelOptions(settings, provider) {
+        const config = getConfig();
+        if (provider === 'official') {
+            const fallback = config.DEFAULT_OFFICIAL_MODEL || '';
+            return createCustomModelOptions(
+                settings.officialModel || config.DEFAULT_OFFICIAL_MODELS,
+                { value: fallback, label: fallback },
+                provider
+            );
+        }
+        if (provider === 'openai') {
+            return createCustomModelOptions(settings.openaiModel, {
+                value: config.DEFAULT_OPENAI_MODEL || '',
+                label: getStrings().customModel || 'Custom Model',
+            });
+        }
+        const providerConfig = config.DEDICATED_API_PROVIDERS?.[provider];
+        if (!providerConfig) return null;
+        const providerSettings = settings.dedicatedApiProviders?.[provider];
+        const fallback = providerConfig.defaultModel || '';
         return createCustomModelOptions(
-            providerSettings.model || providerConfig?.defaultModels,
-            {
-                value: fallback,
-                label: fallback || getStrings().customModel || 'Custom Model',
-            },
+            providerSettings?.model || providerConfig.defaultModels,
+            { value: fallback, label: fallback || getStrings().customModel || 'Custom Model' },
             provider
         );
     }
@@ -133,6 +134,7 @@
             this.domBuilder = new DOMBuilder();
             this.callbacks = {};
             this.isBuilt = false;
+            this.activeRequestId = null;
             this.pendingWindowDimensions = null;
             this.saveDimensionsTimer = null;
             this.provider = getConfig().DEFAULT_PROVIDER || 'web';
@@ -154,9 +156,7 @@
         _disposeRuntimeComponents() {
             // Persist the latest debounced window size before tearing down.
             this.flushWindowDimensions();
-            // Disconnect the previous Events instance (capture-phase keydown +
-            // ResizeObserver + submenu handlers) so rebuildForLanguageChange()
-            // does not stack a second set on document.
+            // Language changes rebuild the view. Release document listeners and observers first.
             if (this.events && typeof this.events.disconnect === 'function') {
                 try {
                     this.events.disconnect();
@@ -167,8 +167,11 @@
             this.events = null;
 
             // Tear down the previous image-preview controller's document-level
-            // pan/keydown listeners before a new WindowView recreates it.
-            const previousImagePreview = this.view?.imagePreview;
+            // pan listeners before a new WindowView recreates it.
+            this.dragController?.reset?.();
+            this.toolbarDragController?.reset?.();
+            this.view?.windowView?.hide?.();
+            const previousImagePreview = this.view?.windowView?.imagePreview;
             if (previousImagePreview && typeof previousImagePreview.destroy === 'function') {
                 try {
                     previousImagePreview.destroy();
@@ -179,6 +182,7 @@
 
             // Destroy the previous renderer bridge so its window message
             // listener is removed before a new one is created.
+            this.renderer?.reset();
             if (this.bridge && typeof this.bridge.destroy === 'function') {
                 try {
                     this.bridge.destroy();
@@ -190,25 +194,20 @@
         }
 
         _initializeRuntimeComponents() {
-            // Tear down the previous runtime components before recreating them.
-            // rebuildForLanguageChange() used to skip dispose and leak a
-            // capture-phase document keydown listener + ResizeObserver on every
-            // language switch. Same risk for the image-preview controller's
-            // document listeners.
             this._disposeRuntimeComponents();
 
             this.view = new View(this.shadow);
             this.grammarManager = new GrammarManager(this.view);
 
-            // Always recreate the sandbox Markdown renderer bridge whenever the
-            // host exists. Language rebuild previously passed createBridge:false,
-            // which permanently destroyed the bridge after the async language
-            // preference load and left floating popup results as raw Markdown.
+            // Language rebuilds need a fresh bridge to keep rendering Markdown.
             if (this.host && window.GeminiRendererBridge) {
                 this.bridge = new window.GeminiRendererBridge(this.host);
             }
 
             this.renderer = new Renderer(this.view, this.bridge);
+            this.renderer.setGeneratedImageWatermarkRemovalEnabled(
+                this.generatedImageWatermarkRemovalEnabled
+            );
             this.actionsDelegate = new ActionsDelegate(this);
             this.codeCopyHandler = new CodeCopyHandler();
             this.customSelectionTools = new CustomSelectionToolsUI({
@@ -216,6 +215,15 @@
                 tools: this.customSelectionTools?.getTools?.() || [],
                 onAction: (...args) => this.fireCallback('onAction', ...args),
             });
+            this._bindDragControllers();
+
+            this.events = new Events(this);
+            this.events.bind(this.view.elements, this.view.elements.askWindow);
+            this.view.setSelectedTranslationTargets(this.translationTargetStore.getTargets());
+            this.customSelectionTools.render();
+        }
+
+        _bindDragControllers() {
             this.dragController = new DragController(
                 this.view.elements.askWindow,
                 this.view.elements.askHeader,
@@ -225,30 +233,29 @@
                 }
             );
 
-            new DragController(this.view.elements.toolbar, this.view.elements.toolbarDrag, {
-                onDragEnd: () => {
-                    const rect = this.currentSelectionRect;
-                    if (!rect) return;
-                    const placed = this.view.elements.toolbar.getBoundingClientRect();
-                    window.GeminiViewLayout.rememberOffsetFromDrag(
-                        rect,
-                        placed.left,
-                        placed.top,
-                        placed.width
-                    );
-                },
-            });
+            this.toolbarDragController = new DragController(
+                this.view.elements.toolbar,
+                this.view.elements.toolbarDrag,
+                {
+                    onDragEnd: () => {
+                        const rect = this.currentSelectionRect;
+                        if (!rect) return;
+                        const placed = this.view.elements.toolbar.getBoundingClientRect();
+                        window.GeminiViewLayout.rememberOffsetFromDrag(
+                            rect,
+                            placed.left,
+                            placed.top,
+                            placed.width
+                        );
+                    },
+                }
+            );
 
             // Double-click the drag handle to reset the toolbar to the default
             // selection-anchored position.
             this.view.elements.toolbarDrag?.addEventListener('dblclick', () => {
                 window.GeminiViewLayout.resetOffset();
             });
-
-            this.events = new Events(this);
-            this.events.bind(this.view.elements, this.view.elements.askWindow);
-            this.view.setSelectedTranslationTargets(this.translationTargetStore.getTargets());
-            this.customSelectionTools.render();
         }
 
         build() {
@@ -263,8 +270,15 @@
             this.restoreTranslationTargets();
         }
 
+        destroy() {
+            this._disposeRuntimeComponents();
+            this.host?.remove();
+            this.isBuilt = false;
+        }
+
         rebuildForLanguageChange() {
             if (!this.isBuilt || !this.domBuilder || !this.domBuilder.rerender) return;
+            this.callbacks.onResetConversation?.();
             this.domBuilder.rerender();
             this._initializeRuntimeComponents();
         }
@@ -305,7 +319,10 @@
         }
 
         setGeneratedImageWatermarkRemovalEnabled(enabled) {
-            this.renderer?.setGeneratedImageWatermarkRemovalEnabled?.(enabled !== false);
+            this.generatedImageWatermarkRemovalEnabled = enabled !== false;
+            this.renderer?.setGeneratedImageWatermarkRemovalEnabled?.(
+                this.generatedImageWatermarkRemovalEnabled
+            );
         }
 
         handleTranslationTargetsChange(targets) {
@@ -318,7 +335,7 @@
             const changed =
                 previous.length !== storedTargets.length ||
                 storedTargets.some((value) => !previousSet.has(value));
-            if (changed) {
+            if (changed && !this.retryBlocked) {
                 this.fireCallback('onTranslationTargetsChange', storedTargets);
             }
         }
@@ -355,24 +372,23 @@
         }
 
         fireCallback(type, ...args) {
-            if (type === 'onImageBtnHover' && this.callbacks.onImageBtnHover) {
-                this.callbacks.onImageBtnHover(...args);
-            } else if (type === 'onModelChange' && this.callbacks.onModelChange) {
-                this.callbacks.onModelChange(...args);
-            } else if (type === 'onProviderChange' && this.callbacks.onProviderChange) {
-                this.callbacks.onProviderChange(...args);
-            } else if (type === 'onWebThinkingToggle' && this.callbacks.onWebThinkingToggle) {
-                this.callbacks.onWebThinkingToggle(...args);
-            } else if (type === 'onHide' && this.callbacks.onHide) {
-                this.callbacks.onHide(...args);
-            } else if (type === 'onTranslationTargetsChange') {
-                // 翻译语言切换是独立回调，不能落到 onAction（否则会被当成 action 分发）。
-                if (this.callbacks.onTranslationTargetsChange) {
-                    this.callbacks.onTranslationTargetsChange(...args);
-                }
-            } else if (this.callbacks.onAction) {
-                this.callbacks.onAction(...args);
+            // Translation preferences must never fall through to the action dispatcher.
+            if (type === 'onTranslationTargetsChange') {
+                this.callbacks.onTranslationTargetsChange?.(...args);
+                return;
             }
+            switch (type) {
+                case 'onImageBtnHover':
+                case 'onModelChange':
+                case 'onProviderChange':
+                case 'onWebThinkingToggle':
+                case 'onHide':
+                    if (this.callbacks[type]) {
+                        this.callbacks[type](...args);
+                        return;
+                    }
+            }
+            this.callbacks.onAction?.(...args);
         }
 
         show(rect, mousePoint) {
@@ -380,6 +396,7 @@
         }
 
         hide() {
+            this.toolbarDragController?.cancelDrag?.();
             this.view.hideToolbar();
             this.fireCallback('onHide');
         }
@@ -404,6 +421,8 @@
             title = getStrings().ask || 'Ask Gemini',
             mousePoint = null
         ) {
+            this.renderer?.reset();
+            this.callbacks.onResetConversation?.(contextText);
             return this.view.showAskWindow(
                 rect,
                 contextText,
@@ -414,24 +433,35 @@
         }
 
         showLoading(loadingMessage) {
+            this.renderer?.reset();
+            this.setRetryBlocked(false);
             this.view.showLoading(loadingMessage);
         }
 
+        showWebProgress(stage) {
+            const message = getStrings().webProgress?.[stage];
+            if (typeof message === 'string') this.view.showWebProgress(message);
+        }
+
+        setRetryBlocked(blocked) {
+            this.retryBlocked = blocked;
+            const retry = this.view?.elements.buttons?.retry;
+            if (retry) retry.disabled = blocked;
+        }
+
         stopLoading() {
+            this.activeRequestId = null;
+            this.renderer?.stopStreaming();
             this.view.updateStreamingState(false);
             if (this.grammarManager) {
                 this.grammarManager.updateResultActions(false);
             }
         }
 
-        async showResult(text, title, isStreaming, images = []) {
-            if (this.renderer) {
-                await this.renderer.show(text, title, isStreaming, images);
-            }
-
-            if (this.grammarManager) {
-                this.grammarManager.updateResultActions(isStreaming);
-            }
+        showResult(text, title, isStreaming, images = []) {
+            return this.renderer?.show(text, title, isStreaming, images, () => {
+                this.grammarManager?.updateResultActions(isStreaming);
+            });
         }
 
         handleGeneratedImageResult(request) {
@@ -441,12 +471,18 @@
         }
 
         showError(text) {
+            this.activeRequestId = null;
+            this.renderer?.reset();
             this.view.showError(text);
         }
 
         hideAskWindow() {
+            this.dragController?.cancelDrag?.();
+            this.renderer?.reset();
+            this.callbacks.onResetConversation?.();
             this.view.hideAskWindow();
             this.resetGrammarMode();
+            this.callbacks.onWindowClosed?.();
         }
 
         setInputValue(text) {
@@ -483,6 +519,23 @@
             return this.provider;
         }
 
+        updateWebModelLocks(values) {
+            this.lockedWebModels = values;
+            if (this.provider === 'web') {
+                this.view.updateModelOptions(this.webModelOptions(), this.getSelectedModel());
+            }
+        }
+
+        webModelOptions() {
+            const options = window.GeminiWebModels.createOptions();
+            for (const option of options) {
+                if (!this.lockedWebModels?.includes(option.value)) continue;
+                option.disabled = true;
+                option.label = `🔒 ${option.label} · ${getStrings().webModelUnavailable || 'Unavailable for this account'}`;
+            }
+            return options;
+        }
+
         updateModelList(settings, currentModel) {
             const provider = settings.provider || (settings.useOfficialApi ? 'official' : 'web');
             this.provider = provider;
@@ -490,27 +543,9 @@
                 getWebThinking()?.normalizeWebThinkingLevel?.(settings.webThinkingLevel) ||
                 getDefaultWebThinkingLevel();
             this.view.setSelectedProvider(provider);
-            let options = [];
-
-            if (provider === 'official') {
-                const defaultOfficialModel = getDefaultOfficialModel();
-                options = createCustomModelOptions(
-                    settings.officialModel || getConfig().DEFAULT_OFFICIAL_MODELS,
-                    {
-                        value: defaultOfficialModel,
-                        label: defaultOfficialModel,
-                    },
-                    provider
-                );
-            } else if (provider === 'openai') {
-                options = createCustomModelOptions(settings.openaiModel, {
-                    value: getDefaultOpenAIModel(),
-                    label: getStrings().customModel || 'Custom Model',
-                });
-            } else if (getDedicatedProviderConfig(provider)) {
-                options = createDedicatedModelOptions(settings, provider);
-            } else {
-                options = window.GeminiWebModels.createOptions();
+            let options = createApiModelOptions(settings, provider);
+            if (!options) {
+                options = this.webModelOptions();
                 // A saved Web hash can predate the current catalog; resolve it so the
                 // quick-ask select keeps the user's model instead of the default one.
                 currentModel = window.GeminiWebModels.normalizeModel(currentModel);
@@ -553,12 +588,6 @@
             }
         }
 
-        showInsertReplaceButtons(show) {
-            if (this.grammarManager) {
-                this.grammarManager.toggleButtons(show);
-            }
-        }
-
         showGrammarButton(show) {
             if (this.grammarManager) {
                 this.grammarManager.showTriggerButton(show);
@@ -575,6 +604,10 @@
         isVisible() {
             if (!this.view) return false;
             return this.view.isToolbarVisible() || this.view.isWindowVisible();
+        }
+
+        isWindowOpening() {
+            return this.view?.windowView?.isOpening === true;
         }
 
         isWindowVisible() {

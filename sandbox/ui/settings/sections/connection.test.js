@@ -34,6 +34,42 @@ function createConnectionSectionHarness() {
 }
 
 describe('ConnectionSection MCP tool cache', () => {
+    it('keeps the selected server and other working options when a saved entry is malformed', () => {
+        const { section } = createConnectionSectionHarness();
+        const select = document.createElement('select');
+        section.elements.mcpServerSelect = select;
+        const working = {
+            id: 'chosen',
+            name: 'Docs',
+            url: 'https://docs.test/mcp',
+            enabled: false,
+        };
+        const stored = [null, { name: 5 }, { id: 'first', name: 'Other' }, working, { url: {} }];
+        section.setData({ mcpServers: stored, mcpActiveServerId: 'chosen' });
+        expect([...select.options].map((option) => option.textContent)).toEqual(['Other', 'Docs']);
+        expect(select.value).toBe('chosen');
+        expect(section._getActiveServer()).toMatchObject(working);
+        expect(stored).toHaveLength(5);
+    });
+
+    it('uses the configured legacy endpoint if no stored server is usable', () => {
+        const { section } = createConnectionSectionHarness();
+        section.setData({
+            mcpServers: [null],
+            mcpServerUrl: 'https://docs.test/sse',
+            mcpTransport: 'sse',
+        });
+        expect(section._getActiveServer()).toMatchObject({
+            url: 'https://docs.test/sse',
+            transport: 'sse',
+        });
+        section.setData({ mcpServers: [false], mcpServerUrl: 123, mcpTransport: {} });
+        expect(section._getActiveServer()).toMatchObject({
+            url: expect.any(String),
+            transport: 'streamable-http',
+        });
+    });
+
     it('creates readable unique MCP server ids', () => {
         const id = createMcpServerId();
 

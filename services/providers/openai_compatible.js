@@ -12,10 +12,9 @@ import {
     extractSourcesFromAnnotation,
     extractSourcesFromResponseItem,
     extractTextFromCompletedResponse,
-    assertResponseOk,
 } from './openai_response_extractors.js';
-import { readSseJson } from './sse.js';
-import { throwIfTruncated } from './shared/finish_reason.js';
+import { fetchApiStream, readApiStream } from './sse.js';
+import { assertReplyText, throwIfTruncated } from './shared/finish_reason.js';
 
 function isXAIBaseUrl(baseUrl) {
     try {
@@ -61,7 +60,8 @@ function mergeUserHeaders(target, source) {
     return target;
 }
 
-function extractReasoningText(container = {}) {
+function extractReasoningText(container) {
+    if (!container) return '';
     if (typeof container.reasoning_content === 'string') return container.reasoning_content;
     if (typeof container.reasoning === 'string') return container.reasoning;
     if (!Array.isArray(container.reasoning_details)) return '';
@@ -70,6 +70,11 @@ function extractReasoningText(container = {}) {
         .map((detail) => detail?.text || detail?.summary || '')
         .filter(Boolean)
         .join('');
+}
+
+function mergeChatText(previous, delta, message) {
+    const streamed = previous + (typeof delta === 'string' ? delta : '');
+    return typeof message === 'string' && message.startsWith(streamed) ? message : streamed;
 }
 
 /**
@@ -134,14 +139,12 @@ export async function sendOpenAIMessage(
     const webSearchLabel = webSearch ? ' with Chat web search' : '';
     debugLog(`[OpenAI Compatible] Requesting ${model} at ${url}${webSearchLabel}...`);
 
-    const response = await fetch(url, {
+    const response = await fetchApiStream(url, {
         method: 'POST',
         headers: headers,
         body: JSON.stringify(payload),
         signal,
     });
-
-    await assertResponseOk(response);
 
     const sources = [];
     const seenSourceUrls = new Set();
@@ -151,7 +154,7 @@ export async function sendOpenAIMessage(
     let fullThoughts = '';
     let finishReason = null;
 
-    await readSseJson(
+    await readApiStream(
         response,
         (streamEvent) => {
             if (streamEvent.choices && streamEvent.choices.length > 0) {
@@ -159,21 +162,15 @@ export async function sendOpenAIMessage(
                 finishReason = finishReason || choice.finish_reason || null;
                 const delta = choice.delta || {};
 
-                // Standard Content
-                if (delta.content) {
-                    fullText += delta.content;
-                    onUpdate(fullText, fullThoughts);
-                }
-
-                const reasoningText = extractReasoningText(delta);
-                if (reasoningText) {
-                    fullThoughts += reasoningText;
-                    onUpdate(fullText, fullThoughts);
-                }
-
-                const completedReasoningText = extractReasoningText(choice.message);
-                if (completedReasoningText && !fullThoughts) {
-                    fullThoughts = completedReasoningText;
+                const text = mergeChatText(fullText, delta.content, choice.message?.content);
+                const reasoning = mergeChatText(
+                    fullThoughts,
+                    extractReasoningText(delta),
+                    extractReasoningText(choice.message)
+                );
+                if (text !== fullText || reasoning !== fullThoughts) {
+                    fullText = text;
+                    fullThoughts = reasoning;
                     onUpdate(fullText, fullThoughts);
                 }
 
@@ -194,6 +191,7 @@ export async function sendOpenAIMessage(
     );
 
     throwIfTruncated(finishReason);
+    assertReplyText(fullText);
 
     return {
         text: fullText,
@@ -255,28 +253,34 @@ async function sendOpenAIResponsesMessage(
     const webSearchLabel = config.webSearch === true ? ' with web search' : '';
     debugLog(`[OpenAI Responses] Requesting ${model} at ${url}${webSearchLabel}...`);
 
-    const response = await fetch(url, {
+    const response = await fetchApiStream(url, {
         method: 'POST',
         headers,
         body: JSON.stringify(payload),
         signal,
     });
 
-    await assertResponseOk(response);
-
     const sources = [];
     const seenSourceUrls = new Set();
     let fullText = '';
     let fullThoughts = '';
-    let streamError = null;
-    let incompleteReason = null;
 
-    await readSseJson(
+    await readApiStream(
         response,
         (streamEvent) => {
-            if (streamEvent.error?.message) {
-                streamError = streamEvent.error.message;
-                return;
+            if (
+                streamEvent.type === 'response.cancelled' ||
+                streamEvent.response?.status === 'cancelled'
+            ) {
+                throw new Error('Response cancelled by the provider.');
+            }
+            if (
+                streamEvent.type === 'response.incomplete' ||
+                streamEvent.response?.status === 'incomplete'
+            ) {
+                const reason = streamEvent.response?.incomplete_details?.reason;
+                throwIfTruncated(reason);
+                throw new Error(`Response incomplete${reason ? `: ${reason}` : '.'}`);
             }
 
             if (streamEvent.type === 'response.output_text.delta' && streamEvent.delta) {
@@ -329,30 +333,19 @@ async function sendOpenAIResponsesMessage(
                 streamEvent.response.output?.forEach((item) =>
                     extractSourcesFromResponseItem(item, sources, seenSourceUrls)
                 );
-                if (streamEvent.response.status === 'incomplete') {
-                    incompleteReason =
-                        streamEvent.response.incomplete_details?.reason || 'incomplete';
-                }
-                if (!fullThoughts) {
-                    fullThoughts = extractReasoningSummaryFromCompletedResponse(
-                        streamEvent.response
-                    );
-                }
-                if (!fullText) {
-                    fullText = extractTextFromCompletedResponse(streamEvent.response);
-                }
+                // A compatible relay may omit an intermediate delta. Restore
+                // the complete snapshot without shortening a longer stream.
+                const summary = extractReasoningSummaryFromCompletedResponse(streamEvent.response);
+                if (summary.length > fullThoughts.length) fullThoughts = summary;
+                const completed = extractTextFromCompletedResponse(streamEvent.response);
+                if (completed.length > fullText.length) fullText = completed;
                 onUpdate(fullText, fullThoughts);
             }
         },
         signal
     );
 
-    if (streamError) {
-        throw new Error(streamError);
-    }
-
-    throwIfTruncated(incompleteReason);
-
+    assertReplyText(fullText);
     return {
         text: fullText,
         thoughts: fullThoughts || null,

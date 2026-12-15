@@ -50,6 +50,59 @@ describe('RequestDispatcher response mapping', () => {
         vi.restoreAllMocks();
     });
 
+    it('keeps context progress scoped to its live side panel request', async () => {
+        const dispatcher = new RequestDispatcher({});
+        const controller = new AbortController();
+        prepareManagedContext.mockImplementationOnce(
+            async (_request, _settings, _history, _signal, notify) => {
+                notify('compressing');
+                controller.abort();
+                notify('compression_failed');
+                return { history: [], systemInstruction: '' };
+            }
+        );
+        await expect(
+            dispatcher.dispatch(
+                { action: 'SEND_PROMPT', sessionId: 'session', requestId: 'run', text: 'test' },
+                { provider: 'official', apiKey: 'example' },
+                [],
+                vi.fn(),
+                controller.signal
+            )
+        ).rejects.toMatchObject({ name: 'AbortError' });
+        expect(sendOfficialMessage).not.toHaveBeenCalled();
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                action: 'GEMINI_CONTEXT_STATUS',
+                sessionId: 'session',
+                requestId: 'run',
+                state: 'compressing',
+            })
+        );
+    });
+
+    it('keeps Web stage updates separate from streamed and returned text', async () => {
+        const dispatcher = new RequestDispatcher({});
+        const onUpdate = vi.fn();
+        const progress = vi.fn();
+        sendWebTabMessage.mockImplementationOnce(async (_text, options) => {
+            options.onProgress('sending');
+            return { text: 'answer' };
+        });
+        const result = await dispatcher.dispatch(
+            { text: 'test' },
+            { provider: 'web' },
+            [],
+            onUpdate,
+            null,
+            progress
+        );
+        expect(progress).toHaveBeenCalledExactlyOnceWith('sending');
+        expect(onUpdate).not.toHaveBeenCalled();
+        expect(result.text).toBe('answer');
+        expect(result).not.toHaveProperty('stage');
+    });
+
     it('preserves official provider response metadata in a Gemini reply', async () => {
         sendOfficialMessage.mockResolvedValue({
             text: 'official text',
@@ -819,6 +872,30 @@ describe('RequestDispatcher response mapping', () => {
         });
     });
 
+    it.each([
+        ['QUICK_ASK', 'translate', true],
+        ['QUICK_ASK', 'explain', false],
+        ['SEND_PROMPT', 'translate', false],
+        ['QUICK_ASK_IMAGE', 'translate', false],
+    ])(
+        'enables verified translation reads only for %s / %s',
+        async (action, selectionAction, enabled) => {
+            sendWebTabMessage.mockResolvedValue({ text: 'ok', images: [] });
+            const dispatcher = new RequestDispatcher({ getCurrentIndex: () => '0' });
+            await dispatcher.dispatch(
+                { text: 'question', action, selectionAction },
+                { provider: 'web' },
+                [],
+                vi.fn(),
+                null
+            );
+            expect(sendWebTabMessage).toHaveBeenCalledWith(
+                'question',
+                expect.objectContaining({ selectionTranslation: enabled })
+            );
+        }
+    );
+
     it('drops Gemini Web image echoes when the current request includes image attachments', async () => {
         const echoedInputImage = { url: 'https://lh3.googleusercontent.com/uploaded-input' };
         sendWebTabMessage.mockResolvedValue({
@@ -1265,6 +1342,40 @@ describe('RequestDispatcher response mapping', () => {
         );
     });
 
+    it('keeps post-send error links out of subsequent model context', async () => {
+        const dispatcher = new RequestDispatcher({});
+        const text = '<a href="https://gemini.google.com/u/7/app/429abc">Open Gemini</a>';
+        getHistory.mockResolvedValueOnce([
+            { role: 'user', text: 'previous context' },
+            { role: 'ai', text, webSent: true },
+            { role: 'user', text: 'follow-up' },
+        ]);
+        sendWebTabMessage.mockResolvedValueOnce({ text: 'answer' });
+        await dispatcher.dispatch(
+            { text: 'follow-up', sessionId: 'current' },
+            { provider: 'web' },
+            [],
+            vi.fn(),
+            null
+        );
+        const prompt = sendWebTabMessage.mock.calls[0][0];
+        expect(prompt).toContain('previous context');
+        expect(prompt).not.toContain('gemini.google.com');
+    });
+
+    it('prefers the current account setting over a previously initialized index', async () => {
+        const dispatcher = new RequestDispatcher({ getCurrentIndex: () => '1' });
+        sendWebTabMessage.mockResolvedValueOnce({ text: 'answer' });
+        await dispatcher.dispatch(
+            { text: 'test' },
+            { provider: 'web', webAccountIndex: '7' },
+            [],
+            vi.fn(),
+            null
+        );
+        expect(sendWebTabMessage.mock.calls[0][1].accountIndex).toBe('7');
+    });
+
     it('propagates a locked model without retrying or switching accounts', async () => {
         const auth = {
             getCurrentIndex: () => '1',
@@ -1324,6 +1435,40 @@ describe('RequestDispatcher response mapping', () => {
             status: 'success',
         });
     });
+
+    it.each([
+        ['official', sendOfficialMessage, 'partial', ''],
+        ['openai', sendOpenAIMessage, '', 'reasoning'],
+        ['anthropic', sendAnthropicMessage, 'partial', ''],
+        ['deepseek', sendOpenAIMessage, 'partial', 'reasoning'],
+    ])(
+        'does not resubmit %s after stream output followed by a network failure',
+        async (provider, send, text, thoughts) => {
+            vi.useFakeTimers();
+            const update = vi.fn();
+            send.mockImplementationOnce(async (...args) => {
+                args.at(-1)(text, thoughts);
+                throw new Error('Failed to fetch');
+            });
+            const result = new RequestDispatcher({})
+                .dispatch(
+                    { text: 'question' },
+                    {
+                        provider,
+                        apiKey: 'test',
+                        dedicatedApiProviders: { [provider]: { apiKey: 'test' } },
+                    },
+                    [],
+                    update,
+                    null
+                )
+                .catch((cause) => cause);
+            await vi.runAllTimersAsync();
+            expect(send).toHaveBeenCalledOnce();
+            expect(update).toHaveBeenCalledExactlyOnceWith(text, thoughts);
+            expect(await result).toMatchObject({ message: 'Failed to fetch', retryable: false });
+        }
+    );
 
     it('does not retry the Official provider on non-retryable (400) errors', async () => {
         sendOfficialMessage.mockRejectedValue(new Error('API Error (400): Bad Request'));

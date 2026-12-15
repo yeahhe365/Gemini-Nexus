@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 
-import { describe, expect, it } from 'vitest';
-import { applyTranslations, formatT, setLanguagePreference, t } from './i18n.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+    applyTranslations,
+    formatT,
+    getLanguagePreference,
+    setLanguagePreference,
+    t,
+} from './i18n.js';
 import translationsSource from './translations.js?raw';
 
 function getLocaleBlock(locale) {
@@ -16,6 +22,25 @@ function getDeclaredKeys(locale) {
 }
 
 describe('i18n translations', () => {
+    it.each([
+        ['zh-CN', 'en-US', 'zh', 'zh'],
+        ['en-US', 'zh-CN', 'en', 'en'],
+        [' ZH_Hant_TW ', 'en-US', 'zh', 'zh'],
+        ['fr-FR', 'zh-CN', 'system', 'zh'],
+        [null, 'de-DE', 'system', 'en'],
+    ])('handles imported locale %j on a %s browser', (value, browser, preference, language) => {
+        const system = vi.spyOn(navigator, 'language', 'get').mockReturnValue(browser);
+        try {
+            setLanguagePreference(value);
+            expect(t('close')).toBe(language === 'zh' ? '关闭' : 'Close');
+            expect(document.documentElement.lang).toBe(language);
+            expect(getLanguagePreference()).toBe(preference);
+        } finally {
+            system.mockRestore();
+            setLanguagePreference('system');
+        }
+    });
+
     it('keeps locale keys unique and separated by meaning', () => {
         for (const locale of ['en', 'zh']) {
             const keys = getDeclaredKeys(locale);

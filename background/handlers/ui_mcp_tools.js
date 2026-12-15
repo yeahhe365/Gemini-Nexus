@@ -72,6 +72,7 @@ export function handleMcpTestConnection(mcpManager, request, sendResponse) {
             return {
                 action: 'MCP_TEST_RESULT',
                 ok: true,
+                requestId: request.requestId || null,
                 serverId: request.serverId || null,
                 transport,
                 url,
@@ -82,6 +83,7 @@ export function handleMcpTestConnection(mcpManager, request, sendResponse) {
             errorResponse: (error) => ({
                 action: 'MCP_TEST_RESULT',
                 ok: false,
+                requestId: request.requestId || null,
                 serverId: request.serverId || null,
                 transport: request.transport || 'sse',
                 url: request.url || '',
@@ -100,8 +102,8 @@ export function handleMcpListTools(mcpManager, request, sendResponse) {
             return {
                 action: 'MCP_TOOLS_RESULT',
                 ok: true,
+                requestId: request.requestId || null,
                 serverId: request.serverId || null,
-                requestKey: request.requestKey || null,
                 transport,
                 url,
                 tools: toSafeMcpTools(tools),
@@ -111,8 +113,8 @@ export function handleMcpListTools(mcpManager, request, sendResponse) {
             errorResponse: (error) => ({
                 action: 'MCP_TOOLS_RESULT',
                 ok: false,
+                requestId: request.requestId || null,
                 serverId: request.serverId || null,
-                requestKey: request.requestKey || null,
                 transport: request.transport || 'sse',
                 url: request.url || '',
                 error: error.message || String(error),

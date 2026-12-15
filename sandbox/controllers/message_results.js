@@ -1,17 +1,20 @@
-import { cropImage } from '../../shared/dom/crop_image.js';
 import { WatermarkRemover } from '../../shared/media/watermark_remover.js';
 import { t } from '../core/i18n.js';
 
-export function handleImageFetchResult(request, { ui, imageManager }) {
-    ui.updateStatus('');
-    if (request.error) {
-        console.error('Image fetch failed', request.error);
-        ui.updateStatus(t('failedLoadImage'));
-        setTimeout(() => ui.updateStatus(''), 3000);
+export function handleImageFetchResult(request, { ui, imageManager, app }) {
+    const { requestId, base64, type, name } = request;
+    const draft = app.sessionFlow.findRequestDraft(requestId)?.attachments;
+    if (!draft) return;
+    const file = base64 && !request.error ? { base64, type, name } : null;
+    if (draft.capture?.requestId === requestId && draft.capture.mode === 'screen_capture') {
+        delete draft.capture;
+        if (file) imageManager.addFile(base64, type, name, draft);
+    } else if (!imageManager.finishRead(draft, requestId, file) || file) {
         return;
     }
-
-    imageManager.setFile(request.base64, request.type, request.name);
+    if (draft !== imageManager.draft) return;
+    ui.updateStatus(file ? '' : t('failedLoadImage'));
+    if (!file) setTimeout(() => ui.updateStatus(''), 3000);
 }
 
 async function prepareGeneratedImageBase64(base64Image, { removeWatermark = true } = {}) {
@@ -42,41 +45,54 @@ export async function handleGeneratedImageFetchResult(request, options = {}) {
 }
 
 export async function handleCropScreenshotResult(request, { ui, imageManager, app }) {
-    ui.updateStatus(t('processingImage'));
-    try {
-        const croppedBase64 = await cropImage(request.image, request.area);
-        imageManager.setFile(croppedBase64, 'image/png', 'snip.png');
-
-        if (app.captureMode === 'ocr') {
-            ui.inputFn.value = t('ocrPrompt');
-            app.handleSendMessage();
-            return;
-        }
-
-        if (app.captureMode === 'screenshot_translate') {
-            ui.inputFn.value = t('screenshotTranslatePrompt');
-            app.handleSendMessage();
-            return;
-        }
-
-        ui.updateStatus('');
-        ui.inputFn.focus();
-    } catch (error) {
-        console.error('Crop error', error);
-        ui.updateStatus(t('errorScreenshot'));
+    const draft = app.sessionFlow.findRequestDraft(request.requestId)?.attachments;
+    const capture = draft?.capture;
+    if (!capture || capture.requestId !== request.requestId || capture.mode === 'screen_capture')
+        return;
+    delete draft.capture;
+    const active = draft === imageManager.draft && !app.isGenerating;
+    if (
+        request.cropped !== true ||
+        !request.image ||
+        (request.mode && request.mode !== capture.mode)
+    ) {
+        if (active) ui.updateStatus(t('errorScreenshot'));
+        return;
     }
+    if (active) ui.updateStatus('');
+    const { mode } = capture;
+    if (active && !capture.interrupted && (mode === 'ocr' || mode === 'screenshot_translate')) {
+        // Send only the selected region, keeping the original composer intact.
+        const prompt = mode === 'ocr' ? t('ocrPrompt') : t('screenshotTranslatePrompt');
+        await app.prompt.sendPromptText(prompt, [
+            { base64: request.image, type: 'image/png', name: 'snip.png' },
+        ]);
+        return;
+    }
+    imageManager.addFile(request.image, 'image/png', 'snip.png', draft);
 }
 
-export function handleSelectionTextResult(request, { ui }) {
+export function handleSelectionTextResult(request, { ui, app, imageManager }) {
+    const draft = app.sessionFlow.findRequestDraft(request.requestId);
+    if (!draft || draft.attachments.selectionId !== request.requestId) return;
+    delete draft.attachments.selectionId;
+    const active = draft.attachments === imageManager.draft;
     if (request.text && request.text.trim()) {
         const quote = `> ${request.text.trim()}\n\n`;
         const input = ui.inputFn;
-        input.value = input.value ? input.value + '\n\n' + quote : quote;
+        const previous = active ? input.value : draft.text;
+        const text = previous ? previous + '\n\n' + quote : quote;
+        if (!active) {
+            draft.text = text;
+            return;
+        }
+        input.value = text;
         input.focus();
         input.dispatchEvent(new Event('input'));
         return;
     }
 
-    ui.updateStatus(t('noTextSelected'));
+    if (!active) return;
+    ui.updateStatus(request.error || t('noTextSelected'));
     setTimeout(() => ui.updateStatus(''), 2000);
 }

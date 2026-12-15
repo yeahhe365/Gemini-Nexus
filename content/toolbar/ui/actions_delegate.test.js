@@ -68,6 +68,24 @@ describe('ToolbarUIActions', () => {
         expect(manager.view.toggleCopyIcon).toHaveBeenCalledWith(false);
     });
 
+    it.each([true, false])(
+        'ignores a late clipboard result after opening a new request, success %s',
+        async (success) => {
+            const delayed = Promise.withResolvers();
+            navigator.clipboard.writeText.mockReturnValueOnce(delayed.promise);
+            const manager = createManager();
+            const actions = new window.GeminiToolbarUIActions(manager);
+            const old = actions.copyResult(createActionEvent());
+            manager.renderer.currentText = 'new result';
+            if (success) delayed.resolve();
+            else delayed.reject(new Error('Denied'));
+            await old;
+            vi.runAllTimers();
+            expect(manager.view.toggleCopyIcon).not.toHaveBeenCalled();
+            expect(manager.view.showError).not.toHaveBeenCalled();
+        }
+    );
+
     it('submits trimmed Ask input text', () => {
         const manager = createManager({ inputValue: '  hello  ' });
         const actions = new window.GeminiToolbarUIActions(manager);

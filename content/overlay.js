@@ -75,17 +75,6 @@
         (document.head || document.documentElement).appendChild(style);
     }
 
-    function sendRuntimeMessage(message) {
-        try {
-            const result = chrome.runtime.sendMessage(message);
-            result?.catch?.((error) => {
-                console.warn('Could not send selected capture area:', error);
-            });
-        } catch (error) {
-            console.warn('Could not send selected capture area:', error);
-        }
-    }
-
     class SelectionOverlay {
         constructor() {
             this.overlay = null;
@@ -104,10 +93,12 @@
             this.onMouseUp = this.onMouseUp.bind(this);
             this.onKeyDown = this.onKeyDown.bind(this);
             this.onClick = this.onClick.bind(this);
+            this.cancel = this.cancel.bind(this);
         }
 
         start(screenshotBase64 = null, options = {}) {
             this.cleanup();
+            this.onSelect = options.onSelect;
             this.onCancelCallback =
                 typeof options.onCancel === 'function' ? options.onCancel : null;
             this.createDOM(screenshotBase64);
@@ -162,6 +153,7 @@
                 clearTimeout(this.cleanupTimer);
                 this.cleanupTimer = null;
             }
+            window.addEventListener('resize', this.cancel);
             this.overlay.addEventListener('mousedown', this.onMouseDown);
             window.addEventListener('mousemove', this.onMouseMove, { capture: true });
             window.addEventListener('mouseup', this.onMouseUp, { capture: true });
@@ -172,6 +164,9 @@
         }
 
         cleanup() {
+            this.isDragging = false;
+            this.onSelect = null;
+            this.onCancelCallback = null;
             if (this.cleanupTimer) {
                 clearTimeout(this.cleanupTimer);
                 this.cleanupTimer = null;
@@ -179,6 +174,7 @@
             if (this.overlay && this.overlay.parentNode) {
                 this.overlay.parentNode.removeChild(this.overlay);
             }
+            window.removeEventListener('resize', this.cancel);
             window.removeEventListener('mousemove', this.onMouseMove, true);
             window.removeEventListener('mouseup', this.onMouseUp, true);
             window.removeEventListener('keydown', this.onKeyDown, true);
@@ -192,14 +188,13 @@
             this.overlay = null;
             this.selectionBox = null;
             this.backgroundImg = null;
+            this.hint = null;
             this.backdropRef = null;
         }
 
         cancel() {
             const onCancel = this.onCancelCallback;
-            this.isDragging = false;
             this.cleanup();
-            this.onCancelCallback = null;
             if (onCancel) onCancel();
         }
 
@@ -263,21 +258,15 @@
                 return;
             }
 
+            const onSelect = this.onSelect;
             this.cleanup();
-            this.onCancelCallback = null;
-
-            setTimeout(() => {
-                sendRuntimeMessage({
-                    action: 'AREA_SELECTED',
-                    area: {
-                        x: rect.left,
-                        y: rect.top,
-                        width: rect.width,
-                        height: rect.height,
-                        pixelRatio: window.devicePixelRatio,
-                    },
-                });
-            }, 50);
+            onSelect?.({
+                x: rect.left,
+                y: rect.top,
+                width: rect.width,
+                height: rect.height,
+                pixelRatio: window.devicePixelRatio,
+            });
         }
 
         onKeyDown(keyEvent) {

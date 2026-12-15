@@ -210,8 +210,7 @@
                 this.destroy();
                 return;
             }
-            const isEditableTarget = isEditableShortcutTarget(event.target);
-            if (isEditableTarget) return;
+            if (isEditableShortcutTarget(event.composedPath?.()[0] || event.target)) return;
 
             if (this.match(event, this.effectiveShortcut('quickAsk'))) {
                 event.preventDefault();
@@ -284,9 +283,21 @@
         match(event, shortcutString) {
             if (!shortcutString || typeof shortcutString !== 'string') return false;
             if (!event || typeof event.key !== 'string') return false;
-            if (event.isComposing) return false;
+            if (
+                event.defaultPrevented ||
+                event.repeat ||
+                event.isComposing ||
+                event.keyCode === 229 ||
+                event.which === 229 ||
+                event.key === 'Process'
+            )
+                return false;
 
-            const parts = shortcutString.split('+').map((part) => part.trim().toLowerCase());
+            // Older settings recorded a literal plus as '+' or e.g. 'Ctrl++'.
+            const parts = shortcutString
+                .replace(/(^|\+)\+$/, '$1plus')
+                .split('+')
+                .map((part) => part.trim().toLowerCase());
             const key = event.key.toLowerCase();
 
             const hasCtrl = parts.includes('ctrl');
@@ -303,7 +314,9 @@
             if (mainKeys.length !== 1) return false;
 
             const mainKey = mainKeys[0];
-            return key === mainKey || getCodeKey(event) === mainKey;
+            if (mainKey === 'space') return key === ' ' || event.code === 'Space';
+            if (mainKey === 'plus') return key === '+';
+            return !!mainKey && (key === mainKey || getCodeKey(event) === mainKey);
         }
     }
 

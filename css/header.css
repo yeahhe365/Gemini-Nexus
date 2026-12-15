@@ -604,8 +604,8 @@ body.layout-wide.sidebar-collapsed .browser-control-bar {
     color: var(--text-secondary);
     overflow-wrap: anywhere;
 }
-.model-picker-option:hover,
-.model-picker-option.is-active {
+.model-picker-option:enabled:hover,
+.model-picker-option.is-active:enabled {
     background: var(--btn-hover);
 }
 .model-picker-option.is-selected {
@@ -614,6 +614,29 @@ body.layout-wide.sidebar-collapsed .browser-control-bar {
 }
 .model-picker-option.is-active:not(.is-selected) {
     box-shadow: inset 0 0 0 1px var(--border-focus);
+}
+.model-picker-menu .model-picker-option:disabled {
+    cursor: not-allowed;
+    color: var(--text-secondary);
+}
+.model-picker-option:disabled .model-mark {
+    opacity: 0.6;
+}
+.model-picker-lock {
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    width: 16px;
+    color: var(--text-secondary);
+    vertical-align: -2px;
+}
+.model-picker-lock svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+}
+.model-picker-current .model-picker-lock {
+    margin-right: 4px;
 }
 .model-picker-option-copy {
     flex: 1;
@@ -672,6 +695,16 @@ body.layout-wide.sidebar-collapsed .browser-control-bar {
     }
     .model-picker-option-id {
         font-size: 10.5px;
+    }
+}
+@media (max-width: 300px) {
+    .model-scope button {
+        padding-inline: 3px;
+        font-size: 11px;
+    }
+    .model-query {
+        gap: 5px;
+        padding-inline: 6px;
     }
 }
 @media (max-height: 350px) {

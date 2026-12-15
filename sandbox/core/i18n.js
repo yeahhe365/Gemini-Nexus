@@ -1,10 +1,13 @@
 import { translations } from './translations.js';
 
+function languagePreference(value) {
+    const language = typeof value === 'string' && value.trim().toLowerCase().split(/[-_]/, 1)[0];
+    return language === 'zh' || language === 'en' ? language : 'system';
+}
+
 function resolveLanguage(pref) {
-    if (pref === 'system') {
-        return navigator.language.startsWith('zh') ? 'zh' : 'en';
-    }
-    return pref;
+    if (pref !== 'system') return pref;
+    return languagePreference(navigator.language) === 'zh' ? 'zh' : 'en';
 }
 
 let savedPreference = 'system';
@@ -18,8 +21,8 @@ try {
 }
 
 export function setLanguagePreference(pref) {
-    savedPreference = pref;
-    currentLang = resolveLanguage(pref);
+    savedPreference = languagePreference(pref);
+    currentLang = resolveLanguage(savedPreference);
     document.documentElement.lang = currentLang;
 }
 

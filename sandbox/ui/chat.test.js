@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatController } from './chat.js';
+import { copyToClipboard } from '../render/clipboard.js';
 import { ChatTemplate } from './templates/chat.js';
 import { FooterTemplate } from './templates/footer.js';
 import { bindToolButtonEvents } from '../boot/tool_button_events.js';
@@ -45,6 +46,33 @@ function createController() {
 
     return { controller, historyDiv };
 }
+
+describe('code copy', () => {
+    it('keeps the clipboard intact on empty blocks and reports a rejected copy', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const { historyDiv } = createController();
+            historyDiv.innerHTML =
+                '<div class="code-block-wrapper"><button class="copy-code-btn">Copy</button><pre><code> </code></pre></div>';
+            const button = historyDiv.querySelector('button');
+            button.click();
+            await Promise.resolve();
+            expect(copyToClipboard).not.toHaveBeenCalled();
+            historyDiv.querySelector('code').textContent = '    test()\n';
+            copyToClipboard.mockRejectedValueOnce(new Error('denied'));
+            button.click();
+            await Promise.resolve();
+            expect(copyToClipboard).toHaveBeenCalledWith('    test()\n');
+            expect(button.textContent).toContain('copyFailed');
+            vi.advanceTimersByTime(2000);
+            expect(button.textContent).toBe('Copy');
+        } finally {
+            vi.useRealTimers();
+            vi.restoreAllMocks();
+        }
+    });
+});
 
 describe('ChatController footer spacing', () => {
     beforeEach(() => {
@@ -125,6 +153,84 @@ describe('ChatController streaming scroll following', () => {
             callback();
             return 1;
         });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    it('cancels delayed scrolls and queued frames when switching conversations', () => {
+        const { controller, historyDiv } = createController();
+        setScrollMetrics(historyDiv, { scrollHeight: 3200, clientHeight: 400, scrollTop: 220 });
+        vi.mocked(window.requestAnimationFrame).mockImplementation((callback) =>
+            setTimeout(callback, 16)
+        );
+        vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => clearTimeout(id));
+        controller.scheduleBottomScroll();
+        controller.scrollToBottom({ mode: 'bottom' });
+        controller.clear();
+        controller.restoreScrollState({ scrollTop: 1550, isNearBottom: false });
+        controller.clear();
+        vi.advanceTimersByTime(100);
+        expect(historyDiv.scrollTo).not.toHaveBeenCalled();
+        expect(historyDiv.scrollTop).toBe(220);
+    });
+
+    it('does not scroll down after a reader has moved up before the next frame', () => {
+        const { controller, historyDiv } = createController();
+        setScrollMetrics(historyDiv, { scrollHeight: 3200, clientHeight: 400, scrollTop: 220 });
+        vi.mocked(window.requestAnimationFrame).mockImplementation((callback) =>
+            setTimeout(callback, 16)
+        );
+        controller.followStreamingContent();
+        controller.handleHistoryScroll();
+        vi.advanceTimersByTime(20);
+        expect(historyDiv.scrollTo).not.toHaveBeenCalled();
+    });
+
+    it('respects an upward scroll even before Chrome delivers the scroll event', () => {
+        const { controller, historyDiv } = createController();
+        setScrollMetrics(historyDiv, { scrollHeight: 3200, clientHeight: 400, scrollTop: 2800 });
+        controller.handleHistoryScroll();
+        vi.mocked(window.requestAnimationFrame).mockImplementation((callback) =>
+            setTimeout(callback, 16)
+        );
+        controller.followStreamingContent();
+        // A reader can scroll in another callback of the very same frame.
+        // The native scroll event then arrives in the following frame.
+        historyDiv.scrollTop = 300;
+        vi.advanceTimersByTime(20);
+        expect(historyDiv.scrollTop).toBe(300);
+        controller.handleHistoryScroll();
+        controller.followStreamingContent();
+        vi.advanceTimersByTime(20);
+        expect(historyDiv.scrollTo).not.toHaveBeenCalled();
+    });
+
+    it('observes new rows without rescanning earlier messages on each streamed text change', async () => {
+        const observe = vi.fn();
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                observe = observe;
+                unobserve = vi.fn();
+            }
+        );
+        const { historyDiv } = createController();
+        historyDiv.innerHTML = '<div>previous</div>'.repeat(500);
+        await Promise.resolve();
+        const getChildren = vi.spyOn(historyDiv, 'children', 'get');
+        const reply = document.createElement('div');
+        historyDiv.appendChild(reply);
+        await Promise.resolve();
+        expect(observe).toHaveBeenCalledWith(reply);
+        for (let i = 0; i < 5; i++) {
+            reply.textContent = String(i);
+            await Promise.resolve();
+        }
+        expect(getChildren).not.toHaveBeenCalled();
     });
 
     it('keeps following the bottom while streamed content grows', () => {

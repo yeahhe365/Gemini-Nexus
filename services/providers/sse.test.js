@@ -69,6 +69,17 @@ describe('readSseJson', () => {
         expect(events).toEqual([{ a: 1 }, { b: 2 }]);
     });
 
+    it('keeps non-object JSON lines separate without a blank separator', async () => {
+        const events = [];
+        await readSseJson(
+            createSseResponse(['data: [1]\ndata: 2\ndata: {"a":1}\n\n']),
+            (event) => events.push(event),
+            null,
+            { strict: true }
+        );
+        expect(events).toEqual([[1], 2, { a: 1 }]);
+    });
+
     it('flushes a final event without trailing newline at stream end', async () => {
         const events = [];
         const response = createSseResponse(['data: {"a":1}']);
@@ -77,6 +88,58 @@ describe('readSseJson', () => {
             events.push(event);
         });
 
+        expect(events).toEqual([{ a: 1 }]);
+    });
+
+    it.each([
+        ['a split CRLF', ['data: {"a":\r', '\ndata: 1}\r\n\r\n']],
+        ['an unterminated final line', ['data: {"a":\ndata: 1}']],
+    ])('keeps multi-line data with %s', async (_, chunks) => {
+        const events = [];
+        await readSseJson(createSseResponse(chunks), (event) => events.push(event));
+        expect(events).toEqual([{ a: 1 }]);
+    });
+
+    it.each(['data: {"a":1}', '{"a":1}'])(
+        'propagates callback failures on an unterminated final event %s',
+        async (tail) => {
+            await expect(
+                readSseJson(createSseResponse([tail]), () => {
+                    throw new Error('stream failed');
+                })
+            ).rejects.toThrow('stream failed');
+        }
+    );
+
+    it('stops at [DONE] even when the provider keeps the connection open', async () => {
+        const cancel = vi.fn();
+        const read = vi
+            .fn()
+            .mockResolvedValueOnce({
+                value: new TextEncoder().encode(
+                    'data: {"a":1}\n\ndata: [DONE]\n\ndata: {"a":2}\n\n'
+                ),
+            })
+            .mockRejectedValue(new Error('unexpected read'));
+        const events = [];
+        await readSseJson({ body: { getReader: () => ({ read, cancel }) } }, (event) =>
+            events.push(event)
+        );
+        expect(events).toEqual([{ a: 1 }]);
+        expect(cancel).toHaveBeenCalledOnce();
+    });
+
+    it('drops remaining buffered events when an update cancels the request', async () => {
+        const controller = new AbortController();
+        const events = [];
+        await readSseJson(
+            createSseResponse(['data: {"a":1}\n\ndata: {"a":2}\n\ndata: {"a":3}']),
+            (event) => {
+                events.push(event);
+                controller.abort();
+            },
+            controller.signal
+        );
         expect(events).toEqual([{ a: 1 }]);
     });
 

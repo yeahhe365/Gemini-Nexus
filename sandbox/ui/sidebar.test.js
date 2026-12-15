@@ -118,6 +118,171 @@ describe('SidebarController', () => {
         expect(listEl.querySelector('.history-illustration')).not.toBeNull();
     });
 
+    it('keeps Escape local to search and leaves IME cancellation to the browser', () => {
+        const controller = new SidebarController({
+            historyListEl: document.getElementById('history-list'),
+        });
+        const search = controller.searchInput;
+        controller.openSearch();
+        search.value = '输入';
+        const bubbled = vi.fn();
+        search.parentElement.addEventListener('keydown', bubbled);
+        const escape = (extra = {}) =>
+            search.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'Escape',
+                    bubbles: true,
+                    cancelable: true,
+                    ...extra,
+                })
+            );
+        expect(escape({ isComposing: true })).toBe(true);
+        expect(search.value).toBe('输入');
+        expect(escape()).toBe(false);
+        expect(search.value).toBe('');
+        expect(document.activeElement).toBe(search);
+        expect(escape()).toBe(false);
+        expect(controller.searchContainer.hidden).toBe(true);
+        expect(document.activeElement).toBe(controller.searchToggleBtn);
+        expect(bubbled).not.toHaveBeenCalled();
+    });
+
+    it('reveals grouped matches only while searching and restores the saved collapse state', () => {
+        const listEl = document.getElementById('history-list');
+        const controller = new SidebarController({ historyListEl: listEl });
+        const onToggleGroupExpansion = vi.fn();
+        const groups = [
+            { id: 'a', title: 'Work', isExpanded: false },
+            { id: 'b', title: 'Other' },
+        ];
+        controller.renderList(
+            [{ id: 'one', title: 'Chat', groupId: 'a', messages: [{ text: 'needle' }] }],
+            groups,
+            null,
+            { onToggleGroupExpansion }
+        );
+        controller.openSearch();
+        controller.searchInput.value = 'NEEDLE';
+        controller.searchInput.dispatchEvent(new Event('input'));
+        expect(listEl.querySelector('details').open).toBe(true);
+        expect(listEl.querySelectorAll('.history-group')).toHaveLength(1);
+        expect(listEl.querySelector('.history-title').textContent).toBe('Chat');
+        listEl.querySelector('summary').click();
+        expect(listEl.querySelector('details').open).toBe(false);
+        expect(onToggleGroupExpansion).not.toHaveBeenCalled();
+        controller.searchInput.value = 'need';
+        controller.searchInput.dispatchEvent(new Event('input'));
+        expect(listEl.querySelector('details').open).toBe(true);
+        controller.clearSearch();
+        expect(listEl.querySelector('details').open).toBe(false);
+        expect(listEl.querySelectorAll('.history-group')).toHaveLength(2);
+    });
+
+    it('skips hidden rows and stops searching a long conversation at the first match', () => {
+        const controller = new SidebarController({
+            historyListEl: document.getElementById('history-list'),
+        });
+        const readTail = vi.fn(() => 'end');
+        const messages = [
+            { text: 'match' },
+            {
+                get text() {
+                    return readTail();
+                },
+            },
+        ];
+        const renderRow = vi.spyOn(controller, 'createSessionRow');
+        controller.renderList(
+            [{ id: 'one', title: 'Long conversation', groupId: 'a', messages }],
+            [{ id: 'a', title: 'Work', isExpanded: false }],
+            null,
+            {}
+        );
+        expect(renderRow).not.toHaveBeenCalled();
+        controller.handleSearch('match');
+        expect(renderRow).toHaveBeenCalledOnce();
+        expect(readTail).not.toHaveBeenCalled();
+    });
+
+    it('closes the narrow layout overlay on switch without rebuilding the unfiltered list', () => {
+        const listEl = document.getElementById('history-list');
+        const sidebar = document.createElement('div');
+        const controller = new SidebarController({ historyListEl: listEl, sidebar });
+        const onSwitch = vi.fn();
+        controller.renderList([{ id: 'one', title: 'Chat' }], null, { onSwitch });
+        controller.toggle();
+        const item = listEl.querySelector('.history-item');
+        item.click();
+        expect(onSwitch).toHaveBeenCalledWith('one');
+        expect(sidebar.classList.contains('open')).toBe(false);
+        expect(listEl.querySelector('.history-item')).toBe(item);
+    });
+
+    it.each(['session', 'group'])(
+        'preserves %s title editing during IME and list refresh',
+        (kind) => {
+            const listEl = document.getElementById('history-list');
+            const controller = new SidebarController({ historyListEl: listEl });
+            const onRename = vi.fn();
+            const render = () =>
+                controller.renderList(
+                    [{ id: 'chat', title: 'Chat' }],
+                    [{ id: 'group', title: 'Group' }],
+                    null,
+                    { onRename, onRenameGroup: onRename }
+                );
+            render();
+            listEl
+                .querySelector(
+                    kind === 'session'
+                        ? '.history-item .history-menu-trigger'
+                        : '.history-group-menu-trigger'
+                )
+                .click();
+            listEl.querySelector('.history-menu-item').click();
+            const input = listEl.querySelector('input');
+            input.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true })
+            );
+            input.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true })
+            );
+            expect(input.isConnected).toBe(true);
+            expect(onRename).not.toHaveBeenCalled();
+            input.value = '';
+            input.dispatchEvent(new Event('input'));
+            render();
+            expect(listEl.querySelector('input').value).toBe('');
+            const refreshed = listEl.querySelector('input');
+            refreshed.value = '草稿';
+            refreshed.dispatchEvent(new Event('input'));
+            refreshed.setSelectionRange(1, 1);
+            render();
+            expect(document.activeElement.selectionStart).toBe(1);
+            expect(document.activeElement.selectionEnd).toBe(1);
+            document.activeElement.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+            );
+            expect(onRename).toHaveBeenCalledOnce();
+            expect(onRename).toHaveBeenCalledWith(kind === 'group' ? 'group' : 'chat', '草稿');
+        }
+    );
+
+    it('does not reopen a stale editor after another window removes its row', () => {
+        const listEl = document.getElementById('history-list');
+        const controller = new SidebarController({ historyListEl: listEl });
+        const session = { id: 'one', title: 'Chat' };
+        const onRename = vi.fn();
+        controller.renderList([session], null, { onRename });
+        controller.startSessionTitleEdit(session);
+        controller.renderList([], null, { onRename });
+        controller.openSearch();
+        controller.renderList([session], null, { onRename });
+        expect(document.activeElement).toBe(controller.searchInput);
+        expect(listEl.querySelector('input')).toBeNull();
+        expect(onRename).not.toHaveBeenCalled();
+    });
+
     it('opens the project on GitHub from both navigation layouts through the parent frame', () => {
         document.body.innerHTML = SidebarTemplate;
         const sidebar = document.getElementById('history-sidebar');
@@ -456,6 +621,133 @@ describe('SidebarController', () => {
         expect(menuTrigger).not.toBeNull();
         expect(menuTrigger.getAttribute('aria-label')).toBe('More options');
         expect(menuTrigger.getAttribute('aria-haspopup')).toBe('menu');
+    });
+
+    it('opens, switches and closes menus without rebuilding or re-searching the list', () => {
+        const listEl = document.getElementById('history-list');
+        const controller = new SidebarController({ historyListEl: listEl });
+        controller.renderList(
+            [
+                { id: 'first', title: 'Chat', groupId: 'g' },
+                { id: 'second', title: 'Chat 2' },
+            ],
+            [{ id: 'g', title: 'Group' }],
+            null,
+            {}
+        );
+        controller.searchInput.value = 'Chat';
+        controller.searchInput.dispatchEvent(new Event('input'));
+        const redraw = vi.spyOn(controller, 'createSessionRow');
+        const scan = vi.spyOn(controller, '_sessionMatchesQuery');
+        const [group, first, second] = listEl.querySelectorAll('.history-menu-trigger');
+        first.click();
+        expect(redraw).not.toHaveBeenCalled();
+        expect(first.getAttribute('aria-expanded')).toBe('true');
+        first.closest('.history-item').dispatchEvent(new MouseEvent('contextmenu'));
+        expect(first.getAttribute('aria-expanded')).toBe('true');
+        group.click();
+        expect(first.getAttribute('aria-expanded')).toBe('false');
+        expect(listEl.querySelectorAll('[role="menu"]')).toHaveLength(1);
+        expect(listEl.querySelector('[role="menu"]').getAttribute('aria-labelledby')).toBe(
+            group.id
+        );
+        second.click();
+        second.click();
+        expect(listEl.querySelector('[role="menu"]')).toBeNull();
+        expect(redraw).not.toHaveBeenCalled();
+        expect(scan).not.toHaveBeenCalled();
+    });
+
+    it('starts new searches at the top and restores the unfiltered scroll position on clear', () => {
+        const listEl = document.getElementById('history-list');
+        const controller = new SidebarController({ historyListEl: listEl });
+        const sessions = [
+            { id: 'first', title: 'Chat' },
+            { id: 'second', title: 'Chat 2' },
+        ];
+        controller.renderList(sessions, null, {});
+        controller.openSearch();
+        const search = (value) => {
+            controller.searchInput.value = value;
+            controller.searchInput.dispatchEvent(new Event('input'));
+        };
+        listEl.scrollTop = 1260;
+        search('ch');
+        expect(listEl.scrollTop).toBe(0);
+        const row = listEl.querySelector('.history-item');
+        listEl.scrollTop = 500;
+        controller.renderList(sessions, null, {});
+        expect(listEl.scrollTop).toBe(500);
+        expect(listEl.querySelector('.history-item')).toBe(row);
+        search('Chat');
+        expect(listEl.scrollTop).toBe(0);
+        expect(listEl.querySelector('.history-item')).toBe(row);
+        search('none');
+        controller.clearSearch();
+        expect(listEl.scrollTop).toBe(1260);
+        expect(listEl.querySelectorAll('.history-item')).toHaveLength(2);
+    });
+
+    it('refreshes callbacks and searchable text while retaining an unchanged row', () => {
+        const listEl = document.getElementById('history-list');
+        const controller = new SidebarController({ historyListEl: listEl });
+        const session = { id: 'a', title: 'Review' };
+        const onSwitch = vi.fn();
+        controller.renderList([session], null, {});
+        const row = listEl.querySelector('.history-item');
+        controller.renderList([{ ...session, messages: [{ text: 'updated answer' }] }], null, {
+            onSwitch,
+        });
+        expect(row.isConnected).toBe(true);
+        row.click();
+        expect(onSwitch).toHaveBeenCalledWith('a');
+        controller.handleSearch('updated');
+        expect(listEl.querySelector('.history-title').textContent).toBe('Review');
+        controller.renderList([session], null, {});
+        expect(listEl.querySelector('.history-title')).toBeNull();
+    });
+
+    it('retains menu keyboard focus on refresh and dismisses the menu if its row disappears', () => {
+        const listEl = document.getElementById('history-list');
+        const controller = new SidebarController({ historyListEl: listEl });
+        const sessions = [{ id: 'first', title: 'Review' }];
+        controller.renderList(sessions, null, {});
+        listEl.querySelector('.history-menu-trigger').click();
+        listEl.querySelectorAll('[role="menuitem"]')[1].focus();
+        sessions[0].isPinned = true;
+        controller.renderList(sessions, null, {});
+        expect(document.activeElement).toBe(listEl.querySelectorAll('[role="menuitem"]')[1]);
+        expect(document.activeElement.textContent.trim()).toBe('Unpin');
+        controller.renderList([], null, {});
+        controller.renderList(sessions, null, {});
+        expect(listEl.querySelector('[role="menu"]')).toBeNull();
+    });
+
+    it('restores keyboard focus by row identity when a group or sibling changes', () => {
+        const listEl = document.getElementById('history-list');
+        const controller = new SidebarController({ historyListEl: listEl });
+        const groups = [{ id: 'g', title: 'Group', isExpanded: true }];
+        const sessions = [
+            { id: 'a', title: 'A', groupId: 'g' },
+            { id: 'b', title: 'B' },
+        ];
+        const render = () => controller.renderList(sessions, groups, null, {});
+        render();
+        listEl.querySelector('summary').focus();
+        groups[0].isExpanded = false;
+        render();
+        expect(document.activeElement).toBe(listEl.querySelector('summary'));
+        listEl.querySelector('.history-item').focus();
+        groups[0].isExpanded = true;
+        render();
+        expect(document.activeElement.querySelector('.history-title').textContent).toBe('B');
+        listEl.querySelector('.history-item .history-menu-trigger').focus();
+        sessions[0].title = 'Updated';
+        render();
+        expect(listEl.querySelector('.history-title').textContent).toBe('Updated');
+        expect(document.activeElement).toBe(
+            listEl.querySelector('.history-item .history-menu-trigger')
+        );
     });
 
     it('navigates a session menu without switching chats and returns focus on Escape', () => {

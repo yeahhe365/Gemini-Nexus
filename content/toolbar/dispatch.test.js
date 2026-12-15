@@ -17,7 +17,7 @@ describe('ToolbarDispatcher', () => {
             const controller = {
                 currentSelection: 'Selected text',
                 lastSessionId: 'previous',
-                inputManager: { hasSource: () => editable },
+                inputManager: { source: editable ? {} : null },
                 ui: { getSelectedModel: () => 'auto', setGrammarMode: vi.fn() },
                 actions: { handleQuickAction: vi.fn() },
             };
@@ -169,6 +169,29 @@ describe('ToolbarDispatcher', () => {
             rect,
             'remove_text',
             'gemini-3-pro'
+        );
+    });
+
+    it('discards a slow image read after a second image action', async () => {
+        const controller = {
+            ui: { getSelectedModel: () => 'auto', hideImageButton: vi.fn() },
+            actions: { handleImagePrompt: vi.fn() },
+            imageDetector: { getCurrentImage: () => ({ getBoundingClientRect: () => ({}) }) },
+        };
+        const pending = Promise.withResolvers();
+        const dispatcher = new window.GeminiToolbarDispatcher(controller);
+        vi.spyOn(dispatcher, '_resolveImageUrl')
+            .mockReturnValueOnce(pending.promise)
+            .mockResolvedValueOnce('new');
+        const previous = dispatcher.dispatch('image_extract');
+        await dispatcher.dispatch('image_extract');
+        pending.resolve('old');
+        await previous;
+        expect(controller.actions.handleImagePrompt).toHaveBeenCalledExactlyOnceWith(
+            'new',
+            {},
+            'ocr',
+            'auto'
         );
     });
 

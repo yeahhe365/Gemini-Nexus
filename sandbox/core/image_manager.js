@@ -1,3 +1,11 @@
+import { hasActiveModal, isEditableTarget, insertTextAtCursor } from './input_helpers.js';
+import { createPrefixedId } from '../../shared/utils/index.js';
+import { t } from './i18n.js';
+
+function createAttachmentDraft() {
+    return { files: [] };
+}
+
 export class ImageManager {
     constructor(elements, callbacks = {}) {
         this.imageInput = elements.imageInput;
@@ -9,12 +17,17 @@ export class ImageManager {
         this.onFilesChanged =
             typeof callbacks.onFilesChanged === 'function' ? callbacks.onFilesChanged : null;
 
-        this.files = []; // Array of { base64, type, name }
+        this.draft = createAttachmentDraft();
 
         this.initListeners();
     }
 
     initListeners() {
+        const acceptsTransfer = (event) =>
+            this.inputFn?.isConnected &&
+            !event.defaultPrevented &&
+            !hasActiveModal() &&
+            (event.target === this.inputFn || !isEditableTarget(event.target));
         this.imageInput.addEventListener('change', (changeEvent) => {
             const files = changeEvent.target.files;
             if (files && files.length > 0) {
@@ -26,8 +39,10 @@ export class ImageManager {
 
         // Paste can provide real files, HTML image references, and plain text together.
         document.addEventListener('paste', (pasteEvent) => {
+            if (!acceptsTransfer(pasteEvent)) return;
             const clipboardData =
-                pasteEvent.clipboardData || pasteEvent.originalEvent.clipboardData;
+                pasteEvent.clipboardData || pasteEvent.originalEvent?.clipboardData;
+            if (!clipboardData) return;
             const items = clipboardData.items;
             const html = clipboardData.getData('text/html');
             const text = clipboardData.getData('text/plain');
@@ -49,7 +64,7 @@ export class ImageManager {
             if (handledFiles || handledHtmlImages) {
                 pasteEvent.preventDefault();
                 if (text) {
-                    this._insertTextAtCursor(text);
+                    insertTextAtCursor(this.inputFn, text);
                 }
             }
         });
@@ -58,6 +73,7 @@ export class ImageManager {
         let dragCounter = 0;
 
         dropZone.addEventListener('dragenter', (dragEvent) => {
+            if (!acceptsTransfer(dragEvent)) return;
             dragEvent.preventDefault();
             dragEvent.stopPropagation();
             dragCounter++;
@@ -65,6 +81,7 @@ export class ImageManager {
         });
 
         dropZone.addEventListener('dragleave', (dragEvent) => {
+            if (!dragCounter || !acceptsTransfer(dragEvent)) return;
             dragEvent.preventDefault();
             dragEvent.stopPropagation();
             dragCounter--;
@@ -74,15 +91,17 @@ export class ImageManager {
         });
 
         dropZone.addEventListener('dragover', (dragEvent) => {
+            if (!acceptsTransfer(dragEvent)) return;
             dragEvent.preventDefault();
             dragEvent.stopPropagation();
         });
 
         dropZone.addEventListener('drop', (dropEvent) => {
-            dropEvent.preventDefault();
-            dropEvent.stopPropagation();
             dragCounter = 0;
             this.inputWrapper.classList.remove('dragging');
+            if (!acceptsTransfer(dropEvent) || !dropEvent.dataTransfer) return;
+            dropEvent.preventDefault();
+            dropEvent.stopPropagation();
 
             const dt = dropEvent.dataTransfer;
             const files = Array.from(dt.files || []);
@@ -93,7 +112,7 @@ export class ImageManager {
             // Dragged images often include their own URL as text/plain.
             const text = dt.getData('text/plain');
             if (text && !(handled && /^(?:https?:\/\/|data:)/.test(text))) {
-                this._insertTextAtCursor(text);
+                insertTextAtCursor(this.inputFn, text);
             }
         });
     }
@@ -122,80 +141,86 @@ export class ImageManager {
                 );
                 handled = true;
             } else if (image.src.startsWith('http') && this.onUrlDrop) {
-                this.onUrlDrop(image.src);
+                this.onUrlDrop(image.src, this.beginRead());
                 handled = true;
             }
         }
         return handled;
     }
 
-    _insertTextAtCursor(text) {
-        const input = this.inputFn;
-        if (!input) return;
+    // Reserve a visible slot before the asynchronous read. A removed slot must
+    // never be recreated by a late result, even if other reads are still pending.
+    beginRead(name, draft = this.draft) {
+        const requestId = createPrefixedId('attachment');
+        draft.files.push({ requestId, name });
+        if (draft === this.draft) this._render();
+        return requestId;
+    }
 
-        if (input.selectionStart || input.selectionStart === 0) {
-            const startPos = input.selectionStart;
-            const endPos = input.selectionEnd;
-            input.value =
-                input.value.substring(0, startPos) +
-                text +
-                input.value.substring(endPos, input.value.length);
+    finishRead(draft, requestId, file) {
+        const index = draft.files.findIndex((entry) => entry.requestId === requestId);
+        if (index < 0) return false;
+        if (file) draft.files[index] = file;
+        else draft.files.splice(index, 1);
+        if (draft === this.draft) this._render();
+        return true;
+    }
 
-            input.selectionStart = startPos + text.length;
-            input.selectionEnd = startPos + text.length;
-        } else {
-            input.value += text;
-        }
-        // Trigger resize/input event
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.focus();
+    hasPendingFiles() {
+        return this.draft.files.some((file) => file.requestId);
     }
 
     handleFile(file) {
         if (!file) return;
-
+        const draft = this.draft;
+        const requestId = this.beginRead(file.name);
         const reader = new FileReader();
+        reader.onerror = reader.onabort = () => this.finishRead(draft, requestId, null);
         reader.onload = (event) => {
-            this.addFile(event.target.result, file.type, file.name);
+            this.finishRead(draft, requestId, {
+                base64: event.target.result,
+                type: file.type,
+                name: file.name,
+            });
         };
         reader.readAsDataURL(file);
     }
 
-    // Used by background response handler or direct file input
-    setFile(base64, type, name) {
-        this.addFile(base64, type, name);
-    }
-
-    addFile(base64, type, name) {
-        this.files.push({ base64, type, name });
+    addFile(base64, type, name, draft = this.draft) {
+        draft.files.push({ base64, type, name });
+        if (draft !== this.draft) return;
         this._render();
         this.inputFn.focus();
     }
 
     removeFile(index) {
-        this.files.splice(index, 1);
+        this.draft.files.splice(index, 1);
         this._render();
     }
 
     clearFile() {
-        this.files = [];
+        this.restoreDraft();
+    }
+
+    restoreDraft(draft = createAttachmentDraft()) {
+        this.draft = draft;
         this._render();
     }
 
     getFiles() {
-        return [...this.files];
+        return this.draft.files.filter((file) => !file.requestId);
     }
 
     _notifyFilesChanged() {
         if (this.onFilesChanged) {
-            this.onFilesChanged(this.files.length > 0, this.getFiles());
+            this.onFilesChanged(this.draft.files.length > 0, this.getFiles());
         }
     }
 
     _render() {
         this.imagePreview.innerHTML = '';
 
-        if (this.files.length === 0) {
+        if (this.draft.files.length === 0) {
             this.imagePreview.classList.remove('has-image');
             this._notifyFilesChanged();
             return;
@@ -203,7 +228,7 @@ export class ImageManager {
 
         this.imagePreview.classList.add('has-image');
 
-        this.files.forEach((file, index) => {
+        this.draft.files.forEach((file, index) => {
             const previewItem = document.createElement('div');
             previewItem.className = 'preview-item';
 
@@ -246,7 +271,13 @@ export class ImageManager {
                 icon.append(path, fold);
 
                 const name = document.createElement('span');
-                name.textContent = file.name || 'attachment';
+                if (file.requestId) {
+                    previewItem.setAttribute('aria-busy', 'true');
+                    previewItem.title = file.name || t('loadingAttachment');
+                    name.textContent = t('loadingAttachment');
+                } else {
+                    name.textContent = file.name || 'attachment';
+                }
 
                 card.append(icon, name);
                 previewItem.appendChild(card);

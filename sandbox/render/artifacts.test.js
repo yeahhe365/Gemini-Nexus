@@ -327,6 +327,44 @@ describe('Live Artifact previews', () => {
         expect(body?.textContent).toBe('Rendering preview...');
     });
 
+    it('skips diagram work for rows dropped during loading or Mermaid parsing', async () => {
+        const render = vi.fn();
+        const renderSVGElement = vi.fn();
+        const parse = vi.fn(() => {
+            document.body.replaceChildren();
+            return true;
+        });
+        setMermaidLoaderForTest(async () => ({ initialize: vi.fn(), parse, render }));
+        setGraphvizLoaderForTest(async () => ({ instance: () => ({ renderSVGElement }) }));
+        document.body.append(
+            createLiveArtifactPreview('graphviz', 'digraph G { A -> B; }'),
+            createLiveArtifactPreview('mermaid', 'graph TD; A-->B')
+        );
+        document.body.replaceChildren(createLiveArtifactPreview('mermaid', 'graph TD; C-->D'));
+        await flushMicrotasks();
+        expect(parse).toHaveBeenCalledOnce();
+        expect(parse).toHaveBeenCalledWith('graph TD; C-->D', expect.anything());
+        expect(render).not.toHaveBeenCalled();
+        expect(renderSVGElement).not.toHaveBeenCalled();
+    });
+
+    it('retries Mermaid after a failed dependency load', async () => {
+        const load = vi
+            .fn()
+            .mockRejectedValueOnce(new Error('interrupted'))
+            .mockResolvedValue({
+                initialize: vi.fn(),
+                render: async () => ({ svg: '<svg><text>Recovered</text></svg>' }),
+            });
+        setMermaidLoaderForTest(load);
+        document.body.appendChild(createLiveArtifactPreview('mermaid', 'graph TD; A-->B'));
+        await flushMicrotasks();
+        const retry = createLiveArtifactPreview('mermaid', 'graph TD; A-->B');
+        document.body.appendChild(retry);
+        await flushMicrotasks();
+        expect(retry.textContent).toContain('Recovered');
+    });
+
     it('can use an injected Graphviz loader for the default renderer', async () => {
         const renderSVGElement = vi.fn((source) => {
             const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

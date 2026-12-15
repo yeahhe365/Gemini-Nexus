@@ -78,7 +78,7 @@
             this._add(askInput, 'keydown', (event) => {
                 if (event.key === 'Enter' && !event.isComposing) {
                     event.preventDefault();
-                    this.toolbarUi.actions.submitAsk(event);
+                    if (!event.repeat) this.toolbarUi.actions.submitAsk(event);
                 }
                 event.stopPropagation();
             });
@@ -148,10 +148,21 @@
                 return;
             }
 
-            if (event.key === 'Escape') {
-                if (this.toolbarUi.isWindowVisible()) {
+            if (event.key === 'Escape' && !event.isComposing && !event.repeat) {
+                if (this.toolbarUi.isWindowVisible() || this.toolbarUi.isWindowOpening?.()) {
                     event.preventDefault();
                     event.stopPropagation();
+                    const preview = this.toolbarUi.view?.windowView?.imagePreview;
+                    if (preview?.isOpen()) {
+                        preview.close();
+                        return;
+                    }
+                    const trigger = this.toolbarUi.view?.elements?.translationTargetTrigger;
+                    if (trigger?.getAttribute('aria-expanded') === 'true') {
+                        this.toolbarUi.closeTranslationTargetDropdown();
+                        trigger.focus();
+                        return;
+                    }
                     this.toolbarUi.actions.cancelAsk(event);
                 } else if (this.toolbarUi.isVisible()) {
                     // Hides small toolbar (selection or image button)

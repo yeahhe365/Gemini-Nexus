@@ -84,6 +84,96 @@ describe('UIMessageHandler browser control tab ownership', () => {
         expect(sendResponse).toHaveBeenCalledWith({ status: 'processed' });
     });
 
+    it('uses a standalone extension tab as the owner without controlling the extension page', async () => {
+        const request = { action: 'TOGGLE_BROWSER_CONTROL', enabled: true, hostIsTab: true };
+        const sender = { tab: { id: 99 } };
+        handler.handle(request, sender, vi.fn());
+        expect(controlManager.setOwnerSidePanelTabId).toHaveBeenCalledWith(99);
+        expect(controlManager.enableControl).toHaveBeenCalledWith({ createDefaultTab: true });
+        handler.handle({ ...request, sidePanelTabId: 14 }, sender, vi.fn());
+        expect(controlManager.enableControl).toHaveBeenLastCalledWith({
+            createDefaultTab: false,
+            targetTabId: 14,
+        });
+    });
+
+    it('keeps a different panel from taking, stopping or switching an existing control job', async () => {
+        controlManager.isOwnedByAnotherPanel = (id) => id !== 17;
+        for (const request of [
+            { action: 'TOGGLE_BROWSER_CONTROL', enabled: true },
+            { action: 'TOGGLE_BROWSER_CONTROL', enabled: false },
+            { action: 'SWITCH_TAB', tabId: 44, switchVisual: false },
+            { action: 'TOGGLE_SIDE_PANEL_CONTROL' },
+        ]) {
+            const result = await new Promise((resolve) =>
+                handler.handle(request, { tab: { id: 34 } }, resolve)
+            );
+            expect(result.status).not.toBe('processed');
+            expect(result.status).not.toBe('switched');
+        }
+        expect(controlManager.setOwnerSidePanelTabId).not.toHaveBeenCalled();
+        expect(controlManager.setTargetTab).not.toHaveBeenCalled();
+        expect(controlManager.enableControl).not.toHaveBeenCalled();
+        expect(controlManager.disableControl).not.toHaveBeenCalled();
+    });
+
+    it('lets the owning panel stop its task by shortcut after switching the target tab', async () => {
+        vi.useFakeTimers();
+        try {
+            globalThis.chrome = { sidePanel: { setOptions: vi.fn(async () => {}) } };
+            controlManager.ownerSidePanelTabId = 21;
+            controlManager.getTargetTabId = () => 99;
+            const result = await new Promise((resolve) =>
+                handler.handle(
+                    { action: 'TOGGLE_SIDE_PANEL_CONTROL' },
+                    { tab: { id: 21 } },
+                    resolve
+                )
+            );
+            expect(result).toEqual({ status: 'processed' });
+            expect(controlManager.disableControl).toHaveBeenCalledOnce();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('ignores a failed start if the user restarts while cleanup is pending', async () => {
+        let epoch = 1;
+        controlManager.getControlEpoch = () => epoch;
+        controlManager.enableControl.mockResolvedValue(false);
+        controlManager.getTargetTabId = () => 45;
+        let finishCleanup;
+        controlManager.disableControl.mockImplementation(() => {
+            epoch++;
+            return new Promise((resolve) => {
+                finishCleanup = resolve;
+            });
+        });
+        const response = new Promise((resolve) =>
+            handler.handle({ action: 'TOGGLE_BROWSER_CONTROL', enabled: true }, {}, resolve)
+        );
+        await Promise.resolve();
+        epoch++;
+        finishCleanup();
+        await expect(response).resolves.toEqual({ status: 'cancelled' });
+    });
+
+    it('does not close a newly reopened side panel when the previous shortcut stop finishes', async () => {
+        globalThis.chrome = { sidePanel: { setOptions: vi.fn(async () => {}) } };
+        let epoch = 1;
+        controlManager.getControlEpoch = () => epoch;
+        controlManager.getTargetTabId = () => 34;
+        controlManager.disableControl.mockImplementation(async () => {
+            epoch++;
+        });
+        const response = new Promise((resolve) =>
+            handler.handle({ action: 'TOGGLE_SIDE_PANEL_CONTROL' }, { tab: { id: 34 } }, resolve)
+        );
+        epoch++;
+        await response;
+        expect(chrome.sidePanel.setOptions).not.toHaveBeenCalled();
+    });
+
     it('does not retry or disable when a late failed enable belongs to a previous epoch', async () => {
         let epoch = 1;
         controlManager.getControlEpoch = () => epoch;
@@ -94,6 +184,16 @@ describe('UIMessageHandler browser control tab ownership', () => {
         await vi.waitFor(() => expect(sendResponse).toHaveBeenCalledWith({ status: 'cancelled' }));
         expect(controlManager.enableControl).toHaveBeenCalledOnce();
         expect(controlManager.disableControl).not.toHaveBeenCalled();
+    });
+
+    it('closes the panel through its scope manager so the next shortcut reopens it', async () => {
+        const scope = { closeForTab: vi.fn(async () => {}) };
+        const ui = new UIMessageHandler({}, controlManager, null, scope);
+        controlManager.getTargetTabId = () => 34;
+        await new Promise((resolve) =>
+            ui.handle({ action: 'TOGGLE_SIDE_PANEL_CONTROL' }, { tab: { id: 34 } }, resolve)
+        );
+        expect(scope.closeForTab).toHaveBeenCalledExactlyOnceWith(34);
     });
 
     it('releases control on owner panel close while ignoring an unrelated panel closing', () => {
@@ -464,79 +564,97 @@ describe('UIMessageHandler browser control tab ownership', () => {
         expect(sendResponse).toHaveBeenCalledWith({ status: 'processed' });
     });
 
-    it('clears pending side panel actions when opening the side panel fails', async () => {
-        vi.spyOn(console, 'error').mockImplementation(() => {});
-        globalThis.chrome = {
-            storage: {
-                local: {
-                    set: vi.fn(() => Promise.resolve()),
-                    remove: vi.fn(() => Promise.resolve()),
-                },
-            },
-            sidePanel: {
-                open: vi.fn(() => Promise.reject(new Error('Panel unavailable'))),
-                setOptions: vi.fn(() => Promise.resolve()),
-            },
+    describe('side panel shortcuts and continued chats', () => {
+        const panelUrl = 'chrome-extension://test/sidepanel/index.html';
+        let openForTab;
+        beforeEach(() => {
+            globalThis.chrome = {
+                storage: { local: { set: vi.fn(async () => {}), remove: vi.fn(async () => {}) } },
+                runtime: { sendMessage: vi.fn(async () => {}), getURL: () => panelUrl },
+            };
+            openForTab = vi.fn(async () => {});
+            handler = new UIMessageHandler({}, controlManager, null, { openForTab });
+        });
+        const open = (id, sessionId) =>
+            new Promise((resolve) =>
+                handler.handle(
+                    sessionId
+                        ? { action: 'OPEN_SIDE_PANEL', sessionId }
+                        : { action: 'TOGGLE_SIDE_PANEL_CONTROL' },
+                    { tab: { id, windowId: 4 } },
+                    resolve
+                )
+            );
+        const take = (tabId, url = panelUrl + '?tabId=' + tabId) => {
+            const reply = vi.fn();
+            handler.handle({ action: 'TAKE_SIDE_PANEL_ACTION', tabId }, { url }, reply);
+            expect(reply).toHaveBeenCalledOnce();
+            return reply.mock.calls[0][0];
         };
-        const sendResponse = vi.fn();
-        const handler = new UIMessageHandler({}, controlManager, null, null);
 
-        const handled = handler.handle(
-            { action: 'OPEN_SIDE_PANEL', sessionId: 'session-1', mode: 'browser_control' },
-            { tab: { id: 9, windowId: 4 } },
-            sendResponse
-        );
-
-        expect(handled).toBe(true);
-        await vi.waitFor(() =>
-            expect(sendResponse).toHaveBeenCalledWith({
+        it('only delivers a continued chat to its own panel, once, even when a second tab opens first', async () => {
+            await open(9, 'first');
+            await open(11, 'second');
+            expect(chrome.storage.local.set).not.toHaveBeenCalled();
+            expect(take(9, panelUrl + '?tabId=11')).toBeNull();
+            expect(take(9, panelUrl + '?standalone=1')).toBeNull();
+            expect(take(11)).toEqual({ action: 'SWITCH_SESSION', sessionId: 'second' });
+            expect(take(9)).toEqual({ action: 'SWITCH_SESSION', sessionId: 'first' });
+            expect(take(9)).toBeNull();
+        });
+        it('does not switch or activate a panel when opening fails', async () => {
+            vi.spyOn(console, 'error').mockImplementation(() => {});
+            openForTab.mockRejectedValueOnce(new Error('Panel unavailable'));
+            await expect(open(12, 'chat')).resolves.toEqual({
                 status: 'error',
                 error: 'Panel unavailable',
-            })
-        );
-        expect(chrome.storage.local.set).toHaveBeenCalledWith({
-            pendingSessionId: 'session-1',
-            pendingMode: 'browser_control',
+            });
+            expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+            expect(chrome.storage.local.set).not.toHaveBeenCalled();
+            expect(take(12)).toBeNull();
         });
-        expect(chrome.storage.local.remove).toHaveBeenCalledWith([
-            'pendingSessionId',
-            'pendingMode',
-        ]);
-    });
-
-    it('continues opening the side panel when pending action storage fails', async () => {
-        vi.spyOn(console, 'warn').mockImplementation(() => {});
-        globalThis.chrome = {
-            storage: {
-                local: {
-                    set: vi.fn(() => Promise.reject(new Error('Pending storage unavailable'))),
-                    remove: vi.fn(() => Promise.resolve()),
-                },
-            },
-            runtime: {
-                sendMessage: vi.fn(() => Promise.resolve()),
-            },
-            sidePanel: {
-                open: vi.fn(() => Promise.resolve()),
-                setOptions: vi.fn(() => Promise.resolve()),
-            },
-        };
-        const sendResponse = vi.fn();
-        const handler = new UIMessageHandler({}, controlManager, null, null);
-
-        const handled = handler.handle(
-            { action: 'OPEN_SIDE_PANEL', sessionId: 'session-1', mode: 'browser_control' },
-            { tab: { id: 9, windowId: 4 } },
-            sendResponse
-        );
-
-        expect(handled).toBe(true);
-        await vi.waitFor(() => expect(sendResponse).toHaveBeenCalledWith({ status: 'opened' }));
-        expect(chrome.sidePanel.open).toHaveBeenCalledWith({ tabId: 9, windowId: 4 });
-        expect(console.warn).toHaveBeenCalledWith(
-            'Could not store pending side panel actions:',
-            expect.any(Error)
-        );
+        it('keeps only the latest request while the older open is still pending', async () => {
+            let finish;
+            openForTab.mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        finish = resolve;
+                    })
+            );
+            const first = open(13, 'older');
+            expect(take(13)).toBeNull();
+            await open(13, 'newer');
+            finish();
+            await first;
+            expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({
+                action: 'SIDE_PANEL_ACTION_PENDING',
+                tabId: 13,
+            });
+            expect(take(13)).toEqual({ action: 'SWITCH_SESSION', sessionId: 'newer' });
+        });
+        it('keeps a new shortcut when the old five-second cleanup fires, then expires it', async () => {
+            vi.useFakeTimers();
+            try {
+                await open(34);
+                await vi.advanceTimersByTimeAsync(4700);
+                await open(34);
+                await open(45);
+                await vi.advanceTimersByTimeAsync(301);
+                expect(take(34)).toEqual({ action: 'ACTIVATE_BROWSER_CONTROL' });
+                expect(take(34)).toBeNull();
+                await vi.advanceTimersByTimeAsync(4700);
+                expect(take(45)).toBeNull();
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+        it('does not restart control when the user has stopped it since the shortcut', async () => {
+            let epoch = 1;
+            controlManager.getControlEpoch = () => epoch;
+            await open(46);
+            epoch++;
+            expect(take(46)).toBeNull();
+        });
     });
 
     it('reports browser control side panel open failures to the requester', async () => {
@@ -596,7 +714,7 @@ describe('UIMessageHandler browser control tab ownership', () => {
         const handler = new UIMessageHandler({}, controlManager, null, null);
 
         const handled = handler.handle(
-            { action: 'GET_ACTIVE_SELECTION', sidePanelTabId: 123 },
+            { action: 'GET_ACTIVE_SELECTION', requestId: 'quote-9', sidePanelTabId: 123 },
             {},
             sendResponse
         );
@@ -610,6 +728,7 @@ describe('UIMessageHandler browser control tab ownership', () => {
         expect(chrome.tabs.query).not.toHaveBeenCalled();
         expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
             action: 'SELECTION_RESULT',
+            requestId: 'quote-9',
             tabId: 123,
             text: 'selected from owner',
         });
@@ -630,7 +749,7 @@ describe('UIMessageHandler browser control tab ownership', () => {
                         url: 'https://owner.test/',
                     })
                 ),
-                query: vi.fn(() => Promise.resolve([])),
+                query: vi.fn(() => Promise.resolve([{ id: 999 }])),
                 sendMessage: vi.fn(() => Promise.resolve({ selection: 'selected from owner' })),
             },
         };
@@ -640,7 +759,7 @@ describe('UIMessageHandler browser control tab ownership', () => {
 
         try {
             const handled = handler.handle(
-                { action: 'GET_ACTIVE_SELECTION', sidePanelTabId: 123 },
+                { action: 'GET_ACTIVE_SELECTION', requestId: 'quote-9', sidePanelTabId: 123 },
                 {},
                 sendResponse
             );
@@ -665,7 +784,7 @@ describe('UIMessageHandler browser control tab ownership', () => {
             },
             tabs: {
                 get: vi.fn(() => Promise.reject(new Error('Tab not found'))),
-                query: vi.fn(() => Promise.resolve([])),
+                query: vi.fn(() => Promise.resolve([{ id: 999 }])),
                 sendMessage: vi.fn(),
             },
         };
@@ -673,7 +792,7 @@ describe('UIMessageHandler browser control tab ownership', () => {
         const handler = new UIMessageHandler({}, controlManager, null, null);
 
         const handled = handler.handle(
-            { action: 'GET_ACTIVE_SELECTION', sidePanelTabId: 123 },
+            { action: 'GET_ACTIVE_SELECTION', requestId: 'quote-9', sidePanelTabId: 123 },
             {},
             sendResponse
         );
@@ -682,6 +801,7 @@ describe('UIMessageHandler browser control tab ownership', () => {
         await vi.waitFor(() =>
             expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
                 action: 'SELECTION_RESULT',
+                requestId: 'quote-9',
                 tabId: 123,
                 text: '',
             })
@@ -720,6 +840,7 @@ describe('UIMessageHandler browser control tab ownership', () => {
         const handled = handler.handle(
             {
                 action: 'INITIATE_CAPTURE',
+                requestId: 'snip-3',
                 mode: 'snip',
                 source: 'sidepanel',
                 sidePanelTabId: 123,
@@ -729,10 +850,15 @@ describe('UIMessageHandler browser control tab ownership', () => {
         );
 
         expect(handled).toBe(false);
-        await vi.waitFor(() => expect(imageHandler.captureScreenshot).toHaveBeenCalledWith(8));
+        await vi.waitFor(() =>
+            expect(imageHandler.captureScreenshot).toHaveBeenCalledWith(
+                expect.objectContaining({ id: 123, windowId: 8 })
+            )
+        );
         expect(chrome.tabs.query).not.toHaveBeenCalled();
         expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(123, {
             action: 'START_SELECTION',
+            requestId: 'snip-3',
             image: 'data:image/png;base64,AAAA',
             mode: 'snip',
             source: 'sidepanel',
@@ -770,6 +896,7 @@ describe('UIMessageHandler browser control tab ownership', () => {
         const handled = handler.handle(
             {
                 action: 'INITIATE_CAPTURE',
+                requestId: 'snip-3',
                 mode: 'snip',
                 source: 'sidepanel',
                 sidePanelTabId: 123,
@@ -782,6 +909,7 @@ describe('UIMessageHandler browser control tab ownership', () => {
         await vi.waitFor(() =>
             expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
                 action: 'SCREEN_CAPTURE_ERROR',
+                requestId: 'snip-3',
                 error: 'Content script unavailable',
                 tabId: 123,
             })
@@ -817,6 +945,7 @@ describe('UIMessageHandler browser control tab ownership', () => {
         const handled = handler.handle(
             {
                 action: 'INITIATE_CAPTURE',
+                requestId: 'snip-3',
                 mode: 'snip',
                 source: 'sidepanel',
                 sidePanelTabId: 123,
@@ -829,6 +958,7 @@ describe('UIMessageHandler browser control tab ownership', () => {
         await vi.waitFor(() =>
             expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
                 action: 'SCREEN_CAPTURE_ERROR',
+                requestId: 'snip-3',
                 error: 'Capture failed',
                 tabId: 123,
             })
@@ -878,117 +1008,46 @@ describe('UIMessageHandler browser control tab ownership', () => {
         );
     });
 
-    it('notifies the content script when area capture fails after selection', async () => {
-        const imageHandler = {
-            captureArea: vi.fn(() => Promise.resolve(null)),
-        };
-        globalThis.chrome = {
-            tabs: {
-                sendMessage: vi.fn(() => Promise.resolve()),
-            },
-        };
-        const sendResponse = vi.fn();
-        const handler = new UIMessageHandler(imageHandler, controlManager, null, null);
-
-        const handled = handler.handle(
-            {
-                action: 'AREA_SELECTED',
-                area: { x: 1, y: 2, width: 10, height: 20 },
-            },
-            { tab: { id: 9, windowId: 4 } },
-            sendResponse
-        );
-
-        expect(handled).toBe(true);
-        await vi.waitFor(() =>
-            expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(9, {
-                action: 'CROP_SCREENSHOT_FAILED',
-                error: 'Capture failed',
-            })
-        );
-        expect(sendResponse).toHaveBeenCalledWith({ status: 'completed' });
-    });
-
-    it('reports area crop delivery failures to the selected area requester', async () => {
-        const imageHandler = {
-            captureArea: vi.fn(() =>
-                Promise.resolve({
-                    action: 'CROP_SCREENSHOT',
-                    image: 'data:image/png;base64,BBBB',
-                    area: { x: 1, y: 2, width: 10, height: 20 },
-                })
-            ),
-        };
-        const deliveryError = new Error('Content script unavailable');
-        globalThis.chrome = {
-            tabs: {
-                sendMessage: vi.fn(() => Promise.reject(deliveryError)),
-            },
-        };
-        const sendResponse = vi.fn();
-        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-        const handler = new UIMessageHandler(imageHandler, controlManager, null, null);
-
-        try {
-            const handled = handler.handle(
-                {
-                    action: 'AREA_SELECTED',
-                    area: { x: 1, y: 2, width: 10, height: 20 },
-                },
-                { tab: { id: 9, windowId: 4 } },
-                sendResponse
-            );
-
-            expect(handled).toBe(true);
-            await vi.waitFor(() =>
-                expect(sendResponse).toHaveBeenCalledWith({
-                    status: 'error',
-                    error: 'Content script unavailable',
-                })
-            );
-            expect(errorSpy).toHaveBeenCalledWith('Area capture error', deliveryError);
-        } finally {
-            errorSpy.mockRestore();
+    it.each(['AREA_SELECTED', 'PROCESS_CROP_IN_SIDEPANEL'])(
+        'ignores obsolete capture messages for %s',
+        async (action) => {
+            const captureArea = vi.fn();
+            const handler = new UIMessageHandler({ captureArea }, controlManager, null, null);
+            globalThis.chrome = {
+                runtime: { sendMessage: vi.fn() },
+                tabs: { sendMessage: vi.fn() },
+            };
+            expect(
+                handler.handle(
+                    { action, payload: { action: 'CROP_SCREENSHOT', image: 'unselected' } },
+                    { tab: { id: 9, windowId: 4 } },
+                    vi.fn()
+                )
+            ).toBe(false);
+            expect(captureArea).not.toHaveBeenCalled();
+            expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
         }
-    });
+    );
 
-    it('reports crop forwarding failures to the content script bridge', async () => {
-        const deliveryError = new Error('Side panel unavailable');
-        globalThis.chrome = {
-            runtime: {
-                sendMessage: vi.fn(() => Promise.reject(deliveryError)),
-            },
-        };
-        const sendResponse = vi.fn();
-        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-        const handler = new UIMessageHandler({}, controlManager, null, null);
-
-        try {
-            const handled = handler.handle(
-                {
-                    action: 'PROCESS_CROP_IN_SIDEPANEL',
-                    payload: {
-                        action: 'CROP_SCREENSHOT',
-                        image: 'data:image/png;base64,BBBB',
-                    },
-                    sidePanelTabId: 123,
-                },
-                {},
-                sendResponse
+    it.each(['FETCH_IMAGE', 'FETCH_GENERATED_IMAGE'])(
+        'returns %s to the standalone extension page through its response channel',
+        async (action) => {
+            const url = 'chrome-extension://example/sidepanel/index.html';
+            globalThis.chrome = {
+                runtime: { getURL: () => url },
+                tabs: { sendMessage: vi.fn(async () => {}) },
+            };
+            const response = new Promise((resolve) =>
+                handler.handle(
+                    { action, url: 'https://example.test/image.png' },
+                    { tab: { id: 98 }, url: `${url}?standalone=1` },
+                    resolve
+                )
             );
-
-            expect(handled).toBe(true);
-            await vi.waitFor(() =>
-                expect(sendResponse).toHaveBeenCalledWith({
-                    status: 'error',
-                    error: 'Side panel unavailable',
-                })
-            );
-            expect(errorSpy).toHaveBeenCalledWith('Crop forwarding error', deliveryError);
-        } finally {
-            errorSpy.mockRestore();
+            await expect(response).resolves.toMatchObject({ base64: 'data:image/jpeg;base64,abc' });
+            expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
         }
-    });
+    );
 
     it('returns fetched image results directly to extension page senders', async () => {
         globalThis.chrome = {

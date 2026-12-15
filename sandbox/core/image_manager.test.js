@@ -26,6 +26,37 @@ function createHarness(callbacks) {
 }
 
 describe('ImageManager', () => {
+    it.each(['paste', 'drop'])(
+        'leaves rich %s in an editor or a dialog out of the main draft',
+        (type) => {
+            const manager = createHarness();
+            const transfer = {
+                items: [],
+                files: [],
+                getData: (format) =>
+                    format === 'text/html' ? '<img src="data:image/png;base64,AAAA">' : 'caption',
+            };
+            const dispatch = (target) => {
+                const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+                    dataTransfer: transfer,
+                    clipboardData: transfer,
+                });
+                target.dispatchEvent(event);
+                expect(event.defaultPrevented).toBe(false);
+            };
+            const editor = document.createElement('textarea');
+            document.body.appendChild(editor);
+            dispatch(editor);
+            document.body.insertAdjacentHTML(
+                'beforeend',
+                '<div role="dialog" class="visible"></div>'
+            );
+            dispatch(document.body);
+            expect(manager.getFiles()).toEqual([]);
+            expect(manager.inputFn.value).toBe('');
+        }
+    );
+
     it('keeps small pasted images, filters dropped spacers and preserves the right text', () => {
         const onUrlDrop = vi.fn();
         const manager = createHarness({ onUrlDrop });
@@ -38,7 +69,7 @@ describe('ImageManager', () => {
         };
         const drop = Object.assign(new Event('drop'), { dataTransfer: transfer });
         document.body.dispatchEvent(drop);
-        expect(onUrlDrop).toHaveBeenCalledExactlyOnceWith(url);
+        expect(onUrlDrop).toHaveBeenCalledExactlyOnceWith(url, expect.any(String));
         expect(manager.getFiles()).toEqual([]);
         expect(manager.inputFn.value).toBe('');
         const paste = Object.assign(new Event('paste', { cancelable: true }), {
@@ -91,6 +122,36 @@ describe('ImageManager', () => {
         expect(removeButton.tagName).toBe('BUTTON');
         expect(removeButton.type).toBe('button');
         expect(removeButton.getAttribute('aria-label')).toBe('Remove attachment');
+    });
+
+    it('lets a user remove a pending read and preserves selection order for the rest', () => {
+        const manager = createHarness();
+        const read = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(() => {});
+        try {
+            for (const name of ['1.png', '2.png', '3.png'])
+                manager.handleFile(new File(['x'], name, { type: 'image/png' }));
+            expect(manager.imagePreview.children.length).toBe(3);
+            manager.imagePreview.children[1].querySelector('.preview-remove-btn').click();
+            for (const reader of [...read.mock.contexts].reverse())
+                reader.onload({ target: { result: 'data:image/png;base64,AAAA' } });
+            expect(manager.getFiles().map((file) => file.name)).toEqual(['1.png', '3.png']);
+        } finally {
+            read.mockRestore();
+        }
+    });
+
+    it('keeps in-flight file reads out of a new draft', async () => {
+        const manager = createHarness();
+        const read = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(() => {});
+        try {
+            manager.handleFile(new File(['x'], 'pending.png', { type: 'image/png' }));
+            const reader = read.mock.contexts[0];
+            manager.clearFile();
+            reader.onload({ target: { result: 'data:image/png;base64,AAAA' } });
+            expect(manager.getFiles()).toEqual([]);
+        } finally {
+            read.mockRestore();
+        }
     });
 
     it('notifies when attachment list changes', () => {

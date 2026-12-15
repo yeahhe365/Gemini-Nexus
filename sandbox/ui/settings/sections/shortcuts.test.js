@@ -9,6 +9,36 @@ describe('ShortcutsSection', () => {
         document.body.innerHTML = ShortcutsSettingsTemplate;
     });
 
+    it.each([
+        ['+', 'NumpadAdd', 'Plus'],
+        [' ', 'Space', 'Space'],
+    ])('records %s as an unambiguous key name', (key, code, name) => {
+        new ShortcutsSection();
+        const input = document.getElementById('shortcut-quick-ask');
+        input.dispatchEvent(new KeyboardEvent('keydown', { key, code, altKey: true }));
+        expect(input.value).toBe('Alt+' + name);
+    });
+
+    it('does not overwrite a binding during IME composition or keyboard repeat', () => {
+        new ShortcutsSection();
+        const input = document.getElementById('shortcut-quick-ask');
+        for (const options of [
+            { key: 'Process' },
+            { key: 'Enter', keyCode: 229 },
+            { key: 'a', isComposing: true },
+            { key: 'x', repeat: true },
+        ]) {
+            const event = new KeyboardEvent('keydown', {
+                bubbles: true,
+                cancelable: true,
+                ...options,
+            });
+            input.dispatchEvent(event);
+            expect(input.value).toBe('Alt+Q');
+            expect(event.defaultPrevented).toBe(false);
+        }
+    });
+
     it('restores and saves the OCR and snip capture shortcuts', () => {
         const section = new ShortcutsSection();
 

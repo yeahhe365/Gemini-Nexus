@@ -20,6 +20,7 @@ const sources = sourceFiles.map((sourcePath) =>
 );
 
 const TEST_VIDEO_ID = 'nU9c-PffHPg';
+const NEXT_WATCH_URL = 'https://www.youtube.com/watch?v=abcdef12345';
 const TEST_WATCH_URL = `https://www.youtube.com/watch?v=${TEST_VIDEO_ID}`;
 const TEST_SHORTS_URL = `https://www.youtube.com/shorts/${TEST_VIDEO_ID}`;
 const TEST_YOUTU_BE_URL = `https://youtu.be/${TEST_VIDEO_ID}?t=18`;
@@ -152,6 +153,27 @@ function clickSummaryButton(dom) {
     getSummaryButton(dom).dispatchEvent(
         new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })
     );
+}
+
+async function startPendingSummary() {
+    const dom = createPage(TEST_WATCH_URL, createWatchMetadataHtml());
+    const pending = deferred();
+    const sendMessage = vi.fn(() => pending.promise);
+    const { dispatchRuntimeMessage } = installScript(dom, sendMessage);
+    clickSummaryButton(dom);
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+    const { source, requestId } = sendMessage.mock.calls[0][0];
+    const update = (text) =>
+        dispatchRuntimeMessage({ action: RUNTIME_ACTIONS.streamUpdate, source, requestId, text });
+    const finish = (text) =>
+        dispatchRuntimeMessage({
+            action: RUNTIME_ACTIONS.streamDone,
+            source,
+            requestId,
+            sessionId: FIRST_SESSION_ID,
+            result: { status: 'success', text },
+        });
+    return { dom, pending, sendMessage, update, finish };
 }
 
 describe('YouTube summary content script', () => {
@@ -287,6 +309,160 @@ describe('YouTube summary content script', () => {
 
         pending.resolve({ status: 'completed' });
         await Promise.resolve();
+    });
+
+    it('does not schedule a new sync on every frame when the page is idle', async () => {
+        const dom = createPage(TEST_WATCH_URL, createWatchMetadataHtml());
+        const frames = [];
+        dom.window.requestAnimationFrame = (callback) => frames.push(callback);
+        installScript(dom);
+        dom.window.dispatchEvent(new dom.window.Event('yt-navigate-finish'));
+        frames.shift()();
+        await Promise.resolve();
+        expect(frames).toHaveLength(0);
+    });
+
+    it('uses the current URL even when the navigation event has not been processed', async () => {
+        const dom = createPage(TEST_WATCH_URL, createWatchMetadataHtml());
+        const { sendMessage } = installScript(dom);
+        dom.window.history.pushState(null, '', NEXT_WATCH_URL);
+        clickSummaryButton(dom);
+        await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+        expect(sendMessage.mock.calls[0][0].text).toContain(NEXT_WATCH_URL);
+    });
+
+    it('does not send a summary when navigation happens while reading preferences', async () => {
+        const dom = createPage(TEST_WATCH_URL, createWatchMetadataHtml());
+        const { sendMessage } = installScript(dom);
+        clickSummaryButton(dom);
+        dom.window.history.pushState(null, '', NEXT_WATCH_URL);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(sendMessage).not.toHaveBeenCalled();
+        expect(getSummaryButton(dom).disabled).toBe(false);
+    });
+
+    it('lets the next video start immediately and ignores the previous video reply', async () => {
+        const { dom, sendMessage, pending, update, finish } = await startPendingSummary();
+        dom.window.history.pushState(null, '', NEXT_WATCH_URL);
+        dom.window.dispatchEvent(new dom.window.Event('yt-navigate-finish'));
+        await vi.waitFor(() => expect(getSummaryButton(dom).dataset.videoUrl).toBe(NEXT_WATCH_URL));
+        expect(getSummaryPanel(dom).hidden).toBe(true);
+        expect(getSummaryButton(dom).disabled).toBe(false);
+        sendMessage.mockImplementationOnce(() => deferred().promise);
+        getSummaryButton(dom).click();
+        await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+        update('Old video');
+        finish('Old video');
+        pending.resolve({ status: 'error', error: 'Old error' });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(getSummaryPanel(dom).textContent).toContain(PANEL_LOADING_TEXT);
+        expect(getContinueButton(dom).disabled).toBe(true);
+        expect(getSummaryButton(dom).disabled).toBe(true);
+    });
+
+    it('hides the panel on non-video pages even before the navigation event', async () => {
+        const { dom, update, finish } = await startPendingSummary();
+        dom.window.history.pushState(null, '', '/feed/subscriptions');
+        update('Old video');
+        finish('Old video');
+        expect(getSummaryPanel(dom).hidden).toBe(true);
+        expect(getSummaryButton(dom).hidden).toBe(true);
+    });
+
+    it('keeps a dismissed panel closed and caches the result without sending twice', async () => {
+        const { dom, sendMessage, update, finish } = await startPendingSummary();
+        const close = getSummaryClassElement(dom, getSummaryView(dom).CLASS_NAMES.close);
+        close.click();
+        update('Partial text');
+        expect(getSummaryPanel(dom).hidden).toBe(true);
+        getSummaryButton(dom).click();
+        expect(getSummaryPanel(dom).hidden).toBe(false);
+        expect(getSummaryPanel(dom).textContent).toContain('Partial text');
+        close.click();
+        finish('Final text');
+        expect(getSummaryPanel(dom).hidden).toBe(true);
+        getSummaryButton(dom).click();
+        expect(getSummaryPanel(dom).textContent).toContain('Final text');
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('accepts the final payload when the background acknowledgement arrives first', async () => {
+        const { dom, pending, finish } = await startPendingSummary();
+        pending.resolve({ status: 'completed' });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        finish('Final text');
+        expect(getSummaryPanel(dom).textContent).toContain('Final text');
+        expect(getContinueButton(dom).dataset.sessionId).toBe(FIRST_SESSION_ID);
+    });
+
+    it('allows a retry when the acknowledged request never delivers its result', async () => {
+        const { dom, pending } = await startPendingSummary();
+        vi.useFakeTimers();
+        try {
+            pending.resolve({ status: 'completed' });
+            await vi.advanceTimersByTimeAsync(4999);
+            expect(getSummaryButton(dom).disabled).toBe(true);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(getSummaryPanel(dom).textContent).toContain('Failed');
+            expect(getRegenerateButton(dom).disabled).toBe(false);
+            expect(getSummaryButton(dom).disabled).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('keeps time changes on the same video but never seeks the next one from an old summary', async () => {
+        const { dom, finish } = await startPendingSummary();
+        dom.window.history.replaceState(null, '', TEST_WATCH_URL + '&t=25s');
+        finish('Intro 0:12');
+        const link = getSummaryPanel(dom).querySelector(seekLinkSelector(12));
+        const video = dom.window.document.createElement('video');
+        video.play = vi.fn();
+        dom.window.document.body.appendChild(video);
+        dom.window.history.pushState(null, '', NEXT_WATCH_URL);
+        link.click();
+        expect(video.play).not.toHaveBeenCalled();
+        expect(dom.window.location.href).toBe(NEXT_WATCH_URL);
+        expect(getSummaryPanel(dom).hidden).toBe(true);
+    });
+
+    it('keeps the reopened summary if a previous attempt to continue chat fails late', async () => {
+        const { dom, sendMessage, finish } = await startPendingSummary();
+        finish('Reopened summary');
+        const sidePanel = deferred();
+        sendMessage.mockImplementationOnce(() => sidePanel.promise);
+        getContinueButton(dom).click();
+        getSummaryClassElement(dom, getSummaryView(dom).CLASS_NAMES.close).click();
+        getSummaryButton(dom).click();
+        sidePanel.resolve({ status: 'error', error: 'Old panel error' });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(getSummaryPanel(dom).textContent).toContain('Reopened summary');
+        expect(getContinueButton(dom).disabled).toBe(false);
+    });
+
+    it('does not cache an empty answer as a completed summary', async () => {
+        const { dom, finish } = await startPendingSummary();
+        finish('   ');
+        expect(dom.window.sessionStorage.getItem(TEST_SUMMARY_CACHE_KEY)).toBeNull();
+        expect(getSummaryPanel(dom).textContent).toContain('Failed');
+        expect(getRegenerateButton(dom).disabled).toBe(false);
+    });
+
+    it('ignores late errors from a finished request or its continue button after regeneration', async () => {
+        const { dom, pending, sendMessage, finish } = await startPendingSummary();
+        finish('First summary');
+        const sidePanel = deferred();
+        sendMessage
+            .mockImplementationOnce(() => sidePanel.promise)
+            .mockImplementationOnce(() => deferred().promise);
+        getContinueButton(dom).click();
+        getRegenerateButton(dom).click();
+        await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(3));
+        sidePanel.resolve({ status: 'error', error: 'Old panel error' });
+        pending.resolve({ status: 'error', error: 'Old summary error' });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(getSummaryPanel(dom).textContent).toContain(PANEL_LOADING_TEXT);
+        expect(getRegenerateButton(dom).disabled).toBe(true);
     });
 
     it('routes YouTube summaries through the stored OpenAI-compatible provider', async () => {

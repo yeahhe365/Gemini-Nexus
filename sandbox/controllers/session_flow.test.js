@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ImageManager } from '../core/image_manager.js';
 import { SessionManager } from '../core/session_manager.js';
 import { SessionFlowController } from './session_flow.js';
 import { appendMessage } from '../render/message.js';
@@ -103,6 +104,41 @@ describe('SessionFlowController', () => {
             }),
             { isGenerating: false, generatingSessionId: null }
         );
+    });
+
+    it('keeps drafts and attachments in their own chat, including on delete and send', () => {
+        const { app, controller, sessionManager, ui } = createSessionFlowHarness();
+        ui.inputFn = document.createElement('textarea');
+        ui.resetInput.mockImplementation(() => {
+            ui.inputFn.value = '';
+        });
+        app.imageManager = new ImageManager({
+            imageInput: document.createElement('input'),
+            imagePreview: document.createElement('div'),
+            inputWrapper: document.createElement('div'),
+            inputFn: ui.inputFn,
+        });
+        sessionManager.setSessions([realSession(), realSession({ id: 'second' })]);
+        controller.switchToSession('session-1');
+        ui.inputFn.value = 'pending text';
+        app.imageManager.addFile('data:image/png;base64,AAAA', 'image/png', 'first.png');
+        controller.switchToSession('second');
+        expect(app.imageManager.getFiles()).toEqual([]);
+        expect(ui.inputFn.value).toBe('');
+        ui.inputFn.value = 'other chat';
+        controller.switchToSession('session-1');
+        expect(ui.inputFn.value).toBe('pending text');
+        expect(app.imageManager.getFiles()).toEqual([
+            expect.objectContaining({ name: 'first.png' }),
+        ]);
+        ui.resetInput();
+        app.imageManager.clearFile();
+        controller.switchToSession('second');
+        expect(ui.inputFn.value).toBe('other chat');
+        controller.handleDeleteSession('second');
+        expect(ui.inputFn.value).toBe('');
+        expect(app.imageManager.getFiles()).toEqual([]);
+        expect(sendToBackground).toHaveBeenLastCalledWith({ action: 'RESET_CONTEXT' });
     });
 
     it('flags the history container as restoring while rebuilding messages', () => {
@@ -223,6 +259,19 @@ describe('SessionFlowController', () => {
         controller.switchToSession('session-2');
 
         expect(sendToBackground).toHaveBeenCalledWith({ action: 'RESET_CONTEXT' });
+    });
+
+    it('keeps the retry button hidden after restoring an already-sent Web error', () => {
+        const { controller, sessionManager } = createSessionFlowHarness();
+        sessionManager.setSessions([
+            realSession({ messages: [{ role: 'ai', text: 'Read failed', webSent: true }] }),
+        ]);
+        controller.switchToSession('session-1');
+        expect(appendMessage.mock.calls[0].at(-1)).toMatchObject({
+            isError: true,
+            webSent: true,
+            retryable: false,
+        });
     });
 
     it('passes suppressCopy when restoring intermediate AI tool-call messages', () => {
@@ -481,9 +530,10 @@ describe('SessionFlowController', () => {
         controller.handleAddNewGroup();
 
         expect(sessionManager.groups).toHaveLength(1);
-        expect(saveGroupsToStorage).toHaveBeenCalledWith([
-            expect.objectContaining({ title: 'newGroupTitle', isExpanded: true }),
-        ]);
+        expect(saveGroupsToStorage).toHaveBeenCalledWith({
+            type: 'createGroup',
+            group: expect.objectContaining({ title: 'newGroupTitle', isExpanded: true }),
+        });
         expect(ui.renderHistoryList).toHaveBeenLastCalledWith(
             [],
             [expect.objectContaining({ title: 'newGroupTitle' })],
@@ -506,16 +556,16 @@ describe('SessionFlowController', () => {
         expect(sessionManager.getSessionById('session-1').groupId).toBe(group.id);
         expect(saveSessionsToStorage).toHaveBeenCalledWith(
             [expect.objectContaining({ id: 'session-1', groupId: group.id })],
-            { type: 'updateSessionGroups' }
+            { type: 'updateSessionGroups', sessionId: 'session-1' }
         );
 
         controller.handleDeleteGroup(group.id);
 
-        expect(saveGroupsToStorage).toHaveBeenLastCalledWith([]);
+        expect(saveGroupsToStorage).toHaveBeenLastCalledWith({
+            type: 'deleteGroup',
+            groupId: group.id,
+        });
         expect(sessionManager.getSessionById('session-1').groupId).toBeNull();
-        expect(saveSessionsToStorage).toHaveBeenLastCalledWith(
-            [expect.objectContaining({ id: 'session-1', groupId: null })],
-            { type: 'updateSessionGroups' }
-        );
+        expect(saveSessionsToStorage).toHaveBeenCalledOnce();
     });
 });

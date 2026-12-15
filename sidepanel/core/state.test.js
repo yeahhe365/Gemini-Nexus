@@ -160,6 +160,58 @@ describe('StateManager tab ownership', () => {
         expect(manager.getCurrentTabId()).toBe(44);
     });
 
+    it('ignores tabs activated in another browser window', () => {
+        const listeners = setupChrome({ id: 33, windowId: 1, active: true });
+        const manager = new StateManager(createFrame());
+        manager.init();
+        listeners.activated({ tabId: 44, windowId: 2 });
+        expect(manager.getCurrentTabId()).toBe(33);
+    });
+
+    it('waits for the current window during startup when another window activates a tab', () => {
+        const listeners = setupChrome({ id: 33, windowId: 1, active: true });
+        const frame = createFrame();
+        const manager = new StateManager(frame);
+        let firstRead;
+        chrome.tabs.query.mockImplementationOnce((query, callback) => {
+            firstRead = callback;
+        });
+        manager.init();
+        manager.markUiReady();
+        listeners.activated({ tabId: 44, windowId: 2 });
+        firstRead([{ id: 30, windowId: 1, active: true }]);
+        expect(manager.getCurrentTabId()).toBe(33);
+        expect(frame.reveal).toHaveBeenCalledOnce();
+    });
+
+    it('ignores a stale fallback lookup after the user closes a tab and selects another', () => {
+        const listeners = setupChrome({ id: 33, windowId: 1, active: true });
+        const manager = new StateManager(createFrame());
+        manager.init();
+        let fallback;
+        chrome.tabs.query.mockImplementationOnce((query, callback) => {
+            fallback = callback;
+        });
+        listeners.removed(33);
+        listeners.activated({ tabId: 44, windowId: 1 });
+        fallback([{ id: 30, windowId: 1, active: true }]);
+        expect(manager.getCurrentTabId()).toBe(44);
+    });
+
+    it('keeps the most recent tab when an older activation callback arrives late', () => {
+        const listeners = setupChrome({ id: 33, windowId: 1 });
+        const manager = new StateManager(createFrame());
+        manager.init();
+        let delayed;
+        chrome.tabs.get.mockImplementationOnce((id, callback) => {
+            delayed = () => callback(normalizeTab(id));
+        });
+        listeners.activated({ tabId: 44, windowId: 1 });
+        listeners.activated({ tabId: 55, windowId: 1 });
+        delayed();
+        expect(manager.getCurrentTabId()).toBe(55);
+    });
+
     it('does not bind an unscoped side panel to an active standalone chat tab', () => {
         setupChrome({
             id: 44,
@@ -253,6 +305,29 @@ describe('StateManager tab ownership', () => {
         expect(manager.getCurrentTabId()).toBe(33);
     });
 
+    it.each([
+        [{ geminiTheme: 'dark', geminiLanguage: 'zh' }, 'dark', 'zh'],
+        [{}, 'light', 'en'],
+    ])('prefers saved appearance over the legacy shell cache for %j', (stored, theme, language) => {
+        setupChrome();
+        localStorage.setItem('geminiTheme', 'light');
+        localStorage.setItem('geminiLanguage', 'en');
+        chrome.storage.local.get.mockImplementation((keys, done) => {
+            done(Object.fromEntries(Object.entries(stored).filter(([key]) => keys.includes(key))));
+        });
+        const frame = createFrame();
+        const manager = new StateManager(frame);
+        manager.init();
+        manager.markUiReady();
+        expect(frame.postMessage).toHaveBeenCalledWith({ action: 'RESTORE_THEME', payload: theme });
+        expect(frame.postMessage).toHaveBeenCalledWith({
+            action: 'RESTORE_LANGUAGE',
+            payload: language,
+        });
+        expect(localStorage.getItem('geminiTheme')).toBe(theme);
+        expect(localStorage.getItem('geminiLanguage')).toBe(language);
+    });
+
     it('restores the OpenAI-specific selected model when the OpenAI provider is active', () => {
         setupChromeWithLocalData({
             geminiProvider: 'openai',
@@ -278,6 +353,126 @@ describe('StateManager tab ownership', () => {
         expect(frame.postMessage).toHaveBeenCalledWith({
             action: 'RESTORE_MODEL',
             payload: 'gpt-5',
+        });
+    });
+
+    it('restores Web locks and clears them on account switches without resetting the connection', () => {
+        const checkedAt = Date.now();
+        const listeners = setupChromeWithLocalData({
+            geminiAccountIndices: '0, 2',
+            geminiAccountPointer: 1,
+            geminiWebModelAvailability: {
+                accountIndex: '2',
+                checkedAt,
+                models: { auto: true, neon: false },
+            },
+        });
+        const frame = createFrame();
+        const manager = new StateManager(frame);
+        manager.init();
+        manager.markUiReady();
+
+        expect(chrome.storage.local.get.mock.calls[0][0]).toEqual(
+            expect.arrayContaining([
+                'geminiAccountIndices',
+                'geminiAccountPointer',
+                'geminiWebModelAvailability',
+            ])
+        );
+        expect(frame.postMessage).toHaveBeenCalledWith({
+            action: 'RESTORE_WEB_MODEL_LOCKS',
+            payload: { values: ['neon'], expiresAt: checkedAt + 600000 },
+        });
+        frame.postMessage.mockClear();
+        listeners.storageChanged({ geminiAccountPointer: { newValue: 0 } }, 'local');
+        expect(frame.postMessage).toHaveBeenCalledExactlyOnceWith({
+            action: 'RESTORE_WEB_MODEL_LOCKS',
+            payload: null,
+        });
+    });
+
+    it('uses the latest Web account if it changes during the initial storage read', () => {
+        const listeners = setupChrome();
+        let resolveRead;
+        chrome.storage.local.get.mockImplementation((keys, callback) => {
+            resolveRead = callback;
+        });
+        const frame = createFrame();
+        const manager = new StateManager(frame);
+        manager.init();
+        manager.markUiReady();
+        const checkedAt = Date.now();
+        listeners.storageChanged({ geminiAccountPointer: { newValue: 1 } }, 'local');
+        resolveRead({
+            geminiAccountIndices: '1,2',
+            geminiAccountPointer: 0,
+            geminiWebModelAvailability: {
+                accountIndex: '2',
+                checkedAt,
+                models: { neon: false },
+            },
+        });
+        expect(frame.postMessage).toHaveBeenCalledWith({
+            action: 'RESTORE_WEB_MODEL_LOCKS',
+            payload: { values: ['neon'], expiresAt: checkedAt + 600000 },
+        });
+    });
+
+    it('keeps selection changes and removed settings while the initial read is pending', () => {
+        const listeners = setupChrome();
+        let resolveRead;
+        chrome.storage.local.get.mockImplementation((keys, callback) => {
+            resolveRead = callback;
+        });
+        const frame = createFrame();
+        const manager = new StateManager(frame);
+        manager.init();
+        manager.markUiReady();
+        listeners.storageChanged(
+            {
+                geminiProvider: { newValue: 'web' },
+                geminiWebSelectedModel: { newValue: 'neon' },
+                geminiWebTemporaryChat: { oldValue: true },
+            },
+            'local'
+        );
+        resolveRead({
+            geminiProvider: 'official',
+            geminiWebSelectedModel: 'auto',
+            geminiWebTemporaryChat: true,
+        });
+        expect(frame.postMessage).toHaveBeenCalledWith({
+            action: 'RESTORE_CONNECTION_SETTINGS',
+            payload: expect.objectContaining({
+                provider: 'web',
+                selectedModel: 'neon',
+                webTemporaryChat: false,
+            }),
+        });
+        expect(frame.postMessage).toHaveBeenCalledWith({
+            action: 'RESTORE_MODEL',
+            payload: 'neon',
+        });
+    });
+
+    it('keeps a tab binding changed during startup instead of restoring its stale session', () => {
+        const listeners = setupChrome();
+        let resolveRead;
+        chrome.storage.session.get.mockImplementation((keys, callback) => {
+            resolveRead = callback;
+        });
+        const frame = createFrame();
+        const manager = new StateManager(frame);
+        manager.init();
+        manager.markUiReady();
+        listeners.storageChanged(
+            { geminiSidePanelSessionBindings: { newValue: { 33: 'new' } } },
+            'session'
+        );
+        resolveRead({ geminiSidePanelSessionBindings: { 33: 'old' } });
+        expect(frame.postMessage).toHaveBeenCalledWith({
+            action: 'RESTORE_SIDE_PANEL_TAB_CONTEXT',
+            payload: expect.objectContaining({ tabId: 33, sessionId: 'new' }),
         });
     });
 
@@ -358,63 +553,76 @@ describe('StateManager tab ownership', () => {
         expect(frame.postMessage).not.toHaveBeenCalled();
     });
 
-    it('replays a pending session when it arrives after side panel initialization', () => {
-        const listeners = setupChromeWithLocalData({
-            geminiSessions: [
-                {
-                    id: 'summary-session',
-                    title: 'Video summary',
-                    messages: [{ role: 'ai', text: 'Ready summary' }],
-                },
-            ],
-        });
+    it('ignores legacy global commands, even during startup', () => {
+        const listeners = setupChromeWithLocalData({ pendingSessionId: 'other-tab' });
         const frame = createFrame();
         const manager = new StateManager(frame);
+        manager.init();
+        manager.markUiReady();
+        listeners.storageChanged({ pendingSessionId: { newValue: 'another-tab' } }, 'local');
+        expect(frame.postMessage).not.toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'BACKGROUND_MESSAGE' })
+        );
+    });
 
+    it('restores sessions before consuming the matching tab’s pending action', async () => {
+        setupChrome(33);
+        const payload = { action: 'SWITCH_SESSION', sessionId: 'summary-session' };
+        chrome.runtime.sendMessage = vi.fn(async () => payload);
+        const frame = createFrame();
+        const manager = new StateManager(frame);
+        manager.init();
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+        manager.markUiReady();
+        await Promise.resolve();
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({
+            action: 'TAKE_SIDE_PANEL_ACTION',
+            tabId: 33,
+        });
+        const messages = frame.postMessage.mock.calls.map(([message]) => message);
+        expect(messages.at(-1)).toEqual({ action: 'BACKGROUND_MESSAGE', payload });
+        expect(messages.some(({ action }) => action === 'RESTORE_SESSIONS')).toBe(true);
+    });
+
+    it('drops a late panel action after a tab switch', async () => {
+        const listeners = setupChrome(33);
+        let finish;
+        chrome.runtime.sendMessage = vi.fn(
+            () =>
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+        );
+        const frame = createFrame();
+        const manager = new StateManager(frame);
+        manager.init();
+        manager.markUiReady();
+        const resolvePrevious = finish;
+        listeners.activated({ tabId: 44 });
+        resolvePrevious({ action: 'ACTIVATE_BROWSER_CONTROL' });
+        await Promise.resolve();
+        expect(frame.postMessage).not.toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'BACKGROUND_MESSAGE' })
+        );
+    });
+
+    it('leaves the current chat alone when a different tab saves its binding', () => {
+        const listeners = setupChrome(33);
+        const frame = createFrame();
+        const manager = new StateManager(frame);
         manager.init();
         manager.markUiReady();
         frame.postMessage.mockClear();
-
         listeners.storageChanged(
-            {
-                pendingSessionId: { newValue: 'summary-session' },
-            },
-            'local'
+            { geminiSidePanelSessionBindings: { newValue: { 44: 'chat' } } },
+            'session'
         );
-
+        expect(frame.postMessage).not.toHaveBeenCalled();
+        listeners.activated({ tabId: 44 });
         expect(frame.postMessage).toHaveBeenCalledWith({
-            action: 'BACKGROUND_MESSAGE',
-            payload: {
-                action: 'SWITCH_SESSION',
-                sessionId: 'summary-session',
-            },
+            action: 'RESTORE_SIDE_PANEL_TAB_CONTEXT',
+            payload: expect.objectContaining({ tabId: 44, sessionId: 'chat' }),
         });
-        expect(chrome.storage.local.remove).toHaveBeenCalledWith('pendingSessionId');
-    });
-
-    it('logs storage failures when clearing consumed pending actions', async () => {
-        setupChromeWithLocalData({
-            pendingSessionId: 'session-1',
-        });
-        chrome.storage.local.remove.mockRejectedValueOnce(
-            new Error('Pending action cleanup failed')
-        );
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        const manager = new StateManager(createFrame());
-
-        try {
-            manager.init();
-            manager.markUiReady();
-            await Promise.resolve();
-
-            expect(chrome.storage.local.remove).toHaveBeenCalledWith('pendingSessionId');
-            expect(warnSpy).toHaveBeenCalledWith(
-                'Failed to save side panel state:',
-                'Pending action cleanup failed'
-            );
-        } finally {
-            warnSpy.mockRestore();
-        }
     });
 
     it('continues initialization with default state when local storage cannot be read', () => {
@@ -441,6 +649,7 @@ describe('StateManager tab ownership', () => {
                 'Failed to load side panel local state:',
                 'Local storage unavailable'
             );
+            expect(frame.postMessage).toHaveBeenLastCalledWith({ action: 'HISTORY_LOAD_FAILED' });
         } finally {
             warnSpy.mockRestore();
         }
@@ -681,6 +890,22 @@ describe('StateManager tab ownership', () => {
         });
     });
 
+    it('removes a closed tab without undoing another panel’s more recent binding', async () => {
+        setupChrome(33);
+        const bindings = { 44: 'old', 33: 'previous' };
+        chrome.storage.session.get.mockImplementation((_keys, cb) =>
+            cb({ geminiSidePanelSessionBindings: { ...bindings } })
+        );
+        const manager = new StateManager(createFrame());
+        manager.init();
+        bindings[33] = 'recent';
+        bindings[55] = 'other';
+        await manager.removeSessionBinding(44);
+        expect(chrome.storage.session.set).toHaveBeenCalledWith({
+            geminiSidePanelSessionBindings: { 33: 'recent', 55: 'other' },
+        });
+    });
+
     it('logs storage write failures when removing closed-tab session bindings', async () => {
         const listeners = setupChrome(33);
         chrome.storage.session.get.mockImplementation((keys, callback) =>
@@ -694,14 +919,14 @@ describe('StateManager tab ownership', () => {
             manager.init();
             manager.markUiReady();
             listeners.removed(44);
-            await Promise.resolve();
+            await vi.waitFor(() => expect(warnSpy).toHaveBeenCalled());
 
             expect(chrome.storage.session.set).toHaveBeenCalledWith({
                 geminiSidePanelSessionBindings: {},
             });
             expect(warnSpy).toHaveBeenCalledWith(
-                'Failed to save side panel state:',
-                'Session storage write failed'
+                'Unable to save side panel session binding after storage write failed:',
+                expect.objectContaining({ message: 'Session storage write failed' })
             );
         } finally {
             warnSpy.mockRestore();

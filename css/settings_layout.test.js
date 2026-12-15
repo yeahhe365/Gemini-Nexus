@@ -100,6 +100,14 @@ describe('settings layout styles', () => {
         expect(settingsCss).not.toContain('linear-gradient(135deg, var(--primary), #a855f7)');
     });
 
+    it('wraps long MCP text and keeps keyboard focus visible inside clipped groups', async () => {
+        const mcp = await readCss('./settings_mcp.css');
+        expect(mcp).toMatch(/\.mcp-tool-row-text\s*{[^}]*overflow-wrap:\s*anywhere/s);
+        expect(mcp).toMatch(
+            /\.mcp-segment button:focus-visible,\s*\.mcp-tool-group > summary:focus-visible\s*{[^}]*outline-offset:\s*-[23]px/s
+        );
+    });
+
     it('lets settings form controls override compact shortcut widths', async () => {
         const formsCss = await readCss('./settings_forms.css');
 

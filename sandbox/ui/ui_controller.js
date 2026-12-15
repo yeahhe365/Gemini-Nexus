@@ -5,7 +5,7 @@ import { ViewerController } from './viewer.js';
 import { TabSelectorController } from './tab_selector.js';
 import { createModelOptions, getPreferredModel } from './model_options.js';
 import { resizeSelectToSelectedOption } from './model_select_width.js';
-import { initModelPicker, syncModelPicker } from './model_picker.js';
+import { initModelPicker, syncModelPicker, updateWebModelLocks } from './model_picker.js';
 import { modelCatalog } from './model_catalog.js';
 import { syncWebThinkingToggle } from './web_thinking_toggle.js';
 import { t } from '../core/i18n.js';
@@ -23,6 +23,7 @@ export class UIController {
 
         this.settings = new SettingsController({
             onOpen: () => this.sidebar.close(),
+            onSaveFailed: () => this.chat.updateStatus(t('settingsSaveFailed')),
             onSettingsChanged: (connectionSettings, meta = {}) => {
                 this.updateModelList(connectionSettings);
                 if (meta.providerChanged) {
@@ -96,6 +97,10 @@ export class UIController {
             this.layoutResizeFrame = null;
             this.checkLayout();
         });
+    }
+
+    updateWebModelLocks(locks) {
+        updateWebModelLocks(this.modelSelect, locks);
     }
 
     updateModelList(settings) {

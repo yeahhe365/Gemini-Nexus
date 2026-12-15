@@ -301,6 +301,7 @@ export class ToolExecutor {
         chrome.runtime
             .sendMessage({
                 action: 'TOOL_CALL_STATUS_MESSAGE',
+                requestId: request.requestId,
                 sessionId: request.sessionId,
                 ...status,
             })

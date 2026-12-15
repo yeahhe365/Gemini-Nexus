@@ -200,6 +200,17 @@ export function getDefaultMcpUrlForTransport(transport) {
     return DEFAULT_MCP_SSE_URL;
 }
 
+export function isMcpServerConfig(server) {
+    return (
+        server !== null &&
+        typeof server === 'object' &&
+        !Array.isArray(server) &&
+        ['id', 'name', 'transport', 'url'].every(
+            (key) => server[key] == null || typeof server[key] === 'string'
+        )
+    );
+}
+
 export function createDefaultMcpServer(id = createPrefixedId('srv')) {
     return {
         id,

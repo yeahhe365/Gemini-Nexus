@@ -17,6 +17,7 @@
             defaultTargets = getStrings().defaultTranslationTargets || ['auto'],
         } = {}) {
             this.storage = storage;
+            this.readVersion = 0;
             this.targets = normalizeTranslationTargets(defaultTargets);
         }
 
@@ -30,6 +31,7 @@
         }
 
         setTargets(targets) {
+            this.readVersion++;
             this.normalizeTargets(targets);
             if (this.storage && typeof this.storage.set === 'function') {
                 const writeResult = this.storage.set({
@@ -43,8 +45,10 @@
         async restore() {
             if (!this.storage || typeof this.storage.get !== 'function') return this.targets;
 
+            const version = ++this.readVersion;
             try {
                 const stored = await this.storage.get(TRANSLATION_TARGET_STORAGE_KEY);
+                if (this.readVersion !== version) return this.targets;
                 this.targets = normalizeTranslationTargets(
                     stored?.[TRANSLATION_TARGET_STORAGE_KEY]
                 );

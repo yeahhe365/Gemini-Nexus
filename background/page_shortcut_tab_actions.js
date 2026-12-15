@@ -59,7 +59,7 @@ export async function startAreaCaptureForTab(tab, imageManager, mode = 'ocr') {
 
     let capture = null;
     try {
-        capture = await imageManager.captureScreenshot(tab.windowId);
+        capture = await imageManager.captureScreenshot(tab);
     } catch (error) {
         await notifyTabError(tab, error?.message || CAPTURE_ERROR);
         return;

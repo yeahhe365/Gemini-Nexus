@@ -68,10 +68,20 @@ export class ImageManager {
         });
     }
 
-    async captureScreenshot(windowId) {
-        const dataUrl = await this._captureTab(windowId);
-
-        if (!dataUrl) {
+    async captureScreenshot(tab) {
+        // captureVisibleTab targets a window. Discard a preview if the intended
+        // page was closed, moved, navigated or deactivated during the capture.
+        const isCurrent = async () => {
+            const current = await chrome.tabs.get(tab.id).catch(() => null);
+            return (
+                current?.active &&
+                current.windowId === tab.windowId &&
+                current.url === tab.url &&
+                !current.pendingUrl
+            );
+        };
+        const dataUrl = (await isCurrent()) && (await this._captureTab(tab.windowId));
+        if (!dataUrl || !(await isCurrent())) {
             return {
                 action: 'FETCH_IMAGE_RESULT',
                 error: 'Capture failed',
@@ -83,20 +93,6 @@ export class ImageManager {
             base64: dataUrl,
             type: 'image/png',
             name: 'screenshot.png',
-        };
-    }
-
-    async captureArea(area, windowId) {
-        const dataUrl = await this._captureTab(windowId);
-
-        if (!dataUrl) {
-            return null;
-        }
-
-        return {
-            action: 'CROP_SCREENSHOT',
-            image: dataUrl,
-            area: area,
         };
     }
 }

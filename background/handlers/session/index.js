@@ -14,23 +14,26 @@ export class SessionMessageHandler {
 
     handle(request, sender, sendResponse) {
         if (request.action === 'SEND_PROMPT') {
-            return this.promptHandler.handle(request, sendResponse);
+            const ownerTabId = request.hostIsTab === true ? sender?.tab?.id : undefined;
+            return this.promptHandler.handle(request, sendResponse, ownerTabId, sender?.documentId);
         }
 
-        if (request.action === 'QUICK_ASK') {
-            return this.runQuickAsk(
-                () => this.quickAskHandler.handleQuickAsk(request, sender),
-                sender,
-                sendResponse
-            );
+        if (request.action === 'QUICK_ASK' || request.action === 'QUICK_ASK_IMAGE') {
+            const run =
+                request.action === 'QUICK_ASK_IMAGE'
+                    ? this.quickAskHandler.handleQuickAskImage(request, sender)
+                    : this.quickAskHandler.handleQuickAsk(request, sender);
+            run.finally(() => sendResponse({ status: 'completed' }));
+            return true;
         }
 
-        if (request.action === 'QUICK_ASK_IMAGE') {
-            return this.runQuickAsk(
-                () => this.quickAskHandler.handleQuickAskImage(request, sender),
-                sender,
-                sendResponse
+        if (request.action === 'CANCEL_QUICK_ASK') {
+            const cancelled = this.quickAskHandler.cancelToolbar(
+                sender?.tab?.id,
+                request.requestId
             );
+            sendResponse({ status: cancelled ? 'cancelled' : 'no_active_request' });
+            return false;
         }
 
         if (this.ttsHandler.handle(request, sendResponse)) {
@@ -38,7 +41,7 @@ export class SessionMessageHandler {
         }
 
         if (request.action === 'CANCEL_PROMPT') {
-            const cancelled = this.cancelSidePanelRun();
+            const cancelled = this.cancelSidePanelRun(request.requestId, sender?.documentId);
             sendResponse({ status: cancelled ? 'cancelled' : 'no_active_request' });
             return false;
         }
@@ -54,34 +57,19 @@ export class SessionMessageHandler {
         return false;
     }
 
-    // Called when the side panel is closed mid-stream. Aborts the upstream
-    // provider fetch so tokens/quota are not wasted streaming into a closed
-    // panel, and stops the prompt loop. (Side-panel SEND_PROMPT runs are not
-    // tied to a content-script tab, so tab-close does not cover them.)
-    // Returns whether an in-flight run was actually aborted.
-    cancelSidePanelRun() {
-        const cancelled = this.sessionManager.cancelCurrentRequest('prompt');
-        this.promptHandler.cancel();
-        return cancelled;
-    }
-
-    // Both quick-ask entry points need the same bracketing: claim the requesting
-    // content-script tab as the active run before starting, then release it and
-    // reply exactly once when the run settles.
-    runQuickAsk(startRun, sender, sendResponse) {
-        this.quickAskHandler.trackActiveTab(sender);
-        startRun().finally(() => {
-            this.quickAskHandler.clearActiveTab(sender);
-            sendResponse({ status: 'completed' });
-        });
-        return true;
+    // A global panel can switch webpage tabs without changing documents. A
+    // delayed pagehide from a different window or a reload must not stop it.
+    cancelSidePanelRun(requestId, panelDocumentId) {
+        const run = this.promptHandler.activeRun;
+        if (run?.panelDocumentId && run.panelDocumentId !== panelDocumentId) return false;
+        if (requestId && requestId !== run?.id) return false;
+        if (run) return this.promptHandler.cancel();
+        return !requestId && !panelDocumentId && this.sessionManager.cancelCurrentRequest('prompt');
     }
 
     // Called when a content-script tab is closed mid-quick-ask. Aborts the
     // upstream fetch for that run so it does not stream into a dead tab.
     cancelQuickAskForTab(tabId) {
-        if (this.quickAskHandler.isActiveTab(tabId)) {
-            this.sessionManager.cancelCurrentRequest(`quickAsk:${tabId}`);
-        }
+        this.quickAskHandler.cancelTab(tabId);
     }
 }

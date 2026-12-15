@@ -1,6 +1,7 @@
 import {
     DEFAULT_CONTEXT_MODE,
-    DEFAULT_CONTEXT_RECENT_TURNS,
+    DEFAULT_SHORTCUTS,
+    normalizeContextRecentTurns,
     DEFAULT_MCP_TRANSPORT,
     DEFAULT_OFFICIAL_MODELS,
     DEFAULT_OPENAI_MODEL,
@@ -17,6 +18,11 @@ import { normalizeDedicatedApiSettingsPayload } from '../../../shared/settings/d
 import { normalizeOpenAIWebSearchSettings } from '../../../shared/settings/openai.js';
 import { normalizeCustomSelectionTools } from '../../../shared/settings/selection_tools.js';
 
+import {
+    changedRowIds,
+    createSettingsFormUpdate,
+} from '../../../shared/settings/save_normalize.js';
+
 export function normalizeAccountIndices(value) {
     const cleaned = String(value || '')
         .split(',')
@@ -26,13 +32,7 @@ export function normalizeAccountIndices(value) {
     return cleaned || '0';
 }
 
-export function normalizeRecentTurns(value) {
-    const parsed = Number.parseInt(value, 10);
-    if (!Number.isFinite(parsed)) return DEFAULT_CONTEXT_RECENT_TURNS;
-    return Math.min(50, Math.max(1, parsed));
-}
-
-export function buildGeneralSettingsForSave(formData) {
+function buildGeneralSettingsForSave(formData) {
     return {
         shortcuts: formData.shortcuts,
         textSelectionEnabled: formData.textSelection,
@@ -50,7 +50,7 @@ export function buildGeneralSettingsForSave(formData) {
 export function buildContextSettingsForSave(formData) {
     return {
         mode: formData.contextMode === 'recent' ? 'recent' : DEFAULT_CONTEXT_MODE,
-        recentTurns: normalizeRecentTurns(formData.contextRecentTurns),
+        recentTurns: normalizeContextRecentTurns(formData.contextRecentTurns),
     };
 }
 
@@ -129,5 +129,52 @@ export function buildConnectionSettingsForSave(
         mcpServerUrl: connection.mcpServerUrl || '',
         mcpServers: Array.isArray(connection.mcpServers) ? connection.mcpServers : [],
         mcpActiveServerId: connection.mcpActiveServerId || null,
+    };
+}
+
+// Compare values in the same normalized format that both storage bridges write.
+// A failed quick save is still dirty even if the form already shows its value.
+function findSettingsChanges(baseline, values, unconfirmedPreferences) {
+    const changedKeys = Object.keys(values).filter(
+        (key) =>
+            unconfirmedPreferences.has(key) ||
+            JSON.stringify(values[key]) !== JSON.stringify(baseline[key])
+    );
+    const changedShortcuts = Object.keys(DEFAULT_SHORTCUTS).filter(
+        (name) => baseline.geminiShortcuts[name] !== values.geminiShortcuts[name]
+    );
+    const changedRows = {};
+    for (const key of ['geminiCustomSelectionTools', 'geminiMcpServers']) {
+        if (changedKeys.includes(key)) changedRows[key] = changedRowIds(baseline[key], values[key]);
+    }
+    return { changedKeys, changedShortcuts, changedRows };
+}
+
+export function buildSettingsSave(formData, current) {
+    const general = {
+        ...buildGeneralSettingsForSave(formData),
+        theme: current.general.theme,
+        language: current.general.language,
+    };
+    const context = buildContextSettingsForSave(formData);
+    const connection = buildConnectionSettingsForSave(
+        formData.connection,
+        current.connection,
+        current.pendingModel
+    );
+    const baseline = createSettingsFormUpdate({
+        general: current.general,
+        context: current.context,
+        connection: {
+            ...(current.connectionBaseline || current.connection),
+            modelSelectionChanges: [],
+        },
+    });
+    const values = createSettingsFormUpdate({ general, context, connection });
+    return {
+        general,
+        context,
+        connection,
+        ...findSettingsChanges(baseline, values, current.unconfirmedPreferences),
     };
 }

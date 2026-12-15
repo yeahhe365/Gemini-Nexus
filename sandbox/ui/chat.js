@@ -1,8 +1,35 @@
 import { t } from '../core/i18n.js';
-import { copyToClipboard } from '../render/clipboard.js';
+import { copyWithFeedback } from '../render/copy_button.js';
 import { cleanupLiveArtifacts } from '../render/artifacts.js';
 import { TemplateIcons } from './templates/icons.js';
-import '../../shared/ui/copy_feedback.js';
+
+const HISTORY_LAYOUT_DELAY_MS = 50;
+
+function handleHistoryClick(event) {
+    const href = event.target.closest('a[href]')?.getAttribute('href');
+    if (href && /^https?:\/\//i.test(href)) {
+        event.preventDefault();
+        event.stopPropagation();
+        window.parent.postMessage({ action: 'OPEN_EXTERNAL_URL', payload: { url: href } }, '*');
+        return;
+    }
+
+    const copyButton = event.target.closest('.copy-code-btn');
+    if (!copyButton) return;
+    const block = copyButton.closest('.code-block-wrapper');
+    copyWithFeedback(copyButton, () => block?.querySelector('code')?.textContent);
+}
+
+function observeChangedRows(observer, changes) {
+    for (const { addedNodes, removedNodes } of changes) {
+        for (const row of removedNodes) {
+            if (row.nodeType === Node.ELEMENT_NODE) observer.unobserve(row);
+        }
+        for (const row of addedNodes) {
+            if (row.nodeType === Node.ELEMENT_NODE) observer.observe(row);
+        }
+    }
+}
 
 export class ChatController {
     constructor(elements) {
@@ -15,10 +42,11 @@ export class ChatController {
         this.imagePreview = elements.imagePreview || document.getElementById('image-preview');
         this.footerEl = document.querySelector('.footer');
         this.shouldFollowBottom = true;
+        this.lastScrollTop = 0;
         this.scrollFrame = null;
+        this.scrollTimer = null;
         this.resizeObserver = null;
         this.footerResizeObserver = null;
-        this.observedResizeElements = new WeakSet();
         this.hasAttachments = false;
 
         this.initListeners();
@@ -58,48 +86,12 @@ export class ChatController {
             });
         }
 
-        if (this.historyDiv) {
-            this.historyDiv.addEventListener('click', async (clickEvent) => {
-                const link = clickEvent.target.closest('a[href]');
-                if (link) {
-                    const href = link.getAttribute('href');
-                    if (href && /^https?:\/\//i.test(href)) {
-                        clickEvent.preventDefault();
-                        clickEvent.stopPropagation();
-                        window.parent.postMessage(
-                            {
-                                action: 'OPEN_EXTERNAL_URL',
-                                payload: { url: href },
-                            },
-                            '*'
-                        );
-                        return;
-                    }
-                }
-
-                const copyCodeButton = clickEvent.target.closest('.copy-code-btn');
-                if (!copyCodeButton) return;
-
-                const codeBlockWrapper = copyCodeButton.closest('.code-block-wrapper');
-                const codeElement = codeBlockWrapper.querySelector('code');
-                if (!codeElement) return;
-
-                try {
-                    await copyToClipboard(codeElement.textContent);
-
-                    globalThis.GeminiCopyFeedback.showCopied(copyCodeButton, t('copied'));
-                } catch (error) {
-                    console.error('Failed to copy code', error);
-                }
-            });
-        }
-
-        if (this.historyDiv) {
-            this.historyDiv.addEventListener('scroll', () => this.handleHistoryScroll(), {
-                passive: true,
-            });
-            this.initScrollObservers();
-        }
+        if (!this.historyDiv) return;
+        this.historyDiv.addEventListener('click', handleHistoryClick);
+        this.historyDiv.addEventListener('scroll', () => this.handleHistoryScroll(), {
+            passive: true,
+        });
+        this.initScrollObservers();
     }
 
     initFooterOffsetSync() {
@@ -128,12 +120,19 @@ export class ChatController {
     }
 
     clear() {
-        // Release Live Artifact listeners/iframes first: blanking innerHTML
-        // alone would orphan them.
-        if (this.historyDiv) {
-            cleanupLiveArtifacts(this.historyDiv);
-            this.historyDiv.innerHTML = '';
+        if (!this.historyDiv) return;
+        clearTimeout(this.scrollTimer);
+        if (this.scrollFrame !== null) window.cancelAnimationFrame(this.scrollFrame);
+        this.scrollFrame = null;
+        this.shouldFollowBottom = true;
+        this.lastScrollTop = 0;
+        // A switch can leave an open editor or thinking timer behind. Clean all
+        // preview listeners in one pass, including previews outside message rows.
+        for (const row of this.historyDiv.children) {
+            row.__messageController?.dispose?.({ cleanupArtifacts: false });
         }
+        cleanupLiveArtifacts(this.historyDiv);
+        this.historyDiv.replaceChildren();
     }
 
     isNearBottom(threshold = 120) {
@@ -160,38 +159,31 @@ export class ChatController {
         const isNearBottom = this.isNearBottom();
         if (isNearBottom !== null) {
             this.shouldFollowBottom = isNearBottom;
+            this.lastScrollTop = this.historyDiv.scrollTop;
         }
     }
 
     initScrollObservers() {
         if (!this.historyDiv) return;
 
-        if (typeof MutationObserver !== 'undefined') {
-            const mutationObserver = new MutationObserver(() => {
-                this.observeScrollableChildren();
-                this.followStreamingContent();
-            });
-            mutationObserver.observe(this.historyDiv, {
-                childList: true,
-                subtree: true,
-                characterData: true,
-            });
-        }
-
         if (typeof ResizeObserver !== 'undefined') {
             this.resizeObserver = new ResizeObserver(() => this.followStreamingContent());
             this.resizeObserver.observe(this.historyDiv);
-            this.observeScrollableChildren();
+            for (const row of this.historyDiv.children) this.resizeObserver.observe(row);
         }
-    }
 
-    observeScrollableChildren() {
-        if (!this.resizeObserver || !this.historyDiv) return;
-
-        Array.from(this.historyDiv.children).forEach((child) => {
-            if (this.observedResizeElements.has(child)) return;
-            this.observedResizeElements.add(child);
-            this.resizeObserver.observe(child);
+        if (typeof MutationObserver === 'undefined') return;
+        // Row resizes cover streamed text and image loads. Only watch the
+        // entire subtree when the browser lacks ResizeObserver.
+        const watchSubtree = !this.resizeObserver;
+        const observer = new MutationObserver((changes) => {
+            if (this.resizeObserver) observeChangedRows(this.resizeObserver, changes);
+            if (this.historyDiv.childElementCount) this.followStreamingContent();
+        });
+        observer.observe(this.historyDiv, {
+            childList: true,
+            subtree: watchSubtree,
+            characterData: watchSubtree,
         });
     }
 
@@ -201,7 +193,13 @@ export class ChatController {
 
         this.scrollFrame = window.requestAnimationFrame(() => {
             this.scrollFrame = null;
-            if (!this.historyDiv) return;
+            if (!this.historyDiv || !this.shouldFollowBottom) return;
+            // Chrome may deliver the scroll event after this frame. A growing
+            // reply changes scrollHeight, but moving up also lowers scrollTop.
+            if (this.historyDiv.scrollTop < this.lastScrollTop && !this.isNearBottom()) {
+                this.shouldFollowBottom = false;
+                return;
+            }
             this.historyDiv.scrollTo({
                 top: this.historyDiv.scrollHeight,
                 behavior,
@@ -214,46 +212,46 @@ export class ChatController {
         this.scheduleBottomScroll('instant');
     }
 
+    // History restoration and explicit navigation share a single pending scroll.
+    // A later request supersedes it, and clear() cancels it on session changes.
+    #scheduleHistoryScroll(scroll) {
+        clearTimeout(this.scrollTimer);
+        this.scrollTimer = setTimeout(scroll, HISTORY_LAYOUT_DELAY_MS);
+    }
+
     restoreScrollState(state) {
         if (!this.historyDiv || !state) return;
-
-        setTimeout(() => {
-            if (state.isNearBottom) {
-                this.shouldFollowBottom = true;
+        this.shouldFollowBottom = state.isNearBottom;
+        this.#scheduleHistoryScroll(() => {
+            this.shouldFollowBottom = Boolean(state.isNearBottom);
+            if (this.shouldFollowBottom) {
                 this.scheduleBottomScroll('instant');
                 return;
             }
-
-            this.shouldFollowBottom = false;
             const maxScrollTop = Math.max(
                 0,
                 this.historyDiv.scrollHeight - this.historyDiv.clientHeight
             );
             this.historyDiv.scrollTop = Math.min(state.scrollTop, maxScrollTop);
-        }, 50);
+        });
     }
 
     scrollToBottom(options = {}) {
-        if (this.historyDiv) {
-            setTimeout(() => {
-                if (options.mode === 'bottom') {
-                    this.shouldFollowBottom = true;
-                    this.scheduleBottomScroll('instant');
-                    return;
-                }
-
-                // Scroll to the start of the last message to ensure visibility from the beginning
-                const lastMsg = this.historyDiv.lastElementChild;
-                if (lastMsg) {
-                    this.historyDiv.scrollTo({
-                        top: lastMsg.offsetTop - 20,
-                        behavior: 'smooth',
-                    });
-                } else {
-                    this.historyDiv.scrollTop = this.historyDiv.scrollHeight;
-                }
-            }, 50);
-        }
+        if (!this.historyDiv) return;
+        this.#scheduleHistoryScroll(() => {
+            if (options.mode === 'bottom') {
+                this.shouldFollowBottom = true;
+                this.scheduleBottomScroll('instant');
+                return;
+            }
+            // Default to the start of the latest reply, even if it fills several screens.
+            const lastMessage = this.historyDiv.lastElementChild;
+            if (!lastMessage) {
+                this.historyDiv.scrollTop = this.historyDiv.scrollHeight;
+                return;
+            }
+            this.historyDiv.scrollTo({ top: lastMessage.offsetTop - 20, behavior: 'smooth' });
+        });
     }
 
     resetInput() {

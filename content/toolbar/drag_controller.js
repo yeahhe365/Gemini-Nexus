@@ -11,12 +11,14 @@
 
             this.onDragMove = this.onDragMove.bind(this);
             this.onDragEnd = this.onDragEnd.bind(this);
+            this.cancelDrag = this.cancelDrag.bind(this);
 
             this.init();
         }
 
         init() {
             this.handle.addEventListener('mousedown', (event) => {
+                if (event.button !== 0) return;
                 if (
                     event.target.closest('button') ||
                     event.target.closest('select') ||
@@ -85,6 +87,8 @@
             document.addEventListener('mouseup', this.onDragEnd);
             document.addEventListener('touchmove', this.onDragMove, { passive: false });
             document.addEventListener('touchend', this.onDragEnd);
+            document.addEventListener('touchcancel', this.cancelDrag);
+            window.addEventListener('blur', this.cancelDrag);
         }
 
         onDragMove(event) {
@@ -116,7 +120,7 @@
             this.target.style.top = `${newTop}px`;
         }
 
-        onDragEnd() {
+        cancelDrag() {
             this.isDragging = false;
             this.target.classList.remove('dragging');
 
@@ -124,7 +128,12 @@
             document.removeEventListener('mouseup', this.onDragEnd);
             document.removeEventListener('touchmove', this.onDragMove);
             document.removeEventListener('touchend', this.onDragEnd);
+            document.removeEventListener('touchcancel', this.cancelDrag);
+            window.removeEventListener('blur', this.cancelDrag);
+        }
 
+        onDragEnd() {
+            this.cancelDrag();
             this._checkDocking();
 
             if (this.callbacks.onDragEnd) {
@@ -147,7 +156,7 @@
         }
 
         reset() {
-            this.target.classList.remove('dragging');
+            this.cancelDrag();
             this.target.style.transform = '';
         }
     }

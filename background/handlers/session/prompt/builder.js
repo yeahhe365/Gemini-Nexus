@@ -10,10 +10,10 @@ export class PromptBuilder {
     async build(request, options = {}) {
         const callerSystemInstruction = String(request.systemInstruction || '').trim();
         const caller = callerSystemInstruction ? `${callerSystemInstruction}\n\n` : '';
-        const targetTabId =
-            request.enableBrowserControl || request.includePageContext
-                ? (this.controlManager?.getTargetTabId() ?? null)
-                : null;
+        // A context-only prompt belongs to its panel, not a control task in another tab.
+        const targetTabId = request.enableBrowserControl
+            ? (this.controlManager?.getTargetTabId() ?? null)
+            : (request.sidePanelTabId ?? null);
         let context = '';
         let pageState = '';
         let systemPreamble = request.enableBrowserControl ? BROWSER_CONTROL_PREAMBLE : '';

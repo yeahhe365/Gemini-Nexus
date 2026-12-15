@@ -120,6 +120,54 @@ describe('shortcut frame bridge', () => {
         });
     });
 
+    it('uses the same space and plus shortcuts in embedded pages', async () => {
+        const frame = document.createElement('iframe');
+        document.body.appendChild(frame);
+        await installBridge(frame.contentWindow);
+        for (const [shortcut, key, code] of [
+            ['Alt+Space', ' ', 'Space'],
+            ['Alt+Space', ' ', 'Space'],
+            ['Alt+Plus', '+', 'NumpadAdd'],
+            ['Alt++', '+', 'NumpadAdd'],
+        ]) {
+            storageChangeListener(
+                { geminiShortcuts: { newValue: { openPanel: shortcut } } },
+                'local'
+            );
+            const event = createKeyboardEvent(frame.contentWindow, key, { altKey: true, code });
+            frame.contentDocument.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(true);
+        }
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(4);
+    });
+
+    it('ignores composing, repeated and previously handled keydowns in iframes', async () => {
+        const frame = document.createElement('iframe');
+        document.body.appendChild(frame);
+        await installBridge(frame.contentWindow);
+        for (const props of [
+            { isComposing: true },
+            { keyCode: 229 },
+            { which: 229 },
+            { key: 'Process' },
+            { repeat: true },
+        ]) {
+            const event = new frame.contentWindow.KeyboardEvent('keydown', {
+                key: 'g',
+                code: 'KeyG',
+                altKey: true,
+                cancelable: true,
+                ...props,
+            });
+            frame.contentDocument.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(false);
+        }
+        const handled = createKeyboardEvent(frame.contentWindow, 'g', { altKey: true });
+        handled.preventDefault();
+        frame.contentDocument.dispatchEvent(handled);
+        expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+    });
+
     it('updates iframe shortcuts from storage changes', async () => {
         const frame = document.createElement('iframe');
         document.body.appendChild(frame);

@@ -1,5 +1,5 @@
 import { renderLayout } from '../ui/layout.js';
-import { applyTranslations, t } from '../core/i18n.js';
+import { applyTranslations } from '../core/i18n.js';
 import { sendToBackground } from '../../shared/messaging/index.js';
 import { loadLibs, MARKDOWN_READY_EVENT } from './loader.js';
 import { AppMessageBridge } from './messaging.js';
@@ -56,9 +56,12 @@ export function initAppMode() {
                     inputFn: document.getElementById('prompt'),
                 },
                 {
-                    onUrlDrop: (url) => {
-                        ui.updateStatus(t('loadingImage'));
-                        sendToBackground({ action: 'FETCH_IMAGE', url });
+                    onUrlDrop: (url, requestId) => {
+                        sendToBackground({
+                            action: 'FETCH_IMAGE',
+                            url,
+                            requestId,
+                        });
                     },
                     onFilesChanged: (hasFiles) => {
                         ui.chat?.setHasAttachments?.(hasFiles);

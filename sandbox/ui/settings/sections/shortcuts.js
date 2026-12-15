@@ -1,3 +1,4 @@
+import { isImeEvent } from '../../../core/input_helpers.js';
 import { getSettingsElement } from '../dom.js';
 
 function getShortcutKey(event) {
@@ -8,9 +9,9 @@ function getShortcutKey(event) {
     const digitMatch = code.match(/^Digit([0-9])$/);
     if (digitMatch) return digitMatch[1];
 
-    let normalizedKey = event.key.toUpperCase();
-    if (normalizedKey === ' ') normalizedKey = 'Space';
-    return normalizedKey;
+    if (event.key === ' ' || code === 'Space') return 'Space';
+    if (event.key === '+') return 'Plus';
+    return event.key.toUpperCase();
 }
 
 export class ShortcutsSection {
@@ -41,6 +42,7 @@ export class ShortcutsSection {
     setupShortcutInput(inputEl) {
         if (!inputEl) return;
         inputEl.addEventListener('keydown', (event) => {
+            if (event.defaultPrevented || event.repeat || isImeEvent(event)) return;
             // Preserve browser focus traversal and let Escape reach the settings dialog.
             if (event.key === 'Tab' || event.key === 'Escape') return;
             event.preventDefault();

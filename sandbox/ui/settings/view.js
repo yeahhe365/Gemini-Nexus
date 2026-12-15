@@ -1,3 +1,4 @@
+import { MAX_CUSTOM_SELECTION_TOOLS } from '../../../shared/settings/selection_tools.js';
 import { ConnectionSection } from './sections/connection.js';
 import { GeneralSection } from './sections/general.js';
 import { AppearanceSection } from './sections/appearance.js';
@@ -6,44 +7,19 @@ import { DataManagementSection } from './sections/data_management.js';
 import { AboutSection } from './sections/about.js';
 import { DOM_IDS } from './constants.js';
 import { getSettingsElement } from './dom.js';
+import { isImeEvent } from '../../core/input_helpers.js';
 import { t } from '../../core/i18n.js';
 
 export class SettingsView {
     constructor(callbacks) {
         this.callbacks = callbacks || {};
-        this.elements = {};
         this._escapeKeyHandler = null;
         this._saveFeedbackTimer = null;
-
         this.connection = new ConnectionSection();
-
-        // Forward exactly the events GeneralSection fires (see general.js); a key
-        // here with no matching `fire()` in the section is a silently dead callback.
-        this.general = new GeneralSection({
-            onTextSelectionChange: (value) => this.fire('onTextSelectionChange', value),
-            onImageToolsChange: (value) => this.fire('onImageToolsChange', value),
-            onImageToolsBlacklistChange: (value) => this.fire('onImageToolsBlacklistChange', value),
-            onGeneratedImageWatermarkRemovalChange: (value) =>
-                this.fire('onGeneratedImageWatermarkRemovalChange', value),
-            onSidebarBehaviorChange: (value) => this.fire('onSidebarBehaviorChange', value),
-            onSidePanelScopeChange: (value) => this.fire('onSidePanelScopeChange', value),
-        });
-
-        this.appearance = new AppearanceSection({
-            onThemeChange: (value) => this.fire('onThemeChange', value),
-            onLanguageChange: (value) => this.fire('onLanguageChange', value),
-        });
-
+        this.general = new GeneralSection(this.callbacks);
+        this.appearance = new AppearanceSection(this.callbacks);
         this.shortcuts = new ShortcutsSection();
-
-        this.dataManagement = new DataManagementSection({
-            onDownloadLogs: () => this.fire('onDownloadLogs'),
-            onExportHistory: () => this.fire('onExportHistory'),
-            onImportHistory: (payload) => this.fire('onImportHistory', payload),
-            onExportSettings: () => this.fire('onExportSettings'),
-            onImportSettings: (payload) => this.fire('onImportSettings', payload),
-        });
-
+        this.dataManagement = new DataManagementSection(this.callbacks);
         this.about = new AboutSection();
 
         this.queryElements();
@@ -63,22 +39,22 @@ export class SettingsView {
     bindEvents() {
         const { modal, btnClose, btnSave, btnReset } = this.elements;
 
-        if (btnClose) btnClose.addEventListener('click', () => this.close());
-        if (modal) {
-            modal.addEventListener('click', (clickEvent) => {
-                if (clickEvent.target === modal) this.close();
-            });
-        }
+        btnClose?.addEventListener('click', () => this.close());
+        modal?.addEventListener('click', (event) => {
+            if (event.target === modal) this.close();
+        });
+        btnSave?.addEventListener('click', () => this.handleSave());
+        btnReset?.addEventListener('click', () => this.callbacks.onReset?.());
+        this.bindTabs(modal);
+    }
 
-        if (btnSave) btnSave.addEventListener('click', () => this.handleSave());
-        if (btnReset) btnReset.addEventListener('click', () => this.handleReset());
-
+    bindTabs(modal) {
         const tablist = modal?.querySelector('.settings-tabs');
         if (!tablist) return;
 
         const tabs = [...tablist.querySelectorAll('.settings-tab')];
         const sections = modal.querySelectorAll('.settings-section');
-        const tabTitle = getSettingsElement('settings-tab-title');
+        const tabTitle = getSettingsElement(DOM_IDS.TAB_TITLE);
         const settingsBody = modal.querySelector('.settings-body');
         const compactLayout = window.matchMedia('(max-width: 720px)');
         const updateOrientation = () => {
@@ -127,32 +103,60 @@ export class SettingsView {
         });
     }
 
-    handleSave() {
+    async handleSave() {
+        if (this.elements.btnSave?.disabled) return;
         const settingsData = this.getFormData();
-
-        this.fire('onSave', settingsData);
-        this.showSaveFeedback();
-    }
-
-    showSaveFeedback() {
-        const { btnSave, saveStatus } = this.elements;
-
-        if (this._saveFeedbackTimer) {
-            clearTimeout(this._saveFeedbackTimer);
-            this._saveFeedbackTimer = null;
+        if (!settingsData) {
+            getSettingsElement('settings-tab-connection')?.click();
+            this.connection.elements.mcpHeaders?.focus();
+            return;
         }
 
+        // Concurrent additions can exceed the limit even with the Add button disabled.
+        if (settingsData.customSelectionTools.length > MAX_CUSTOM_SELECTION_TOOLS) {
+            getSettingsElement('settings-tab-general')?.click();
+            this.general.elements.customSelectionToolsList?.lastElementChild
+                ?.querySelector('.custom-selection-tool-name')
+                ?.focus();
+            this.showSaveFeedback(false, t('selectionToolLimit'));
+            return;
+        }
+        this.clearSaveFeedback();
+        this.setSaving(true);
+        const save = this.callbacks.onSave(settingsData);
+        this.activeSave = save;
+        const saved = await save.catch(() => false);
+        if (this.activeSave !== save) return;
+        this.activeSave = null;
+        this.setSaving(false);
+        this.showSaveFeedback(saved);
+    }
+
+    setSaving(saving) {
+        const { btnSave, btnReset, modal } = this.elements;
+        if (btnSave) btnSave.disabled = saving;
+        if (btnReset) btnReset.disabled = saving;
+        const body = modal?.querySelector('.settings-body');
+        if (body) body.inert = saving;
+    }
+
+    showSaveFeedback(saved = true, message) {
+        const { btnSave, saveStatus } = this.elements;
+
+        this.clearSaveFeedback();
+
         if (btnSave) {
-            btnSave.classList.add('is-saved');
-            btnSave.disabled = true;
+            btnSave.classList.add(saved ? 'is-saved' : 'is-failed');
+            btnSave.disabled = saved;
         }
 
         if (saveStatus) {
-            saveStatus.textContent = t('settingsSaved');
+            saveStatus.textContent =
+                message || (saved ? t('settingsSaved') : t('settingsSaveFailed'));
             saveStatus.hidden = false;
         }
 
-        this._saveFeedbackTimer = setTimeout(() => this.clearSaveFeedback(), 1800);
+        this._saveFeedbackTimer = setTimeout(() => this.clearSaveFeedback(), saved ? 1800 : 5000);
     }
 
     clearSaveFeedback() {
@@ -160,7 +164,7 @@ export class SettingsView {
         clearTimeout(this._saveFeedbackTimer);
         this._saveFeedbackTimer = null;
         if (btnSave) {
-            btnSave.classList.remove('is-saved');
+            btnSave.classList.remove('is-saved', 'is-failed');
             btnSave.disabled = false;
         }
         if (saveStatus) {
@@ -172,64 +176,47 @@ export class SettingsView {
     getFormData() {
         const shortcutsData = this.shortcuts.getData();
         const connectionData = this.connection.getData();
-        const generalData = this.general.getData();
-
-        return {
-            shortcuts: shortcutsData,
-            connection: connectionData,
-            textSelection: generalData.textSelection,
-            textSelectionBlacklist: generalData.textSelectionBlacklist,
-            customSelectionTools: generalData.customSelectionTools,
-            imageTools: generalData.imageTools,
-            imageToolsBlacklist: generalData.imageToolsBlacklist,
-            generatedImageWatermarkRemoval: generalData.generatedImageWatermarkRemoval,
-            accountIndices: generalData.accountIndices,
-            sidebarBehavior: generalData.sidebarBehavior,
-            sidePanelScope: generalData.sidePanelScope,
-            contextMode: generalData.contextMode,
-            contextRecentTurns: generalData.contextRecentTurns,
-        };
-    }
-
-    handleReset() {
-        this.fire('onReset');
+        if (!connectionData) return null;
+        return { shortcuts: shortcutsData, connection: connectionData, ...this.general.getData() };
     }
 
     open() {
-        if (this.elements.modal) {
-            const modal = this.elements.modal;
-            if (!modal.classList.contains('visible')) {
-                this.returnFocus = document.activeElement;
-                this.background = [...modal.parentElement.children].filter(
-                    (element) =>
-                        element !== modal && !element.inert && element instanceof HTMLElement
-                );
-                for (const element of this.background) element.inert = true;
-            }
-            modal.classList.add('visible');
-
-            const firstTab = document.querySelector('.settings-tab[data-tab="connection"]');
-            if (firstTab) firstTab.click();
-
-            if (!this._escapeKeyHandler) {
-                this._escapeKeyHandler = (keyEvent) => {
-                    if (
-                        keyEvent.key === 'Escape' &&
-                        this.elements.modal &&
-                        this.elements.modal.classList.contains('visible')
-                    ) {
-                        this.close();
-                    }
-                };
-                document.addEventListener('keydown', this._escapeKeyHandler);
-            }
-
-            this.fire('onOpen');
-            firstTab?.focus({ preventScroll: true });
+        const { modal } = this.elements;
+        if (!modal) return;
+        if (!modal.classList.contains('visible')) {
+            this.returnFocus = document.activeElement;
+            this.background = [...modal.parentElement.children].filter(
+                (element) => element !== modal && !element.inert && element instanceof HTMLElement
+            );
+            for (const element of this.background) element.inert = true;
         }
+        modal.classList.add('visible');
+
+        const firstTab = document.querySelector('.settings-tab[data-tab="connection"]');
+        if (firstTab) firstTab.click();
+
+        if (!this._escapeKeyHandler) {
+            this._escapeKeyHandler = (keyEvent) => {
+                if (
+                    keyEvent.key === 'Escape' &&
+                    !isImeEvent(keyEvent) &&
+                    !keyEvent.defaultPrevented &&
+                    this.elements.modal &&
+                    this.elements.modal.classList.contains('visible')
+                ) {
+                    this.close();
+                }
+            };
+            document.addEventListener('keydown', this._escapeKeyHandler);
+        }
+
+        this.callbacks.onOpen?.();
+        firstTab?.focus({ preventScroll: true });
     }
 
     close() {
+        this.connection.modelEditor.cancelRequest();
+        this.connection.setMcpTestStatus('');
         if (this.elements.modal) {
             this.elements.modal.classList.remove('visible');
         }
@@ -239,10 +226,14 @@ export class SettingsView {
             this._escapeKeyHandler = null;
         }
 
-        if (this._saveFeedbackTimer) this.clearSaveFeedback();
+        if (this.activeSave) {
+            this.activeSave = null;
+            this.setSaving(false);
+        }
+        this.clearSaveFeedback();
         for (const element of this.background || []) element.inert = false;
         this.background = null;
-        this.fire('onClose');
+        this.callbacks.onClose?.();
         this.returnFocus?.focus({ preventScroll: true });
         this.returnFocus = null;
     }
@@ -318,9 +309,5 @@ export class SettingsView {
 
     setAppVersion(version) {
         this.about.setCurrentVersion(version);
-    }
-
-    fire(event, data) {
-        if (this.callbacks[event]) this.callbacks[event](data);
     }
 }

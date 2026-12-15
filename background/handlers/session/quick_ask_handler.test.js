@@ -37,7 +37,7 @@ describe('QuickAskHandler', () => {
 
         await handler.handleQuickAsk({ text: 'hello', model: 'gemini-test' }, { tab: { id: 42 } });
 
-        expect(sessionManager.resetContext).toHaveBeenCalled();
+        expect(sessionManager.resetContext).not.toHaveBeenCalled();
         expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(42, {
             action: 'GEMINI_STREAM_UPDATE',
             text: 'partial text',
@@ -88,6 +88,28 @@ describe('QuickAskHandler', () => {
         });
     });
 
+    it('does not recreate a deleted conversation when a follow-up finishes', async () => {
+        appendTurnToHistory.mockResolvedValueOnce(null);
+        const sessionManager = {
+            ensureInitialized: vi.fn(),
+            handleSendPrompt: vi.fn(async () => ({ status: 'success', text: 'answer' })),
+        };
+        const handler = new QuickAskHandler(sessionManager, {});
+        await handler.handleQuickAsk(
+            { text: 'follow up', sessionId: 'deleted' },
+            { tab: { id: 42 } }
+        );
+        expect(appendTurnToHistory).toHaveBeenCalledOnce();
+        expect(saveToHistory).not.toHaveBeenCalled();
+        expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+            42,
+            expect.objectContaining({
+                sessionId: null,
+                result: { status: 'success', text: 'answer' },
+            })
+        );
+    });
+
     it('appends continuing quick ask turns to the existing session instead of creating a new one', async () => {
         appendTurnToHistory.mockResolvedValue({ id: 'existing-session' });
         const sessionManager = {
@@ -107,7 +129,7 @@ describe('QuickAskHandler', () => {
         );
 
         expect(sessionManager.resetContext).not.toHaveBeenCalled();
-        expect(sessionManager.ensureInitialized).toHaveBeenCalled();
+        expect(sessionManager.ensureInitialized).not.toHaveBeenCalled();
         expect(saveToHistory).not.toHaveBeenCalled();
         expect(appendTurnToHistory).toHaveBeenCalledWith(
             'existing-session',
@@ -156,14 +178,16 @@ describe('QuickAskHandler', () => {
                 systemInstruction: expect.stringContaining('reference only'),
             }),
             expect.any(Function),
-            expect.anything()
+            expect.anything(),
+            expect.any(Function)
         );
         expect(sessionManager.handleSendPrompt).toHaveBeenCalledWith(
             expect.objectContaining({
                 systemInstruction: expect.stringContaining('Page headline\nPage body'),
             }),
             expect.any(Function),
-            expect.anything()
+            expect.anything(),
+            expect.any(Function)
         );
     });
 
@@ -308,6 +332,7 @@ describe('QuickAskHandler', () => {
             { tab: { id: 7 } }
         );
 
+        expect(sessionManager.resetContext).not.toHaveBeenCalled();
         expect(sessionManager.handleSendPrompt).toHaveBeenCalledWith(
             expect.objectContaining({
                 text: 'Describe this image',
@@ -323,7 +348,8 @@ describe('QuickAskHandler', () => {
                 ],
             }),
             expect.any(Function),
-            expect.anything()
+            expect.anything(),
+            expect.any(Function)
         );
     });
 
@@ -407,7 +433,7 @@ describe('QuickAskHandler', () => {
         );
 
         expect(sessionManager.resetContext).not.toHaveBeenCalled();
-        expect(sessionManager.ensureInitialized).toHaveBeenCalled();
+        expect(sessionManager.ensureInitialized).not.toHaveBeenCalled();
         expect(sessionManager.handleSendPrompt).toHaveBeenCalledWith(
             expect.objectContaining({
                 text: 'What changed?',
@@ -421,7 +447,8 @@ describe('QuickAskHandler', () => {
                 ],
             }),
             expect.any(Function),
-            expect.anything()
+            expect.anything(),
+            expect.any(Function)
         );
         expect(saveToHistory).not.toHaveBeenCalled();
         expect(appendTurnToHistory).toHaveBeenCalledWith(
@@ -479,5 +506,56 @@ describe('QuickAskHandler', () => {
             result: expectedResult,
             sessionId: 'saved-ocr-session',
         });
+    });
+
+    it('keeps the selected Web account and isolates progress from the answer and history', async () => {
+        const sessionManager = {
+            resetContext: vi.fn(),
+            ensureInitialized: vi.fn(),
+            handleSendPrompt: vi.fn(async (_request, _onUpdate, _key, progress) => {
+                progress('generating');
+                return { status: 'success', text: 'answer' };
+            }),
+        };
+        const handler = new QuickAskHandler(sessionManager, {});
+        await handler.handleQuickAsk({ text: 'hello', provider: 'web' }, { tab: { id: 22 } });
+        expect(sessionManager.ensureInitialized).not.toHaveBeenCalled();
+        expect(sessionManager.resetContext).not.toHaveBeenCalled();
+        expect(chrome.tabs.sendMessage).toHaveBeenNthCalledWith(1, 22, {
+            action: 'GEMINI_WEB_PROGRESS',
+            source: 'toolbar',
+            stage: 'generating',
+        });
+        expect(saveToHistory).toHaveBeenCalledExactlyOnceWith(
+            'hello',
+            { status: 'success', text: 'answer' },
+            null
+        );
+        sessionManager.handleSendPrompt.mock.calls[0][3]('reading');
+        expect(chrome.tabs.sendMessage).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not send toolbar progress to a YouTube summary or a cancelled request', async () => {
+        const pending = Promise.withResolvers();
+        const session = {
+            ensureInitialized: vi.fn(),
+            cancelCurrentRequest: vi.fn(),
+            handleSendPrompt: vi.fn(() => pending.promise),
+        };
+        const handler = new QuickAskHandler(session, {});
+        const sender = { tab: { id: 22 } };
+        const requests = ['toolbar', 'youtube-summary'].map((source) =>
+            handler.handleQuickAsk({ source, text: 'test', provider: 'web' }, sender)
+        );
+        await vi.waitFor(() => expect(session.handleSendPrompt).toHaveBeenCalledTimes(2));
+        handler.cancelToolbar(22);
+        for (const [, , , progress] of session.handleSendPrompt.mock.calls) progress('loading');
+        expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
+        pending.resolve({ status: 'cancelled' });
+        await Promise.all(requests);
+        expect(chrome.tabs.sendMessage).toHaveBeenCalledExactlyOnceWith(
+            22,
+            expect.objectContaining({ action: 'GEMINI_STREAM_DONE', source: 'youtube-summary' })
+        );
     });
 });

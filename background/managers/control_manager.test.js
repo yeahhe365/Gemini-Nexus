@@ -227,6 +227,30 @@ describe('BrowserControlManager native tab group indicator', () => {
         });
     });
 
+    it('starts on the bound page even when another window has focus, then keeps manual switches', async () => {
+        chrome.tabs.get.mockImplementation(async (id) => ({
+            id,
+            windowId: 3,
+            url: 'https://page.test',
+        }));
+        const manager = new BrowserControlManager();
+        manager.setOwnerSidePanelTabId(21);
+        expect(await manager.enableControl()).toBe(true);
+        expect(manager.connection.currentTabId).toBe(21);
+        expect(manager.isOwnedByAnotherPanel(42)).toBe(true);
+        expect(manager.isOwnedByAnotherPanel(undefined)).toBe(true);
+        manager.setTargetTab(23);
+        expect(await manager.enableControl()).toBe(true);
+        expect(manager.connection.currentTabId).toBe(23);
+        expect(manager.isOwnedByAnotherPanel(21)).toBe(false);
+        await manager.disableControl();
+        expect(manager.isOwnedByAnotherPanel(42)).toBe(false);
+        manager.setOwnerSidePanelTabId(90);
+        expect(await manager.enableControl({ targetTabId: 24 })).toBe(true);
+        expect(manager.connection.currentTabId).toBe(24);
+        expect(manager.ownerSidePanelTabId).toBe(90);
+    });
+
     it('keeps normal browser control on the active webpage without creating a default tab', async () => {
         chrome.tabs.group = vi.fn(() => Promise.resolve(9));
         const manager = new BrowserControlManager();
@@ -377,6 +401,10 @@ describe('BrowserControlManager native tab group indicator', () => {
 
     it('does not force background popup tabs into the existing native tab group', async () => {
         chrome.tabs.group = vi.fn(() => Promise.resolve(9));
+        chrome.tabs.ungroup = vi.fn(async () => {});
+        chrome.tabs.query.mockImplementation(async ({ groupId, windowId }) =>
+            groupId === 9 && (!windowId || windowId === 1) ? [{ id: 42 }] : []
+        );
         chrome.tabs.get = vi.fn((tabId) =>
             Promise.resolve({
                 id: tabId,
@@ -407,6 +435,7 @@ describe('BrowserControlManager native tab group indicator', () => {
         expect(manager.getControlledGroupId()).toBe(null);
         expect(manager.getControlledWindowId()).toBe(55);
         expect(chrome.tabs.group).not.toHaveBeenCalled();
+        expect(chrome.tabs.ungroup).toHaveBeenCalledExactlyOnceWith(42);
     });
 
     it('reattaches before taking a snapshot when the locked tab changed', async () => {
@@ -565,6 +594,18 @@ describe('BrowserControlManager target and task lifetime', () => {
             expect(manager.isControlEpochCurrent(epoch)).toBe(true);
         }
         expect(chrome.tabs.ungroup).not.toHaveBeenCalled();
+    });
+
+    it('releases the switched target when its owning tab closes without a pagehide message', async () => {
+        manager.setOwnerSidePanelTabId(42);
+        manager.setTargetTab(77);
+        expect(await manager.ensureConnection()).toBe(true);
+        const epoch = manager.getControlEpoch();
+        chrome.tabs.onRemoved.addListener.mock.calls[0][0](42);
+        expect(manager.isControlEpochCurrent(epoch)).toBe(false);
+        expect(manager.getTargetTabId()).toBeNull();
+        expect(manager.ownerSidePanelTabId).toBeNull();
+        await vi.waitFor(() => expect(manager.connection.attached).toBe(false));
     });
 
     it('preserves the task when the tool closes its own tab and picks the successor', async () => {
@@ -727,6 +768,64 @@ describe('BrowserControlManager target and task lifetime', () => {
             images: ['png'],
         });
         expect(manager.getTargetTabId()).toBe(77);
+    });
+
+    it.each([42, 77])(
+        'drops a restored job if tab %i closed while the worker was asleep',
+        async (closedId) => {
+            chrome.tabs.get.mockImplementation(async (id) => {
+                if (id === closedId) throw new Error('Tab closed');
+                return { id };
+            });
+            chrome.storage = {
+                session: {
+                    get: (_, read) =>
+                        read({
+                            geminiControlState: {
+                                lockedTabId: 42,
+                                ownerSidePanelTabId: 77,
+                                controlGroupId: 9,
+                            },
+                        }),
+                    set: vi.fn(async () => {}),
+                },
+            };
+            const restored = new BrowserControlManager();
+            await vi.waitFor(() => expect(restored.getTargetTabId()).toBeNull());
+            expect(restored.ownerSidePanelTabId).toBeNull();
+            expect(restored.getControlledGroupId()).toBeNull();
+            expect(chrome.storage.session.set).toHaveBeenCalledWith({
+                geminiControlState: expect.objectContaining({
+                    lockedTabId: null,
+                    ownerSidePanelTabId: null,
+                }),
+            });
+        }
+    );
+
+    it('keeps a new job if a restored tab lookup fails after restarting', async () => {
+        let failed;
+        chrome.tabs.get.mockImplementationOnce(
+            () =>
+                new Promise((_, reject) => {
+                    failed = reject;
+                })
+        );
+        chrome.storage = {
+            session: {
+                get: (_, read) =>
+                    read({ geminiControlState: { lockedTabId: 42, ownerSidePanelTabId: 42 } }),
+                set: vi.fn(async () => {}),
+            },
+        };
+        const restored = new BrowserControlManager();
+        await restored.disableControl();
+        restored.setOwnerSidePanelTabId(42);
+        expect(await restored.enableControl()).toBe(true);
+        failed(new Error('Stale lookup'));
+        await Promise.resolve();
+        expect(restored.getTargetTabId()).toBe(42);
+        expect(restored.ownerSidePanelTabId).toBe(42);
     });
 
     it('ignores delayed startup storage after a newer stop and persists an empty lock', async () => {

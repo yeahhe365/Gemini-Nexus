@@ -14,7 +14,13 @@ function isGeminiPageSender(sender) {
 }
 
 function isExtensionPageSender(sender) {
-    return !sender?.tab;
+    // A standalone panel is an extension page in a tab. It has no content
+    // script to receive a tabs.sendMessage reply.
+    return (
+        !sender?.tab ||
+        (Boolean(sender.url) &&
+            sender.url.split(/[?#]/, 1)[0] === chrome.runtime.getURL('sidepanel/index.html'))
+    );
 }
 
 export function handleFetchImage(context, request, sender, sendResponse) {

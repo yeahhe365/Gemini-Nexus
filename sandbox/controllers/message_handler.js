@@ -20,17 +20,27 @@ import {
     handleToolOutputMessage as handleToolOutputMessageRequest,
 } from './message_tool_messages.js';
 
+const webProgressLabels = {
+    loading: () => t('webLoading'),
+    preparing: () => t('webPreparing'),
+    sending: () => t('webSending'),
+    generating: () => t('webGenerating'),
+    reading: () => t('webReading'),
+    recovering: () => t('webRecovering'),
+};
+
 export class MessageHandler {
     constructor(sessionManager, uiController, imageManager, appController) {
         this.sessionManager = sessionManager;
         this.ui = uiController;
         this.imageManager = imageManager;
-        this.app = appController; // Reference back to app for state like captureMode
+        this.app = appController;
         this.streamingBubble = null;
         // Session id that owns streamingBubble, so late replies for an old run
         // cannot tear down a newer generation's bubble.
         this.streamingBubbleSessionId = null;
         this.contextCompressionNotice = null;
+        this.webProgress = null;
         this.streamState = new MessageStreamState();
         this.replyRenderState = new MessageReplyRenderState();
     }
@@ -38,16 +48,19 @@ export class MessageHandler {
     async handle(request) {
         switch (request.action) {
             case 'MCP_TEST_RESULT':
-                this.handleMcpTestResult(request);
+                this.forwardSettingsResult('updateMcpTestResult', request);
                 return;
             case 'MCP_TOOLS_RESULT':
-                this.handleMcpToolsResult(request);
+                this.forwardSettingsResult('updateMcpToolsResult', request);
                 return;
             case 'PROVIDER_MODELS_RESULT':
-                this.handleProviderModelsResult(request);
+                this.forwardSettingsResult('updateProviderModelsResult', request);
                 return;
             case 'GEMINI_STREAM_UPDATE':
                 this.handleStreamUpdate(request);
+                return;
+            case 'GEMINI_WEB_PROGRESS':
+                this.handleWebProgress(request);
                 return;
             case 'GEMINI_CONTEXT_STATUS':
                 this.handleContextStatus(request);
@@ -84,39 +97,35 @@ export class MessageHandler {
         }
     }
 
-    handleMcpTestResult(request) {
-        if (typeof this.ui?.settings?.updateMcpTestResult === 'function') {
-            this.ui.settings.updateMcpTestResult(request);
-        }
-    }
-
-    handleMcpToolsResult(request) {
-        if (typeof this.ui?.settings?.updateMcpToolsResult === 'function') {
-            this.ui.settings.updateMcpToolsResult(request);
-        }
-    }
-
-    handleProviderModelsResult(request) {
-        if (typeof this.ui?.settings?.updateProviderModelsResult === 'function') {
-            this.ui.settings.updateProviderModelsResult(request);
-        }
+    forwardSettingsResult(method, request) {
+        const settings = this.ui?.settings;
+        if (typeof settings?.[method] === 'function') settings[method](request);
     }
 
     handleScreenCaptureError(request) {
+        const draft = this.app.sessionFlow.findRequestDraft(request.requestId)?.attachments;
+        if (!draft || draft.capture?.requestId !== request.requestId) return;
+        delete draft.capture;
+        if (draft !== this.imageManager.draft) return;
+        if (request.cancelled) return this.ui.updateStatus('');
         this.ui.updateStatus(request.error || t('screenCaptureFailed'));
         setTimeout(() => this.ui.updateStatus(''), 3000);
     }
 
     isCurrentSessionMessage(request) {
-        const currentSessionId = this.sessionManager.currentSessionId || null;
-        const messageSessionId = request.sessionId || null;
-        return currentSessionId !== null && messageSessionId === currentSessionId;
+        const sessionId = this.getRequestSessionId(request);
+        return sessionId !== null && sessionId === this.sessionManager.currentSessionId;
+    }
+
+    matchesRequest(request) {
+        const requestId = this.app.prompt?.requestId;
+        return !requestId || requestId === request.requestId;
     }
 
     isGeneratingSessionMessage(request) {
-        const generatingSessionId = this.app.generatingSessionId || null;
-        const messageSessionId = request.sessionId || null;
-        return generatingSessionId !== null && messageSessionId === generatingSessionId;
+        if (!this.matchesRequest(request)) return false;
+        const sessionId = this.getRequestSessionId(request);
+        return sessionId !== null && sessionId === this.app.generatingSessionId;
     }
 
     hasPersistedAiReply(session, request) {
@@ -136,18 +145,31 @@ export class MessageHandler {
     }
 
     clearStreamState(sessionId = null) {
+        if (!sessionId || this.webProgress?.sessionId === sessionId) this.webProgress = null;
         this.streamState.clear(sessionId);
+    }
+
+    // Progress belongs to the composer only. Never store it as a reply or a tool call.
+    handleWebProgress(request) {
+        if (
+            request.source !== 'sidepanel' ||
+            !Object.hasOwn(webProgressLabels, request.stage) ||
+            !this.app.isGenerating ||
+            !this.isGeneratingSessionMessage(request)
+        )
+            return;
+        this.app.prompt.markGenerationActivity();
+        this.webProgress = {
+            requestId: request.requestId,
+            sessionId: request.sessionId,
+            stage: request.stage,
+        };
+        if (this.isCurrentSessionMessage(request))
+            this.ui.updateStatus(webProgressLabels[this.webProgress.stage]());
     }
 
     handleStreamUpdate(request) {
         if (!this.isGeneratingSessionMessage(request)) return;
-        // Check cancellation before caching to avoid polluting streamState with stale data.
-        // Scoped to the update's session so a new run started right after a
-        // cancel does not lose its early tokens to the previous run's window.
-        if (this.app.prompt.isCancellationRecent(this.getRequestSessionId(request))) {
-            this.clearStreamState(this.getRequestSessionId(request));
-            return;
-        }
         this.app.prompt?.markGenerationActivity?.();
         const state = this.streamState.cache(request);
         const displayText = state?.text || '';
@@ -160,14 +182,17 @@ export class MessageHandler {
 
         this.streamingBubble.update(displayText, request.thoughts, { isStreaming: true });
 
-        if (!this.app.isGenerating) {
-            // Use the prompt controller's canonical state setter so the watchdog is armed
-            if (typeof this.app.prompt?.setGeneratingState === 'function') {
-                this.app.prompt.setGeneratingState(true, this.getRequestSessionId(request));
-            } else {
-                this.app.isGenerating = true;
-                this.ui.setLoading(true);
-            }
+        if (this.app.isGenerating) return;
+        // Restoring the generating state also arms the prompt's idle watchdog.
+        if (typeof this.app.prompt?.setGeneratingState === 'function') {
+            this.app.prompt.setGeneratingState(
+                true,
+                this.getRequestSessionId(request),
+                request.requestId
+            );
+        } else {
+            this.app.isGenerating = true;
+            this.ui.setLoading(true);
         }
     }
 
@@ -192,45 +217,37 @@ export class MessageHandler {
 
         if (!this.contextCompressionNotice) return;
 
-        if (request.state === 'compressed') {
-            this.contextCompressionNotice.update(t('contextCompressed'));
-            this.contextCompressionNotice = null;
-            if (state) state.contextState = null;
-            return;
-        }
+        if (request.state !== 'compressed' && request.state !== 'compression_failed') return;
+        const label =
+            request.state === 'compressed'
+                ? t('contextCompressed')
+                : t('contextCompressionFallback');
+        this.contextCompressionNotice.update(label);
+        this.contextCompressionNotice = null;
+        if (state) state.contextState = null;
+    }
 
-        if (request.state === 'compression_failed') {
-            this.contextCompressionNotice.update(t('contextCompressionFallback'));
-            this.contextCompressionNotice = null;
-            if (state) state.contextState = null;
-        }
+    ownsReply(request) {
+        if (this.isGeneratingSessionMessage(request)) return true;
+        // A restarted worker can leave a loading composer without its generating session id.
+        // Recover only for the visible conversation when no other session owns the run.
+        return (
+            this.app.isGenerating === true &&
+            !this.app.generatingSessionId &&
+            this.isCurrentSessionMessage(request)
+        );
     }
 
     handleGeminiReply(request) {
-        const matchesGenerating = this.isGeneratingSessionMessage(request);
-        // If the UI is still "generating" but generatingSessionId was lost
-        // (SW restart / partial cancel) while the reply is for the open
-        // session, still accept so the send button unsticks. Do NOT steal
-        // replies for a different session while a newer run is in flight.
-        const replySessionId = request?.sessionId || null;
-        const matchesCurrentWhileGenerating =
-            this.app.isGenerating === true &&
-            this.isCurrentSessionMessage(request) &&
-            (!this.app.generatingSessionId || this.app.generatingSessionId === replySessionId);
-
-        if (!matchesGenerating && !matchesCurrentWhileGenerating) {
-            // A late GEMINI_REPLY can arrive after cancel() has already cleared
-            // generatingSessionId. In that case the streaming bubble may still
-            // be visible (clearActiveStream removed its content, but if the
-            // cancel path didn't call resetStream — e.g. a race where the reply
-            // arrived before clearActiveStream ran — the bubble is dangling).
-            // Only remove a ghost bubble that belongs to THIS late reply, and
-            // never while a newer generation is in flight.
+        if (!this.matchesRequest(request)) return;
+        const sessionId = this.getRequestSessionId(request);
+        if (!this.ownsReply(request)) {
+            // A cancelled reply may still own a dangling bubble. Never remove a newer run's bubble.
             if (
-                replySessionId &&
+                !this.app.isGenerating &&
+                sessionId &&
                 this.streamingBubble &&
-                this.streamingBubbleSessionId === replySessionId &&
-                !this.app.isGenerating
+                this.streamingBubbleSessionId === sessionId
             ) {
                 this.resetStream({ remove: true });
             }
@@ -238,15 +255,13 @@ export class MessageHandler {
         }
 
         this.app.prompt.forceClearGenerating();
-        this.clearStreamState(this.getRequestSessionId(request));
-
+        this.clearStreamState(sessionId);
         if (!this.isCurrentSessionMessage(request)) {
             this.resetStream();
             return;
         }
 
-        const session = this.sessionManager.getCurrentSession();
-        renderGeminiReply(this, session, request);
+        renderGeminiReply(this, this.sessionManager.getCurrentSession(), request);
     }
 
     handleToolOutputMessage(request) {
@@ -312,10 +327,7 @@ export class MessageHandler {
     }
 
     handleImageResult(request) {
-        handleImageFetchResult(request, {
-            ui: this.ui,
-            imageManager: this.imageManager,
-        });
+        handleImageFetchResult(request, this);
     }
 
     async handleGeneratedImageResult(request) {
@@ -333,15 +345,18 @@ export class MessageHandler {
     }
 
     handleSelectionResult(request) {
-        handleSelectionTextResult(request, { ui: this.ui });
+        handleSelectionTextResult(request, this);
     }
 
     // Called by AppController on cancel/switch
     resetStream(options = {}) {
+        if (this.webProgress && this.isCurrentSessionMessage(this.webProgress))
+            this.ui.updateStatus('');
         resetStreamHelper(this, options);
     }
 
     clearActiveStream() {
+        this.webProgress = null;
         clearActiveStreamHelper(this);
     }
 
@@ -349,5 +364,12 @@ export class MessageHandler {
         restoreStreamForSessionHelper(this, sessionId, (session, state) =>
             this.hasPersistedAiReply(session, state)
         );
+        if (
+            this.webProgress &&
+            this.webProgress.sessionId === sessionId &&
+            this.isGeneratingSessionMessage(this.webProgress)
+        ) {
+            this.ui.updateStatus(webProgressLabels[this.webProgress.stage]());
+        }
     }
 }

@@ -54,6 +54,28 @@ describe('MCP tools view', () => {
         expect(groups[2].tools.map((tool) => tool.name)).toEqual(['search']);
     });
 
+    it('names the group checkbox and keeps keyboard focus on each selection after rerender', () => {
+        const listElement = document.createElement('div');
+        document.body.replaceChildren(listElement);
+        const options = {
+            server: { url: 'https://example.test', toolMode: 'selected', enabledTools: [] },
+            tools: [{ name: 'files.read' }, { name: 'files.write' }],
+            summaryElement: document.createElement('div'),
+            listElement,
+            uiState: { openGroups: new Set(['files']) },
+            onToolsChange: () => renderMcpToolsUI(options),
+        };
+        renderMcpToolsUI(options);
+        expect(listElement.querySelector('summary input').getAttribute('aria-label')).toBe('files');
+        for (const selector of ['summary input', '.mcp-tool-row:last-child input']) {
+            const checkbox = listElement.querySelector(selector);
+            checkbox.focus();
+            checkbox.click();
+            expect(document.activeElement).toBe(listElement.querySelector(selector));
+        }
+        expect(options.server.enabledTools).toEqual(['files.read']);
+    });
+
     it('renders selected tool checkboxes and updates enabled tools', () => {
         setLanguagePreference('zh');
 

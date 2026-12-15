@@ -1,71 +1,62 @@
 import {
+    HISTORY_STORAGE_KEYS,
     buildHistoryImportStorageUpdate,
     buildSettingsImportStorageUpdate,
 } from '../../shared/data_management/index.js';
+import { withHistoryWriteLock } from '../../shared/data_management/history_lock.js';
 import { getRuntimeLastError } from '../../shared/logging/runtime_error.js';
 
-function postDataImportResult(frame, kind, ok, error = null) {
-    frame.postMessage({
-        action: 'DATA_IMPORT_RESULT',
-        payload: {
-            kind,
-            ok,
-            error: error?.message || null,
-        },
+export function getLocalStorageData(keys) {
+    return new Promise((resolve, reject) => {
+        chrome.storage.local.get(keys, (result) => {
+            const error = getRuntimeLastError();
+            if (error) reject(error);
+            else resolve(result || {});
+        });
     });
 }
 
-function writeImportedStorage(frame, kind, storageUpdate) {
-    let settled = false;
-    const complete = () => {
-        if (settled) return;
-        settled = true;
-        const writeError = getRuntimeLastError();
-        postDataImportResult(frame, kind, !writeError, writeError);
-    };
-    const fail = (error) => {
-        if (settled) return;
-        settled = true;
-        postDataImportResult(frame, kind, false, error);
-    };
+export function writeLocalStorageData(update) {
+    return new Promise((resolve, reject) => {
+        // Function.length on Chrome bindings does not indicate callback support.
+        const write = chrome.storage.local.set(update, () => {
+            const error = getRuntimeLastError();
+            if (error) reject(error);
+            else resolve();
+        });
+        write?.then(resolve, reject);
+    });
+}
 
+export function writeHistoryImport(payload) {
+    return withHistoryWriteLock(async () => {
+        const data = await getLocalStorageData([
+            ...HISTORY_STORAGE_KEYS,
+            'geminiDeletedSessionIds',
+        ]);
+        await writeLocalStorageData(buildHistoryImportStorageUpdate(payload, data));
+    });
+}
+
+export function writeSettingsImport(payload) {
+    return writeLocalStorageData(buildSettingsImportStorageUpdate(payload));
+}
+
+async function importData(frame, kind, write, payload) {
+    let result;
     try {
-        const writeResult = chrome.storage.local.set(storageUpdate, complete);
-        if (writeResult && typeof writeResult.then === 'function') {
-            writeResult.then(complete).catch(fail);
-        } else if (chrome.storage.local.set.length < 2) {
-            queueMicrotask(complete);
-        }
+        await write(payload);
+        result = { kind, ok: true, error: null };
     } catch (error) {
-        fail(error);
+        result = { kind, ok: false, error: error?.message || null };
     }
+    frame.postMessage({ action: 'DATA_IMPORT_RESULT', payload: result });
 }
 
 export function importHistoryData(frame, payload) {
-    chrome.storage.local.get(
-        ['geminiSessions', 'geminiGroups', 'geminiDeletedSessionIds'],
-        (result) => {
-            const readError = getRuntimeLastError();
-            if (readError) {
-                postDataImportResult(frame, 'history', false, readError);
-                return;
-            }
-
-            try {
-                const storageUpdate = buildHistoryImportStorageUpdate(payload, result || {});
-                writeImportedStorage(frame, 'history', storageUpdate);
-            } catch (error) {
-                postDataImportResult(frame, 'history', false, error);
-            }
-        }
-    );
+    return importData(frame, 'history', writeHistoryImport, payload);
 }
 
 export function importSettingsData(frame, payload) {
-    try {
-        const storageUpdate = buildSettingsImportStorageUpdate(payload);
-        writeImportedStorage(frame, 'settings', storageUpdate);
-    } catch (error) {
-        postDataImportResult(frame, 'settings', false, error);
-    }
+    return importData(frame, 'settings', writeSettingsImport, payload);
 }

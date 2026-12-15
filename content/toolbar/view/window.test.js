@@ -21,6 +21,10 @@ function createElements() {
         translationTargetOptions: document.createElement('div'),
         buttons: {
             copy: document.createElement('button'),
+            replace: document.createElement('button'),
+            insert: document.createElement('button'),
+            retry: document.createElement('button'),
+            continue: document.createElement('button'),
         },
     };
 }
@@ -43,6 +47,21 @@ describe('WindowView', () => {
         vi.restoreAllMocks();
         delete globalThis.chrome;
         window.GeminiViewLayout.positionElement.mockClear();
+    });
+
+    it('shows the running extension version on errors even if the folder name differs', () => {
+        const elements = createElements();
+        const view = new window.GeminiViewWindow(elements);
+        globalThis.chrome = { runtime: { getManifest: () => ({ version: '1.2.3' }) } };
+        view.showError('Failure');
+        expect(elements.resultText.querySelector('.gemini-error-version').textContent).toBe(
+            'v1.2.3'
+        );
+        globalThis.chrome.runtime.getManifest = () => {
+            throw new Error('Extension context invalidated');
+        };
+        view.showError('Refresh this page');
+        expect(elements.resultText.textContent).toContain('Refresh this page');
     });
 
     it('renders arbitrary error HTML as text', () => {
@@ -69,6 +88,56 @@ describe('WindowView', () => {
         expect(elements.resultText.querySelector('[style]')).toBeNull();
     });
 
+    it('keeps the error title and Gemini link without a duplicate error prefix', () => {
+        const elements = createElements();
+        const view = new window.GeminiViewWindow(elements);
+        view.showError(
+            'Error: 已保留草稿。\n请打开 <a href="https://gemini.google.com/u/2/app">Gemini 新对话</a>。'
+        );
+
+        const body = elements.resultText.querySelector('.gemini-error-text');
+        expect(elements.resultText.querySelector('.gemini-error-title').textContent).toBeTruthy();
+        expect(body.textContent).toBe('已保留草稿。\n请打开 Gemini 新对话。');
+        const link = body.querySelector('a');
+        expect(link.href).toBe('https://gemini.google.com/u/2/app');
+        expect(link.target).toBe('_blank');
+        expect(link.rel).toBe('noopener noreferrer');
+
+        view.showError('Network Error: offline');
+        expect(elements.resultText.querySelector('.gemini-error-text').textContent).toBe(
+            'Network Error: offline'
+        );
+    });
+
+    it('blocks stale result actions after errors until a retry produces a result', () => {
+        const elements = createElements();
+        const view = new window.GeminiViewWindow(elements);
+        const { copy, replace, insert, retry, continue: chat } = elements.buttons;
+        const onResultAction = vi.fn();
+        const actions = [copy, replace, insert];
+        for (const button of actions) button.onclick = onResultAction;
+        replace.classList.add('hidden');
+        view.showResult('<p>Old reply</p>');
+        view.showLoading('Translating');
+        view.showError('Error: Draft restored');
+        view.updateStreamingState(false);
+        expect(elements.footerActions.classList.contains('hidden')).toBe(false);
+        expect(retry.disabled).toBe(false);
+        expect(chat.disabled).toBe(false);
+        for (const button of actions) button.click();
+        expect(onResultAction).not.toHaveBeenCalled();
+
+        view.showLoading('Retrying');
+        view.updateStreamingState(false);
+        expect(actions.every((button) => button.disabled)).toBe(true);
+        view.showLoading('Retrying');
+        view.showResult('<p>New reply</p>');
+        expect(actions.every((button) => !button.disabled)).toBe(true);
+        expect(replace.classList.contains('hidden')).toBe(true);
+        copy.click();
+        expect(onResultAction).toHaveBeenCalledOnce();
+    });
+
     it('renders loading messages as text', () => {
         const elements = createElements();
         elements.askWindow.classList.add('visible');
@@ -80,6 +149,30 @@ describe('WindowView', () => {
         expect(elements.resultText.textContent).toContain('<img src=x onerror="alert(1)">Loading');
         expect(elements.resultText.querySelector('.gemini-loading-message')).not.toBeNull();
         expect(elements.resultText.querySelector('[style]')).toBeNull();
+    });
+
+    it('clears the loading message when stopped before the first token', () => {
+        const elements = createElements();
+        const view = new window.GeminiViewWindow(elements);
+        view.showResult('<p>Old reply</p>');
+        view.showLoading('正在翻译');
+        view.updateStreamingState(false);
+
+        expect(elements.resultText.childNodes).toHaveLength(0);
+        expect(elements.footerStop.classList.contains('hidden')).toBe(true);
+        expect(elements.footerActions.classList.contains('hidden')).toBe(false);
+        expect(elements.buttons.copy.disabled).toBe(true);
+    });
+
+    it('keeps the partial response when stopped after streaming starts', () => {
+        const elements = createElements();
+        const view = new window.GeminiViewWindow(elements);
+        view.showLoading('正在翻译');
+        view.showResult('<p>Partial reply</p>', null, true);
+        view.updateStreamingState(false);
+
+        expect(elements.resultText.innerHTML).toBe('<p>Partial reply</p>');
+        expect(elements.buttons.copy.disabled).toBe(false);
     });
 
     it('allows only Gemini login links in rich error text', () => {
@@ -96,6 +189,44 @@ describe('WindowView', () => {
         expect(links[0].href).toBe('https://gemini.google.com/u/1/');
         expect(links[0].getAttribute('onclick')).toBeNull();
         expect(elements.resultText.textContent).toContain('evil');
+    });
+
+    it('does not reopen a closed window or clear a newer input after a delayed size read', async () => {
+        const delayed = Promise.withResolvers();
+        const get = vi.fn().mockReturnValueOnce(delayed.promise).mockResolvedValue({});
+        globalThis.chrome = { storage: { local: { get } } };
+        const elements = createElements();
+        const view = new window.GeminiViewWindow(elements);
+        const first = view.show({}, 'old', 'old title');
+        view.hide();
+        await view.show({}, 'current', 'current title');
+        view.setInputValue('draft');
+        delayed.resolve({});
+        await first;
+        expect(elements.askInput.value).toBe('draft');
+        expect(elements.windowTitle.textContent).toBe('current title');
+        const cancelled = view.show({}, 'hidden', 'hidden');
+        view.hide();
+        await cancelled;
+        expect(view.isVisible()).toBe(false);
+    });
+
+    it('marks the opening interval until the latest show resolves or is dismissed', async () => {
+        const delayed = Promise.withResolvers();
+        globalThis.chrome = {
+            storage: {
+                local: { get: vi.fn().mockReturnValueOnce(delayed.promise).mockResolvedValue({}) },
+            },
+        };
+        const view = new window.GeminiViewWindow(createElements());
+        const first = view.show({}, 'old', 'Old');
+        expect(view.isOpening).toBe(true);
+        view.hide();
+        expect(view.isOpening).toBe(false);
+        await view.show({}, 'new', 'New');
+        expect(view.isOpening).toBe(false);
+        delayed.resolve({});
+        expect(await first).toBe(false);
     });
 
     it('restores the previously saved ask window size when showing', async () => {

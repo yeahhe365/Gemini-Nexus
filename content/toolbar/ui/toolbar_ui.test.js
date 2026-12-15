@@ -57,13 +57,6 @@ describe('ToolbarUI renderer bridge lifecycle', () => {
             }
         };
 
-        window.GeminiUIRenderer = class {
-            constructor(view, bridge) {
-                this.view = view;
-                this.bridge = bridge;
-            }
-        };
-
         window.GeminiToolbarUIActions = class {
             constructor() {}
         };
@@ -112,6 +105,7 @@ describe('ToolbarUI renderer bridge lifecycle', () => {
         await import('../../../shared/models/web_model_catalog.js');
         await import('../../../shared/models/web_thinking_global.js');
         await import('../model_options.js');
+        await import('./renderer.js');
         await import('./toolbar_ui.js');
     });
 
@@ -158,6 +152,107 @@ describe('ToolbarUI renderer bridge lifecycle', () => {
         expect(bridgeInstances[1].destroyed).toBe(false);
         expect(ui.bridge).toBe(bridgeInstances[1]);
         expect(ui.renderer.bridge).toBe(bridgeInstances[1]);
+    });
+
+    it('tears down the preview belonging to the previous window when changing language', () => {
+        const ui = new window.GeminiToolbarUI();
+        ui.build();
+        const destroy = vi.fn();
+        ui.view.windowView = { imagePreview: { destroy } };
+        ui.rebuildForLanguageChange();
+        expect(destroy).toHaveBeenCalledOnce();
+    });
+
+    it('ends both active drags when hiding and preserves the image setting across a language rebuild', () => {
+        const ui = new window.GeminiToolbarUI();
+        ui.build();
+        ui.setGeneratedImageWatermarkRemovalEnabled(false);
+        ui.toolbarDragController.cancelDrag = vi.fn();
+        ui.dragController.cancelDrag = vi.fn();
+        ui.view.hideToolbar = vi.fn();
+        ui.view.hideAskWindow = vi.fn();
+        ui.view.hideImageButton = vi.fn();
+        ui.grammarManager.reset = vi.fn();
+        ui.hideAll();
+        expect(ui.toolbarDragController.cancelDrag).toHaveBeenCalledOnce();
+        expect(ui.dragController.cancelDrag).toHaveBeenCalledOnce();
+        ui.rebuildForLanguageChange();
+        expect(ui.renderer.generatedImageWatermarkRemovalEnabled).toBe(false);
+    });
+
+    function buildDelayedRenderer() {
+        const ui = new window.GeminiToolbarUI();
+        ui.build();
+        const pending = Promise.withResolvers();
+        ui.bridge.render = vi.fn().mockReturnValueOnce(pending.promise);
+        ui.view.showResult = vi.fn();
+        ui.view.updateStreamingState = vi.fn();
+        ui.grammarManager.updateResultActions = vi.fn();
+        ui.grammarManager.reset = vi.fn();
+        return { ui, pending };
+    }
+
+    it('keeps the final render when a partial update arrives after stream completion', async () => {
+        const { ui, pending } = buildDelayedRenderer();
+        const partial = ui.showResult('partial', null, true);
+        ui.bridge.render.mockResolvedValueOnce({ html: '<p>complete</p>' });
+        const done = ui.showResult('complete', null, false);
+        // The stream handler clears the spinner without waiting for the final Markdown.
+        ui.stopLoading();
+        await done;
+        pending.resolve({ html: 'partial' });
+        await partial;
+
+        expect(ui.view.showResult).toHaveBeenCalledExactlyOnceWith('<p>complete</p>', null, false);
+        expect(ui.renderer.currentText).toBe('complete');
+        expect(ui.grammarManager.updateResultActions).not.toHaveBeenCalledWith(true);
+    });
+
+    it.each(['showError', 'showLoading', 'hideAskWindow', 'showAskWindow'])(
+        'discards an outstanding render on %s',
+        async (transition) => {
+            const { ui, pending } = buildDelayedRenderer();
+            ui.view[transition] = vi.fn();
+            const reply = ui.showResult('old reply', null, transition === 'showError');
+            ui[transition]();
+            pending.resolve({ html: 'old reply' });
+            await reply;
+
+            expect(ui.view[transition]).toHaveBeenCalledOnce();
+            expect(ui.view.showResult).not.toHaveBeenCalled();
+            expect(ui.grammarManager.updateResultActions).not.toHaveBeenCalled();
+            expect(ui.renderer.currentText).toBe('');
+        }
+    );
+
+    it('keeps only the visible partial text available to copy after stopping', async () => {
+        const { ui, pending } = buildDelayedRenderer();
+        ui.bridge.render
+            .mockReset()
+            .mockResolvedValueOnce({ html: 'visible' })
+            .mockReturnValueOnce(pending.promise);
+        await ui.showResult('visible', null, true);
+        const next = ui.showResult('unseen', null, true);
+        ui.stopLoading();
+        pending.resolve({ html: 'unseen' });
+        await next;
+
+        expect(ui.renderer.currentText).toBe('visible');
+        expect(ui.view.showResult).toHaveBeenCalledExactlyOnceWith('visible', null, true);
+        expect(ui.grammarManager.updateResultActions).toHaveBeenLastCalledWith(false);
+    });
+
+    it('ignores an old bridge rejection during a language rebuild', async () => {
+        const { ui, pending } = buildDelayedRenderer();
+        const oldView = ui.view;
+        const oldReply = ui.showResult('old reply', null, false);
+        ui.rebuildForLanguageChange();
+        ui.grammarManager.updateResultActions = vi.fn();
+        pending.reject(new Error('Renderer bridge destroyed'));
+        await oldReply;
+
+        expect(oldView.showResult).not.toHaveBeenCalled();
+        expect(ui.grammarManager.updateResultActions).not.toHaveBeenCalled();
     });
 
     it('coalesces rapid window-size saves into one trailing write', () => {

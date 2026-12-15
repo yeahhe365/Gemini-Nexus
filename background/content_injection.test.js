@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     getContentScriptFiles,
@@ -40,6 +40,8 @@ const testManifest = {
 };
 
 describe('content script startup injection', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
     beforeEach(() => {
         vi.clearAllMocks();
         globalThis.chrome = {
@@ -236,15 +238,30 @@ describe('content script startup injection', () => {
         });
     });
 
-    it('skips tabs that already have Gemini Nexus content scripts', async () => {
-        chrome.scripting.executeScript
-            .mockResolvedValueOnce([{ result: true }])
-            .mockResolvedValueOnce([{ result: true }]);
+    it.each([
+        ['only the old toolbar DOM remains', {}, 'extension-id', 'injected'],
+        ['only the router loaded', { GeminiMessageRouter: {} }, 'extension-id', 'injected'],
+        ['the runtime was invalidated', { GeminiNexusContentReady: true }, undefined, 'injected'],
+        [
+            'the content script is live',
+            { GeminiNexusContentReady: true },
+            'extension-id',
+            'already-injected',
+        ],
+    ])('checks the isolated world when %s', async (_, globals, runtimeId, status) => {
+        vi.stubGlobal('window', { ...globals, GeminiNexusShortcutFrameBridgeReady: true });
+        vi.stubGlobal('document', {
+            getElementById: (id) => (id === 'gemini-nexus-toolbar-host' ? {} : null),
+        });
+        chrome.runtime.id = runtimeId;
+        chrome.scripting.executeScript.mockImplementation(async ({ func }) => [
+            { result: func?.() },
+        ]);
 
         const result = await injectContentScriptsIntoTab({ id: 12, url: 'https://example.com' });
 
-        expect(result.status).toBe('already-injected');
-        expect(chrome.scripting.executeScript).toHaveBeenCalledTimes(2);
+        expect(result.status).toBe(status);
+        expect(chrome.scripting.executeScript).toHaveBeenCalledTimes(status === 'injected' ? 3 : 2);
     });
 
     it('force-injects the current content bundle over older already-injected pages', async () => {

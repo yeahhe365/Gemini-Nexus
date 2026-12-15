@@ -29,78 +29,72 @@ export function handleToggleSidePanel(context, request, sender, sendResponse) {
     });
 }
 
+// A new panel can become ready before or after openForTab resolves. Keep a
+// one-shot action for its tab in the worker instead of broadcasting a chat ID.
+const pendingActions = new Map();
+const PANEL_ACTION_TTL_MS = 5000;
+
+export function takeSidePanelAction(context, tabId, sender) {
+    const pending = pendingActions.get(tabId);
+    if (!pending?.ready || !sender.url) return null;
+    const url = new URL(sender.url);
+    const owner = url.searchParams.get('tabId');
+    if (
+        new URL(url.pathname, url).href !== chrome.runtime.getURL('sidepanel/index.html') ||
+        url.searchParams.get('standalone') === '1' ||
+        (owner !== null && Number(owner) !== tabId)
+    )
+        return null;
+
+    pendingActions.delete(tabId);
+    if (pending.expiresAt <= Date.now()) return null;
+    if (pending.sessionId) return { action: 'SWITCH_SESSION', sessionId: pending.sessionId };
+    if (pending.epoch !== context.controlManager?.getControlEpoch?.()) return null;
+    return { action: 'ACTIVATE_BROWSER_CONTROL' };
+}
+
 async function openSidePanel(context, request, sender) {
     if (!sender.tab) {
         return { status: 'error', error: 'No active tab for side panel.' };
     }
-
-    let openPromise;
-    try {
-        if (context.sidePanelScopeManager) {
-            openPromise = context.sidePanelScopeManager.openForTab(
-                sender.tab.id,
-                sender.tab.windowId
-            );
-        } else {
-            chrome.sidePanel
-                .setOptions({
-                    tabId: sender.tab.id,
-                    enabled: true,
-                    path: getPanelPathForTab(sender.tab.id),
-                })
-                .catch(() => {});
-            openPromise = chrome.sidePanel.open({
-                tabId: sender.tab.id,
-                windowId: sender.tab.windowId,
-            });
-        }
-    } catch (error) {
-        console.error('Could not start side panel open flow:', error);
-        return { status: 'error', error: error.message || String(error) };
+    const { id: tabId, windowId } = sender.tab;
+    const pending =
+        request.sessionId || request.mode === 'browser_control'
+            ? {
+                  sessionId: request.sessionId,
+                  epoch: context.controlManager?.getControlEpoch?.(),
+                  expiresAt: Date.now() + PANEL_ACTION_TTL_MS,
+              }
+            : null;
+    const clear = () => {
+        if (pendingActions.get(tabId) === pending) pendingActions.delete(tabId);
+    };
+    if (pending) {
+        pendingActions.set(tabId, pending);
+        setTimeout(clear, PANEL_ACTION_TTL_MS);
     }
 
-    const pendingSidePanelUpdates = {};
-    if (request.sessionId) pendingSidePanelUpdates.pendingSessionId = request.sessionId;
-    if (request.mode) pendingSidePanelUpdates.pendingMode = request.mode;
-
-    const pendingKeys = Object.keys(pendingSidePanelUpdates);
-    const pendingActionsStored = await storePendingSidePanelActions(
-        pendingSidePanelUpdates,
-        pendingKeys
-    );
-
     try {
-        await openPromise;
-    } catch (error) {
-        if (pendingActionsStored) {
-            clearPendingSidePanelActions(pendingKeys);
+        if (context.sidePanelScopeManager) {
+            await context.sidePanelScopeManager.openForTab(tabId, windowId);
+        } else {
+            chrome.sidePanel
+                .setOptions({ tabId, enabled: true, path: getPanelPathForTab(tabId) })
+                .catch(() => {});
+            await chrome.sidePanel.open({ tabId, windowId });
         }
+    } catch (error) {
+        clear();
         console.error('Could not open side panel:', error);
         return { status: 'error', error: error.message || String(error) };
     }
 
-    queueSidePanelFollowupMessages(request, sender);
-    return { status: 'opened' };
-}
-
-async function storePendingSidePanelActions(pendingSidePanelUpdates, pendingKeys) {
-    if (pendingKeys.length === 0) return false;
-
-    try {
-        await chrome.storage.local.set(pendingSidePanelUpdates);
-        setTimeout(() => {
-            clearPendingSidePanelActions(pendingKeys);
-        }, 5000);
-        return true;
-    } catch (error) {
-        console.warn('Could not store pending side panel actions:', error);
-        return false;
+    if (pending && pendingActions.get(tabId) === pending) {
+        pending.ready = true;
+        // A panel still loading will ask for the action when its UI is ready.
+        chrome.runtime.sendMessage({ action: 'SIDE_PANEL_ACTION_PENDING', tabId }).catch(() => {});
     }
-}
-
-function clearPendingSidePanelActions(pendingKeys) {
-    if (pendingKeys.length === 0) return;
-    chrome.storage.local.remove(pendingKeys).catch(() => {});
+    return { status: 'opened' };
 }
 
 async function toggleSidePanel(context, request, sender) {
@@ -121,55 +115,43 @@ export async function toggleSidePanelControl(context, request, sender) {
     }
 
     const tabId = sender.tab.id;
+    if (context.controlManager?.isOwnedByAnotherPanel?.(tabId)) {
+        return { status: 'error', error: 'Browser control is already active in another panel.' };
+    }
     const currentLock = context.controlManager?.getTargetTabId?.() ?? null;
 
-    if (currentLock === tabId) {
+    if (currentLock === tabId || context.controlManager?.ownerSidePanelTabId === tabId) {
         await closeControlledSidePanel(context, tabId);
         return { status: 'processed' };
     }
 
-    if (context.controlManager) {
-        context.controlManager.setOwnerSidePanelTabId(
-            context.getTargetSidePanelTabId(request, sender)
-        );
-    }
+    // The owner is acquired by the panel's enable request, only after it opens.
     return openSidePanel(context, { ...request, mode: 'browser_control' }, sender);
 }
 
 async function closeControlledSidePanel(context, tabId) {
     if (context.controlManager) {
-        await context.controlManager.disableControl();
+        const cleanup = context.controlManager.disableControl();
+        const stopped = context.controlManager.getControlEpoch?.();
+        await cleanup;
+        if (stopped !== context.controlManager.getControlEpoch?.()) return;
     }
 
+    if (context.sidePanelScopeManager?.closeForTab) {
+        return context.sidePanelScopeManager.closeForTab(tabId);
+    }
     try {
         await chrome.sidePanel.setOptions({ tabId, enabled: false });
         setTimeout(() => {
-            chrome.sidePanel.setOptions({
-                tabId,
-                enabled: true,
-                path: getPanelPathForTab(tabId),
-            });
+            chrome.sidePanel
+                .setOptions({
+                    tabId,
+                    enabled: true,
+                    path: getPanelPathForTab(tabId),
+                })
+                .catch(() => {});
         }, 250);
     } catch (error) {
         console.error('Failed to toggle side panel close:', error);
     }
-}
-
-function queueSidePanelFollowupMessages(request, sender) {
-    const sendMessage = chrome.runtime?.sendMessage?.bind(chrome.runtime);
-    if (!sendMessage) return;
-
-    // SWITCH_SESSION is intentionally NOT queued here: the side panel replays
-    // pendingSessionId from storage during its own initialization
-    // (state.js replayPendingSidePanelActions), so queuing a second SWITCH_SESSION
-    // 500ms later produced a duplicate switch. Only ACTIVATE_BROWSER_CONTROL
-    // lacks a pending-replay path, so it still needs the queued followup.
-    setTimeout(() => {
-        if (request.mode === 'browser_control') {
-            sendMessage({
-                action: 'ACTIVATE_BROWSER_CONTROL',
-                tabId: sender.tab.id,
-            }).catch(() => {});
-        }
-    }, 500);
 }

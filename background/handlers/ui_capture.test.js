@@ -1,72 +1,76 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { handleProcessCropInSidePanel } from './ui_capture.js';
+import { handleInitiateCapture } from './ui_capture.js';
 
-describe('handleProcessCropInSidePanel forwarding', () => {
-    afterEach(() => {
-        vi.unstubAllGlobals();
-    });
-
+describe('capture request routing', () => {
+    afterEach(() => vi.unstubAllGlobals());
     function setup() {
-        const sendMessage = vi.fn(async () => {});
-        vi.stubGlobal('chrome', { runtime: { sendMessage } });
-        const context = { getTargetSidePanelTabId: vi.fn(() => 7) };
-        return { sendMessage, context };
+        const tab = { id: 7, windowId: 22, active: true };
+        const tabs = {
+            get: vi.fn(async () => tab),
+            query: vi.fn(),
+            sendMessage: vi.fn(async () => ({ status: 'hidden' })),
+        };
+        const runtime = { sendMessage: vi.fn(async () => {}) };
+        vi.stubGlobal('chrome', { tabs, runtime });
+        const captureScreenshot = vi.fn(async () => ({ base64: 'preview' }));
+        const context = {
+            getTargetSidePanelTabId: () => tab.id,
+            imageHandler: { captureScreenshot },
+        };
+        const start = (source) =>
+            handleInitiateCapture(
+                context,
+                { action: 'INITIATE_CAPTURE', mode: 'ocr', source, requestId: 'A' },
+                {}
+            );
+        return { tabs, runtime, captureScreenshot, start };
     }
-
-    async function waitForResponse(sendResponse) {
-        await vi.waitFor(() => expect(sendResponse).toHaveBeenCalledTimes(1));
-        return sendResponse.mock.calls[0][0];
-    }
-
-    it('fixes the broadcast action instead of rebroadcasting sender input', async () => {
-        const { sendMessage, context } = setup();
-        const sendResponse = vi.fn();
-
-        handleProcessCropInSidePanel(
-            context,
-            {
-                action: 'PROCESS_CROP_IN_SIDEPANEL',
-                payload: {
-                    action: 'SEND_PROMPT',
-                    text: 'pwned',
-                    area: { x: 1, y: 2 },
-                    image: 'base64data',
-                    mode: 'ocr',
-                    imageType: 'png',
-                    tabId: 9,
-                },
-            },
-            {},
-            sendResponse
+    it('stops rather than capturing an unrelated tab after the target closes', async () => {
+        const { tabs, runtime, captureScreenshot, start } = setup();
+        tabs.get.mockRejectedValueOnce(new Error('closed'));
+        start('sidepanel');
+        await vi.waitFor(() =>
+            expect(runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({
+                action: 'SCREEN_CAPTURE_ERROR',
+                requestId: 'A',
+                tabId: 7,
+                error: 'Capture failed',
+            })
         );
-
-        await waitForResponse(sendResponse);
-        expect(sendMessage).toHaveBeenCalledTimes(1);
-        expect(sendMessage.mock.calls[0][0]).toEqual({
-            action: 'CROP_SCREENSHOT',
-            area: { x: 1, y: 2 },
-            image: 'base64data',
-            mode: 'ocr',
-            imageType: 'png',
-            tabId: 9,
-        });
+        expect(captureScreenshot).not.toHaveBeenCalled();
+        expect(tabs.query).not.toHaveBeenCalled();
     });
-
-    it('falls back to the contextual tab when the payload has no tabId', async () => {
-        const { sendMessage, context } = setup();
-        const sendResponse = vi.fn();
-
-        handleProcessCropInSidePanel(
-            context,
-            { action: 'PROCESS_CROP_IN_SIDEPANEL', payload: { image: 'base64data' } },
-            {},
-            sendResponse
+    it('keeps the toolbar request ID during setup and on failure', async () => {
+        const { tabs, captureScreenshot, start } = setup();
+        captureScreenshot.mockRejectedValueOnce(new Error('capture cancelled'));
+        start('toolbar');
+        await vi.waitFor(() => expect(tabs.sendMessage).toHaveBeenCalledTimes(2));
+        expect(tabs.sendMessage.mock.calls).toEqual([
+            [7, { action: 'HIDE_FOR_CAPTURE', source: 'toolbar', requestId: 'A' }],
+            [
+                7,
+                {
+                    action: 'SHOW_EXTENSION_ERROR',
+                    source: 'toolbar',
+                    requestId: 'A',
+                    message: 'capture cancelled',
+                },
+            ],
+        ]);
+    });
+    it('clears the superseded panel request when the preview is stale', async () => {
+        const { tabs, runtime, start } = setup();
+        tabs.sendMessage
+            .mockResolvedValueOnce({ status: 'hidden' })
+            .mockResolvedValueOnce({ status: 'stale' });
+        start('sidepanel');
+        await vi.waitFor(() =>
+            expect(runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({
+                action: 'SCREEN_CAPTURE_ERROR',
+                requestId: 'A',
+                tabId: 7,
+                cancelled: true,
+            })
         );
-
-        await waitForResponse(sendResponse);
-        expect(sendMessage.mock.calls[0][0]).toMatchObject({
-            action: 'CROP_SCREENSHOT',
-            tabId: 7,
-        });
     });
 });

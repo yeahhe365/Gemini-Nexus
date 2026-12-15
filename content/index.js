@@ -9,6 +9,9 @@
     if (window.GeminiNexusContentReady === true) {
         const floatingToolbar = window.GeminiNexusToolbarControllerInstance;
         let selectionOverlay = window.GeminiNexusSelectionOverlayInstance;
+        // Some pages replace the document contents while preserving the content script.
+        const host = floatingToolbar?.ui?.host;
+        if (host && !host.isConnected) document.documentElement.append(host);
 
         if (!selectionOverlay && Overlay) {
             selectionOverlay = new Overlay();
@@ -24,6 +27,10 @@
     }
 
     const selectionOverlay = new Overlay();
+    // Only a new controller should replace hosts left by a previous extension context.
+    document
+        .querySelectorAll('#gemini-nexus-toolbar-host[data-gemini-nexus-ui="toolbar"]')
+        .forEach((host) => host.remove());
     const floatingToolbar = new Controller();
     window.GeminiNexusSelectionOverlayInstance = selectionOverlay;
     window.GeminiNexusToolbarControllerInstance = floatingToolbar;

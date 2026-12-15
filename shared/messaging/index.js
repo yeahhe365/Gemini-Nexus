@@ -13,8 +13,8 @@ export function saveSessionsToStorage(sessions, mutation = null) {
     post('SAVE_SESSIONS', mutation ? { sessions, mutation } : sessions);
 }
 
-export function saveGroupsToStorage(groups) {
-    post('SAVE_GROUPS', Array.isArray(groups) ? groups : []);
+export function saveGroupsToStorage(mutation) {
+    post('SAVE_GROUPS', mutation);
 }
 
 export function downloadTextFile(text, filename, contentType = 'text/plain') {
@@ -37,68 +37,28 @@ export function importSettingsData(payload) {
     post('IMPORT_SETTINGS_DATA', payload);
 }
 
-export function saveShortcutsToStorage(shortcuts) {
-    post('SAVE_SHORTCUTS', shortcuts);
-}
-
-export function saveThemeToStorage(theme) {
-    post('SAVE_THEME', theme);
-}
-
-export function saveLanguageToStorage(lang) {
-    post('SAVE_LANGUAGE', lang);
-}
-
 export function requestTextSelectionFromStorage() {
     post('GET_TEXT_SELECTION');
-}
-
-export function saveTextSelectionToStorage(enabled) {
-    post('SAVE_TEXT_SELECTION', enabled);
 }
 
 export function requestTextSelectionBlacklistFromStorage() {
     post('GET_TEXT_SELECTION_BLACKLIST');
 }
 
-export function saveTextSelectionBlacklistToStorage(value) {
-    post('SAVE_TEXT_SELECTION_BLACKLIST', value);
-}
-
 export function requestCustomSelectionToolsFromStorage() {
     post('GET_CUSTOM_SELECTION_TOOLS');
-}
-
-export function saveCustomSelectionToolsToStorage(tools) {
-    post('SAVE_CUSTOM_SELECTION_TOOLS', Array.isArray(tools) ? tools : []);
 }
 
 export function requestImageToolsFromStorage() {
     post('GET_IMAGE_TOOLS');
 }
 
-export function saveImageToolsToStorage(enabled) {
-    post('SAVE_IMAGE_TOOLS', enabled);
-}
-
 export function requestImageToolsBlacklistFromStorage() {
     post('GET_IMAGE_TOOLS_BLACKLIST');
 }
 
-export function saveImageToolsBlacklistToStorage(value) {
-    post('SAVE_IMAGE_TOOLS_BLACKLIST', value);
-}
-
 export function requestGeneratedImageWatermarkRemovalFromStorage() {
     post('GET_GENERATED_IMAGE_WATERMARK_REMOVAL');
-}
-
-export function saveGeneratedImageWatermarkRemovalToStorage(enabled) {
-    post('SAVE_GENERATED_IMAGE_WATERMARK_REMOVAL', enabled);
-}
-
-export function saveSidebarBehaviorToStorage(behavior) {
-    post('SAVE_SIDEBAR_BEHAVIOR', behavior);
 }
 
 export function requestSidebarExpandedFromStorage() {
@@ -109,30 +69,44 @@ export function saveSidebarExpandedToStorage(isExpanded) {
     post('SAVE_SIDEBAR_EXPANDED', Boolean(isExpanded));
 }
 
-export function saveSidePanelScopeToStorage(scope) {
-    post('SAVE_SIDE_PANEL_SCOPE', scope);
-}
-
 export function requestAccountIndicesFromStorage() {
     post('GET_ACCOUNT_INDICES');
-}
-
-export function saveAccountIndicesToStorage(indices) {
-    post('SAVE_ACCOUNT_INDICES', indices);
 }
 
 export function requestContextSettingsFromStorage() {
     post('GET_CONTEXT_SETTINGS');
 }
 
-export function saveContextSettingsToStorage(settings) {
-    post('SAVE_CONTEXT_SETTINGS', settings);
-}
-
 export function requestConnectionSettingsFromStorage() {
     post('GET_CONNECTION_SETTINGS');
 }
 
-export function saveConnectionSettingsToStorage(connectionSettings) {
-    post('SAVE_CONNECTION_SETTINGS', connectionSettings);
+// Quick changes share the same acknowledgement and timeout as a manual save.
+export function savePreferenceToStorage(key, field, value) {
+    return saveSettingsToStorage({ general: { [field]: value }, changedKeys: [key] });
+}
+
+// Each click owns a reply port, so delayed acknowledgements cannot complete
+// another save, including after the dialog has been closed and reopened.
+export function saveSettingsToStorage(settings) {
+    return new Promise((resolve) => {
+        const { port1, port2 } = new MessageChannel();
+        const finish = (ok) => {
+            clearTimeout(timeout);
+            port1.close();
+            resolve(ok);
+        };
+        const timeout = setTimeout(() => finish(false), 10000);
+        port1.onmessage = (event) => finish(event.data === true);
+        try {
+            window.parent.postMessage(
+                { action: 'SAVE_SETTINGS_FORM', payload: { ...settings, reply: port2 } },
+                '*',
+                [port2]
+            );
+        } catch {
+            port2.close();
+            finish(false);
+        }
+    });
 }

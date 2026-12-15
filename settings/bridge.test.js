@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StandaloneSettingsBridge } from './bridge.js';
 import { downloadText } from '../sidepanel/core/downloads.js';
+import { importHistoryData } from '../sidepanel/core/data_import.js';
 
 vi.mock('../sidepanel/core/downloads.js', () => ({
     downloadText: vi.fn(),
@@ -88,6 +89,89 @@ describe('StandaloneSettingsBridge', () => {
                 },
             },
         };
+    });
+
+    it.each([true, false])(
+        'acknowledges the whole form only after the storage callback (ok=%s)',
+        async (ok) => {
+            const bridge = new StandaloneSettingsBridge(createController());
+            const reply = { postMessage: vi.fn(), close: vi.fn() };
+            const payload = {
+                reply,
+                general: { accountIndices: '0,3' },
+                connection: { provider: 'official' },
+                context: {},
+                changedKeys: [
+                    'geminiAccountIndices',
+                    'geminiProvider',
+                    'geminiSessions',
+                    'geminiWebThinkingLevel',
+                ],
+            };
+            const saved = bridge.handleWindowMessage({
+                source: window,
+                data: { action: 'SAVE_SETTINGS_FORM', payload },
+            });
+            expect(chrome.storage.local.set).toHaveBeenCalledOnce();
+            const [update, complete] = chrome.storage.local.set.mock.lastCall;
+            expect(update).toEqual({ geminiAccountIndices: '0,3', geminiProvider: 'official' });
+            expect(reply.postMessage).not.toHaveBeenCalled();
+            if (!ok) chrome.runtime.lastError = { message: 'test storage full' };
+            complete();
+            chrome.runtime.lastError = null;
+            await saved;
+            expect(reply.postMessage).toHaveBeenCalledWith(ok);
+            expect(reply.close).toHaveBeenCalledOnce();
+        }
+    );
+
+    it('merges only edited shortcuts with the latest stored ones before writing', async () => {
+        const bridge = new StandaloneSettingsBridge(createController());
+        const reply = { postMessage: vi.fn(), close: vi.fn() };
+        const request = vi.fn((_key, write) => write());
+        Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+        try {
+            chrome.storage.local.get.mockImplementationOnce((_keys, done) =>
+                done({ geminiShortcuts: { quickAsk: 'Ctrl+J' } })
+            );
+            chrome.storage.local.set.mockImplementationOnce((_data, done) => done());
+            const payload = {
+                reply,
+                general: { shortcuts: { quickAsk: 'Alt+Q', openPanel: 'Alt+K' } },
+                changedShortcuts: ['openPanel'],
+                changedKeys: ['geminiShortcuts'],
+            };
+            await bridge.handleWindowMessage({
+                source: window,
+                data: { action: 'SAVE_SETTINGS_FORM', payload },
+            });
+            expect(request).toHaveBeenCalledOnce();
+            expect(chrome.storage.local.set.mock.calls[0][0].geminiShortcuts).toMatchObject({
+                quickAsk: 'Ctrl+J',
+                openPanel: 'Alt+K',
+            });
+            expect(reply.postMessage).toHaveBeenCalledWith(true);
+        } finally {
+            delete navigator.locks;
+        }
+    });
+
+    it('does not update the appearance cache when the confirmed write fails', async () => {
+        const bridge = new StandaloneSettingsBridge(createController());
+        const reply = { postMessage: vi.fn(), close: vi.fn() };
+        const payload = { reply, general: { theme: 'dark' }, changedKeys: ['geminiTheme'] };
+        const send = () =>
+            bridge.handleWindowMessage({
+                source: window,
+                data: { action: 'SAVE_SETTINGS_FORM', payload },
+            });
+        chrome.storage.local.set.mockRejectedValueOnce(new Error('failed')).mockResolvedValueOnce();
+        await send();
+        expect(reply.postMessage).toHaveBeenCalledWith(false);
+        expect(localStorage.getItem('geminiTheme')).toBeNull();
+        await send();
+        expect(reply.postMessage).toHaveBeenLastCalledWith(true);
+        expect(localStorage.getItem('geminiTheme')).toBe('dark');
     });
 
     it('restores settings directly from extension storage', async () => {
@@ -406,6 +490,29 @@ describe('StandaloneSettingsBridge', () => {
         );
     });
 
+    it('serializes overlapping imports from settings and the side panel through the write callback', async () => {
+        let stored = {};
+        let finishFirst;
+        chrome.storage.local.get.mockImplementation((keys, callback) => callback(stored));
+        chrome.storage.local.set.mockImplementation((...args) => {
+            const commit = () => {
+                stored = args[0];
+                args[1]();
+            };
+            if (!finishFirst) finishFirst = commit;
+            else commit();
+        });
+        const file = (id) => ({ type: 'GeminiNexus-History', history: [{ id }] });
+        const bridge = new StandaloneSettingsBridge(createController());
+        const first = bridge.importHistoryData(file('one'));
+        const second = importHistoryData({ postMessage: vi.fn() }, file('two'));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(chrome.storage.local.get).toHaveBeenCalledOnce();
+        finishFirst();
+        await Promise.all([first, second]);
+        expect(stored.geminiSessions).toEqual([{ id: 'one' }, { id: 'two' }]);
+    });
+
     it('reports history import read failures instead of writing partial data', async () => {
         chrome.storage.local.get.mockImplementation((keys, callback) => {
             chrome.runtime.lastError = { message: 'Storage read failed' };
@@ -441,6 +548,34 @@ describe('StandaloneSettingsBridge', () => {
             )
         );
         expect(chrome.storage.local.set).not.toHaveBeenCalled();
+    });
+
+    it('waits for the storage callback before restoring imported settings or reporting success', async () => {
+        let finish;
+        chrome.storage.local.set.mockImplementation((...args) => {
+            finish = args[1];
+        });
+        const post = vi.spyOn(window, 'postMessage');
+        const controller = createController();
+        const bridge = new StandaloneSettingsBridge(controller);
+        const importing = bridge.importSettingsData({
+            type: 'GeminiNexus-Settings',
+            settings: { geminiWebSelectedModel: 'neon' },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(chrome.storage.local.get).not.toHaveBeenCalled();
+        expect(post).not.toHaveBeenCalled();
+        chrome.runtime.lastError = { message: 'Storage quota exceeded' };
+        finish();
+        chrome.runtime.lastError = null;
+        await importing;
+        expect(post).toHaveBeenCalledExactlyOnceWith(
+            {
+                action: 'DATA_IMPORT_RESULT',
+                payload: { kind: 'settings', ok: false, error: 'Storage quota exceeded' },
+            },
+            '*'
+        );
     });
 
     it('reports history import write failures from extension storage', async () => {

@@ -6,7 +6,7 @@
     const REQUEST_SOURCE = 'youtube-summary';
     const CACHE_PREFIX = 'gemini-nexus-youtube-summary:';
     const VIDEO_CACHE_KEY_PREFIX = 'video:';
-    const BUTTON_RESET_DELAY_MS = 1800;
+    const FINAL_MESSAGE_GRACE_MS = 5000;
     const PAGE_EVENTS = Object.freeze(['yt-navigate-finish', 'yt-page-data-updated', 'popstate']);
     const RUNTIME_ACTIONS = Object.freeze({
         quickAsk: 'QUICK_ASK',
@@ -43,11 +43,11 @@
 
     class YouTubeSummaryController {
         constructor() {
-            this.activeRequestId = null;
+            this.activeRequest = null;
             this.activeVideoUrl = null;
+            this.continueSequence = 0;
             this.summaryCache = new Map();
             this.syncScheduled = false;
-            this.resetTimerId = null;
             this.observer = null;
             this.handleRuntimeMessage = this.handleRuntimeMessage.bind(this);
             this.handleClick = this.handleClick.bind(this);
@@ -67,14 +67,14 @@
         stop() {
             this.observer?.disconnect();
             this.observer = null;
-            if (this.resetTimerId) window.clearTimeout(this.resetTimerId);
+            this.clearRequest();
+            this.activeVideoUrl = null;
             chrome.runtime?.onMessage?.removeListener?.(this.handleRuntimeMessage);
             PAGE_EVENTS.forEach((eventName) => {
                 window.removeEventListener(eventName, this.scheduleSync);
             });
             this.getButton()?.remove();
             this.getPanel()?.remove();
-            this.resetTimerId = null;
             this.syncScheduled = false;
         }
 
@@ -92,6 +92,7 @@
             if (this.syncScheduled) return;
             this.syncScheduled = true;
             nextFrame(() => {
+                if (!this.syncScheduled) return;
                 this.syncScheduled = false;
                 this.sync();
             });
@@ -131,7 +132,11 @@
                 const raw = window.sessionStorage?.getItem?.(this.getStorageCacheKey(key));
                 if (!raw) return null;
                 const cached = JSON.parse(raw);
-                if (cached?.videoUrl && typeof cached.text === 'string') {
+                if (
+                    cached?.videoUrl === videoUrl &&
+                    typeof cached.text === 'string' &&
+                    cached.text.trim()
+                ) {
                     this.summaryCache.set(key, cached);
                     return cached;
                 }
@@ -168,21 +173,17 @@
 
         updateButton(button, videoUrl) {
             const strings = getStrings();
-            const cached = this.getCachedSummary(videoUrl);
+            const loading = this.activeRequest && !this.activeRequest.closed;
+            const canView = this.activeRequest || this.getCachedSummary(videoUrl);
             button.dataset[DATA_KEYS.videoUrl] = videoUrl;
             button.title = strings.title;
             button.setAttribute('aria-label', strings.title);
             view.setButtonLabel(
                 button,
-                this.activeRequestId
-                    ? strings.loading
-                    : cached
-                      ? strings.viewSummary
-                      : strings.label
+                loading ? strings.loading : canView ? strings.viewSummary : strings.label
             );
             button.hidden = false;
-            button.disabled = Boolean(this.activeRequestId);
-            button.classList.remove(CLASS_NAMES.error);
+            button.disabled = Boolean(loading);
         }
 
         mountButton(button) {
@@ -223,7 +224,7 @@
             const continueButton = this.getPanelElement(panel, CLASS_NAMES.continueButton);
 
             if (regenerateButton) {
-                regenerateButton.disabled = Boolean(this.activeRequestId);
+                regenerateButton.disabled = Boolean(this.activeRequest);
             }
 
             if (continueButton) {
@@ -237,6 +238,8 @@
         }
 
         showPanel(text, { isStreaming = false, isError = false, sessionId = null } = {}) {
+            // An earlier attempt to open the side panel belongs to the previous view.
+            this.continueSequence++;
             view.ensureStyles();
             const strings = getStrings();
             const videoUrl = this.activeVideoUrl || this.getCurrentVideoUrl();
@@ -252,33 +255,34 @@
             this.updatePanelActions(panel, { isStreaming, isError, sessionId });
         }
 
-        resetButton(videoUrl) {
-            const button = this.getButton();
-            this.activeRequestId = null;
-            if (button) {
-                this.updateButton(button, videoUrl || this.getCurrentVideoUrl());
-            }
+        clearRequest() {
+            if (this.activeRequest?.timer) window.clearTimeout(this.activeRequest.timer);
+            this.activeRequest = null;
+        }
+
+        isCurrent(requestId) {
+            if (this.activeRequest?.id !== requestId) return false;
+            // YouTube can change the URL before dispatching its navigation events.
+            if (this.activeVideoUrl === this.getCurrentVideoUrl()) return true;
+            this.sync();
+            return false;
         }
 
         sync() {
             const videoUrl = this.getCurrentVideoUrl();
             let button = this.getButton();
-
+            if (this.activeVideoUrl && this.activeVideoUrl !== videoUrl) {
+                this.clearRequest();
+                this.activeVideoUrl = null;
+                const panel = this.getPanel();
+                if (panel) panel.hidden = true;
+            }
             if (!videoUrl) {
                 if (button) button.hidden = true;
-                if (!this.activeRequestId) {
-                    const panel = this.getPanel();
-                    if (panel) panel.hidden = true;
-                }
                 return;
             }
 
             view.ensureStyles();
-            if (!this.activeRequestId && this.activeVideoUrl && this.activeVideoUrl !== videoUrl) {
-                const panel = this.getPanel();
-                if (panel) panel.hidden = true;
-                this.activeVideoUrl = null;
-            }
             if (!button) button = view.createButton(this.handleClick);
             this.updateButton(button, videoUrl);
             this.mountButton(button);
@@ -288,14 +292,19 @@
             event.preventDefault();
             event.stopPropagation();
 
+            const videoUrl = this.getCurrentVideoUrl();
+            if (this.activeVideoUrl !== videoUrl) this.sync();
             const button = this.getButton();
-            const videoUrl = youtube.getYouTubeVideoUrl(
-                button?.dataset[DATA_KEYS.videoUrl] || window.location.href
-            );
             if (!button || !videoUrl) return;
 
+            if (this.activeRequest) {
+                this.activeRequest.closed = false;
+                this.showPanel(this.activeRequest.text, { isStreaming: true });
+                this.updateButton(button, videoUrl);
+                return;
+            }
             const cached = this.getCachedSummary(videoUrl);
-            if (cached && !this.activeRequestId) {
+            if (cached) {
                 this.activeVideoUrl = videoUrl;
                 this.showPanel(cached.text, { sessionId: cached.sessionId });
                 this.updateButton(button, videoUrl);
@@ -306,21 +315,17 @@
         }
 
         async startSummary(videoUrl) {
-            if (this.activeRequestId || !videoUrl) return;
+            if (this.activeRequest || !videoUrl) return;
 
-            const button = this.getButton();
-            const strings = getStrings();
             const requestId = createRequestId();
-            this.activeRequestId = requestId;
+            this.activeRequest = { id: requestId, text: '', closed: false };
             this.activeVideoUrl = videoUrl;
-            if (button) {
-                button.disabled = true;
-                view.setButtonLabel(button, strings.loading);
-            }
-            this.showPanel(strings.panelEmpty, { isStreaming: true });
+            this.sync();
+            this.showPanel('', { isStreaming: true });
 
             try {
                 const summaryConfig = await getStoredSummaryConfig();
+                if (!this.isCurrent(requestId)) return;
                 const message = {
                     action: RUNTIME_ACTIONS.quickAsk,
                     source: REQUEST_SOURCE,
@@ -331,66 +336,55 @@
                 if (summaryConfig?.model) message.model = summaryConfig.model;
 
                 const response = await chrome.runtime.sendMessage(message);
-                if (response?.status === 'error') throw new Error(response.error || strings.failed);
+                if (!this.isCurrent(requestId)) return;
+                if (response?.status === 'error')
+                    throw new Error(response.error || getStrings().failed);
+                // The background sends the result separately. Its acknowledgement can arrive first.
+                this.activeRequest.timer = window.setTimeout(() => {
+                    if (this.isCurrent(requestId)) this.finishSummary();
+                }, FINAL_MESSAGE_GRACE_MS);
             } catch (error) {
+                if (!this.isCurrent(requestId)) return;
                 console.warn('Failed to summarize YouTube video:', error);
-                if (this.activeRequestId === requestId) this.activeRequestId = null;
-                if (button) {
-                    button.classList.add(CLASS_NAMES.error);
-                    view.setButtonLabel(button, strings.failed);
-                }
-                this.showPanel(error.message || strings.failed, { isError: true });
-                if (button) {
-                    this.resetTimerId = window.setTimeout(() => {
-                        this.updateButton(button, videoUrl);
-                        this.resetTimerId = null;
-                    }, BUTTON_RESET_DELAY_MS);
-                }
-            } finally {
-                if (this.activeRequestId === requestId) this.resetButton(videoUrl);
+                this.finishSummary({ status: 'error', text: error?.message });
             }
+        }
+
+        finishSummary(result, sessionId) {
+            const { closed } = this.activeRequest;
+            this.clearRequest();
+            const text = typeof result?.text === 'string' ? result.text : '';
+            if (result?.status === 'success' && text.trim()) {
+                this.saveCachedSummary(this.activeVideoUrl, { text, sessionId });
+                if (!closed) this.showPanel(text, { sessionId });
+            } else if (!closed) {
+                this.showPanel(text.trim() || getStrings().failed, { isError: true });
+            }
+            this.sync();
         }
 
         handleRuntimeMessage(request) {
             if (
                 request.source !== REQUEST_SOURCE ||
                 !request.requestId ||
-                request.requestId !== this.activeRequestId
+                !this.isCurrent(request.requestId)
             ) {
                 return false;
             }
 
             if (request.action === RUNTIME_ACTIONS.streamUpdate) {
-                this.showPanel(request.text || getStrings().panelEmpty, { isStreaming: true });
-                return false;
+                this.activeRequest.text = request.text || '';
+                if (!this.activeRequest.closed)
+                    this.showPanel(this.activeRequest.text, { isStreaming: true });
+            } else if (request.action === RUNTIME_ACTIONS.streamDone) {
+                this.finishSummary(request.result, request.sessionId);
             }
-
-            if (request.action === RUNTIME_ACTIONS.streamDone) {
-                const result = request.result || {};
-                const videoUrl = this.activeVideoUrl;
-                this.activeRequestId = null;
-
-                if (result.status === 'success') {
-                    const cached = this.saveCachedSummary(videoUrl, {
-                        text: result.text || '',
-                        sessionId: request.sessionId || null,
-                    });
-                    this.showPanel(cached?.text || '', {
-                        isStreaming: false,
-                        sessionId: cached?.sessionId || null,
-                    });
-                } else {
-                    this.showPanel(result.text || getStrings().failed, { isError: true });
-                }
-                this.resetButton(videoUrl);
-                return false;
-            }
-
             return false;
         }
 
         async continueChat(sessionId) {
             if (!sessionId) return;
+            const sequence = ++this.continueSequence;
             try {
                 const response = await chrome.runtime.sendMessage({
                     action: RUNTIME_ACTIONS.openSidePanel,
@@ -400,6 +394,14 @@
                     throw new Error(response.error || getStrings().failed);
                 }
             } catch (error) {
+                const panel = this.getPanel();
+                if (
+                    sequence !== this.continueSequence ||
+                    !panel ||
+                    panel.hidden ||
+                    this.activeVideoUrl !== this.getCurrentVideoUrl()
+                )
+                    return;
                 console.warn('Failed to continue YouTube summary chat:', error);
                 this.showPanel(error?.message || getStrings().failed, { isError: true });
             }
@@ -408,6 +410,11 @@
         handlePanelClick(event) {
             const panel = this.getPanel();
             if (!panel) return;
+            if (panel.hidden || this.activeVideoUrl !== this.getCurrentVideoUrl()) {
+                event.preventDefault();
+                this.sync();
+                return;
+            }
 
             const actionButton = event.target?.closest?.(ACTION_BUTTON_SELECTOR);
             if (actionButton && panel.contains(actionButton)) {
@@ -415,9 +422,12 @@
                 event.stopPropagation();
 
                 const action = actionButton.dataset[view.PANEL_ACTION_DATA_KEY];
-                if (action === PANEL_ACTIONS.regenerate) {
-                    const videoUrl = this.activeVideoUrl || this.getCurrentVideoUrl();
-                    this.startSummary(videoUrl);
+                if (action === PANEL_ACTIONS.close) {
+                    panel.hidden = true;
+                    if (this.activeRequest) this.activeRequest.closed = true;
+                    this.sync();
+                } else if (action === PANEL_ACTIONS.regenerate) {
+                    this.startSummary(this.activeVideoUrl);
                 } else if (action === PANEL_ACTIONS.continueChat) {
                     this.continueChat(actionButton.dataset[DATA_KEYS.sessionId]);
                 }

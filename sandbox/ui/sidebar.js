@@ -1,6 +1,6 @@
-import { t } from '../core/i18n.js';
+import { isImeEvent } from '../core/input_helpers.js';
 import * as collapsedRecent from './sidebar_collapsed_recent.js';
-import { categorizeSessionsByDate, partitionSessionsByGroup } from './sidebar_grouping.js';
+import { partitionSessionsByGroup } from './sidebar_grouping.js';
 import * as sidebarMenus from './sidebar_menus.js';
 import * as sidebarRendering from './sidebar_rendering.js';
 import * as titleEdit from './sidebar_title_edit.js';
@@ -46,6 +46,8 @@ export class SidebarController {
 
         this.allSessions = [];
         this.allGroups = [];
+        this.searchQuery = '';
+        this.unfilteredScrollTop = 0;
         this.currentSessionId = null;
         this.itemCallbacks = null;
         this.renderState = { isGenerating: false, generatingSessionId: null };
@@ -90,92 +92,47 @@ export class SidebarController {
                 );
             });
         });
-        if (this.toggleBtn) {
-            this.toggleBtn.addEventListener('click', () => this.toggle());
+        for (const button of [this.toggleBtn, this.closeBtn, this.collapsedToggleBtn]) {
+            button?.addEventListener('click', () => this.toggle());
         }
-        if (this.closeBtn) {
-            this.closeBtn.addEventListener('click', () => this.toggle());
-        }
-        if (this.brandToggleBtn) {
-            this.brandToggleBtn.addEventListener('click', () => this.close());
-        }
-        if (this.collapsedToggleBtn) {
-            this.collapsedToggleBtn.addEventListener('click', () => this.toggle());
-        }
-        if (this.overlay) {
-            this.overlay.addEventListener('click', () => {
-                this.close();
-                if (this.callbacks.onOverlayClick) {
-                    this.callbacks.onOverlayClick();
-                }
-            });
-        }
-        if (this.sidebarHistory) {
-            this.sidebarHistory.addEventListener('click', (clickEvent) =>
-                this.handleExpandedEmptySpaceClick(clickEvent)
-            );
-        }
-        if (this.collapsedRail) {
-            this.collapsedRail.addEventListener('click', (clickEvent) =>
-                this.handleCollapsedRailEmptySpaceClick(clickEvent)
-            );
-        }
-        if (this.searchToggleBtn) {
-            this.searchToggleBtn.addEventListener('click', () => this.openSearch());
-        }
-        if (this.collapsedSearchBtn) {
-            this.collapsedSearchBtn.addEventListener('click', () => this.openSearch());
-        }
-        if (this.collapsedRecentBtn) {
-            this.collapsedRecentBtn.addEventListener('click', (clickEvent) => {
-                clickEvent.stopPropagation();
-                this.toggleCollapsedRecentPopover();
-            });
-            this.collapsedRecentBtn.addEventListener('mouseenter', () =>
-                this.openCollapsedRecentPopover()
-            );
-            this.collapsedRecentBtn.addEventListener('mouseleave', () =>
-                this.scheduleCollapsedRecentClose()
-            );
-            this.collapsedRecentBtn.addEventListener('focus', () =>
-                this.openCollapsedRecentPopover()
-            );
-            this.collapsedRecentBtn.addEventListener('blur', () =>
-                this.scheduleCollapsedRecentClose()
-            );
-        }
-        if (this.collapsedRecentPopover) {
-            this.collapsedRecentPopover.addEventListener('mouseenter', () =>
-                this.clearCollapsedRecentCloseTimer()
-            );
-            this.collapsedRecentPopover.addEventListener('mouseleave', () =>
-                this.scheduleCollapsedRecentClose()
-            );
-        }
-        if (this.searchClearBtn) {
-            this.searchClearBtn.addEventListener('click', () => this.clearSearch());
-        }
-        if (this.searchInput) {
-            this.searchInput.addEventListener('input', (inputEvent) =>
-                this.handleSearch(inputEvent.target.value)
-            );
-            this.searchInput.addEventListener('keydown', (keyboardEvent) => {
-                if (keyboardEvent.key !== 'Escape') return;
-
-                if (this.searchInput.value.trim()) {
-                    this.clearSearch();
-                } else {
-                    this.closeSearch();
-                }
-            });
-        }
-
-        document.addEventListener('click', (clickEvent) => this.handleDocumentClick(clickEvent));
-        document.addEventListener('keydown', (keyboardEvent) =>
-            this.handleDocumentKeydown(keyboardEvent)
+        this.brandToggleBtn?.addEventListener('click', () => this.close());
+        this.overlay?.addEventListener('click', () => {
+            this.close();
+            this.callbacks.onOverlayClick?.();
+        });
+        this.sidebarHistory?.addEventListener('click', (event) =>
+            this.handleExpandedEmptySpaceClick(event)
         );
-        window.addEventListener('resize', () => this.positionCollapsedRecentPopover());
-        window.addEventListener('scroll', () => this.positionCollapsedRecentPopover(), true);
+        this.collapsedRail?.addEventListener('click', (event) =>
+            this.handleCollapsedRailEmptySpaceClick(event)
+        );
+
+        this.bindSearchEvents();
+        collapsedRecent.bindPopoverEvents(this);
+        document.addEventListener('click', (event) => this.handleDocumentClick(event));
+        document.addEventListener('keydown', (event) => this.handleDocumentKeydown(event));
+    }
+
+    bindSearchEvents() {
+        this.searchToggleBtn?.addEventListener('click', () => this.openSearch());
+        this.collapsedSearchBtn?.addEventListener('click', () => this.openSearch());
+        this.searchClearBtn?.addEventListener('click', () => this.clearSearch());
+        this.searchInput?.addEventListener('input', (event) =>
+            this.handleSearch(event.target.value)
+        );
+        this.searchInput?.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape') return;
+            event.stopPropagation();
+            if (isImeEvent(event)) return;
+            event.preventDefault();
+
+            if (this.searchInput.value.trim()) {
+                this.clearSearch();
+            } else {
+                this.closeSearch();
+                this.searchToggleBtn?.focus({ preventScroll: true });
+            }
+        });
     }
 
     _isWideLayout() {
@@ -361,10 +318,7 @@ export class SidebarController {
         document.body.classList.remove('sidebar-search-open');
 
         this.closeItemMenu();
-
-        if (clearQuery) {
-            this._renderDOM(this.allSessions);
-        }
+        if (clearQuery && this.searchQuery) this.handleSearch('');
     }
 
     clearSearch() {
@@ -376,58 +330,40 @@ export class SidebarController {
     }
 
     handleSearch(query) {
-        if (!this.allSessions) return;
-
         const normalizedQuery = query.trim().toLowerCase();
-        const displayList = normalizedQuery
-            ? this.allSessions.filter((session) =>
-                  this._sessionMatchesQuery(session, normalizedQuery)
-              )
-            : this.allSessions;
-
-        this._renderDOM(displayList, Boolean(normalizedQuery));
+        if (normalizedQuery === this.searchQuery) return;
+        if (!this.searchQuery) this.unfilteredScrollTop = this.listEl.scrollTop;
+        this.searchQuery = normalizedQuery;
+        this.closeItemMenu();
+        this._renderDOM(this._getDisplayedSessions());
+        if (normalizedQuery) {
+            // Different queries may match exactly the same manually collapsed results.
+            this.listEl.querySelectorAll('details:not([open])').forEach((details) => {
+                details.open = true;
+            });
+        }
+        this.listEl.scrollTop = normalizedQuery ? 0 : this.unfilteredScrollTop;
     }
 
     _sessionMatchesQuery(session, normalizedQuery) {
-        const messageTexts = Array.isArray(session.messages)
-            ? session.messages.map((message) =>
-                  typeof message?.text === 'string' ? message.text : ''
-              )
-            : [];
-
-        return [session.title || '', ...messageTexts].some((field) =>
-            field.toLowerCase().includes(normalizedQuery)
+        const matches = (text) =>
+            typeof text === 'string' && text.toLowerCase().includes(normalizedQuery);
+        return (
+            matches(session.title) ||
+            (Array.isArray(session.messages) &&
+                session.messages.some((message) => matches(message?.text)))
         );
     }
 
-    openItemMenu(sessionId) {
-        this.activeMenuId = sessionId;
-        this.activeMenuType = 'session';
-        this.closeCollapsedRecentPopover();
-        this._renderDOM(this._getDisplayedSessions());
-    }
-
-    openGroupMenu(groupId) {
-        this.activeMenuId = groupId;
-        this.activeMenuType = 'group';
-        this.closeCollapsedRecentPopover();
-        this._renderDOM(this._getDisplayedSessions());
-    }
-
     closeItemMenu() {
-        if (!this.activeMenuId) return;
-
-        this.activeMenuId = null;
-        this.activeMenuType = null;
-        this._renderDOM(this._getDisplayedSessions());
+        sidebarMenus.closeItemMenu(this);
     }
 
     _getDisplayedSessions() {
-        const currentQuery = this.searchInput ? this.searchInput.value.trim().toLowerCase() : '';
-        if (!currentQuery) return this.allSessions;
+        if (!this.searchQuery) return this.allSessions;
 
         return this.allSessions.filter((session) =>
-            this._sessionMatchesQuery(session, currentQuery)
+            this._sessionMatchesQuery(session, this.searchQuery)
         );
     }
 
@@ -472,6 +408,7 @@ export class SidebarController {
     ) {
         if (!this.listEl) return;
 
+        // Older callers omit the groups array and reuse the current groups.
         const hasGroupsArgument = Array.isArray(groupsOrCurrentId);
         const groups = hasGroupsArgument ? groupsOrCurrentId : this.allGroups;
         const currentId = hasGroupsArgument ? currentIdOrCallbacks : groupsOrCurrentId;
@@ -491,58 +428,32 @@ export class SidebarController {
             this.renderCollapsedRecentPopover();
         }
 
-        const currentQuery = this.searchInput ? this.searchInput.value : '';
-        if (currentQuery.trim()) {
-            this.handleSearch(currentQuery);
-        } else {
-            this._renderDOM(this.allSessions);
-        }
+        this._renderDOM(this._getDisplayedSessions());
     }
 
-    _renderDOM(sessions, isSearching = Boolean(this.searchInput?.value.trim())) {
-        const fragment = document.createDocumentFragment();
-        const groups = Array.isArray(this.allGroups) ? this.allGroups : [];
+    _renderDOM(sessions) {
+        const isSearching = Boolean(this.searchQuery);
+        const view = sidebarRendering.historyView(this, sessions);
+        const unchanged =
+            view.length === this.lastView?.length &&
+            view.every((value, index) => value === this.lastView[index]);
+        if (unchanged) return;
+        this.lastView = view;
 
-        if (sessions.length === 0 && (groups.length === 0 || isSearching)) {
+        const restoreFocus = sidebarMenus.captureListFocus(this.listEl);
+        const editor = titleEdit.captureEditingTitleInput(this.listEl);
+        const isEmpty = sessions.length === 0 && (this.allGroups.length === 0 || isSearching);
+        if (isEmpty) {
+            this.closeItemMenu();
             this.listEl.replaceChildren(sidebarRendering.createHistoryEmptyState(isSearching));
-            return;
+        } else {
+            this.listEl.replaceChildren(
+                sidebarRendering.createHistoryList(this, sessions, isSearching)
+            );
+            if (this.activeMenuId && !this.listEl.querySelector('.menu-open')) this.closeItemMenu();
+            restoreFocus?.();
         }
-
-        const { groupedSessions, ungroupedSessions } = this.partitionSessionsByGroup(sessions);
-
-        groups.forEach((group) => {
-            fragment.appendChild(
-                this.createGroupElement(group, groupedSessions.get(group.id) || [])
-            );
-        });
-
-        const ungroupedContainer = document.createElement('div');
-        ungroupedContainer.className = 'history-ungrouped-dropzone';
-        this.bindDropTarget(ungroupedContainer, null);
-
-        const pinnedUngroupedSessions = ungroupedSessions.filter(
-            (session) => session.isPinned === true
-        );
-        const unpinnedUngroupedSessions = ungroupedSessions.filter(
-            (session) => session.isPinned !== true
-        );
-        if (pinnedUngroupedSessions.length > 0) {
-            ungroupedContainer.appendChild(
-                this.createSessionSection(t('pinnedChat'), pinnedUngroupedSessions)
-            );
-        }
-
-        const { categories, categoryOrder } = categorizeSessionsByDate(unpinnedUngroupedSessions);
-        categoryOrder.forEach((categoryName) => {
-            ungroupedContainer.appendChild(
-                this.createSessionSection(categoryName, categories.get(categoryName) || [])
-            );
-        });
-
-        fragment.appendChild(ungroupedContainer);
-
-        this.listEl.replaceChildren(fragment);
-        this.focusEditingTitleInput();
+        this.focusEditingTitleInput(editor);
     }
 
     partitionSessionsByGroup(sessions) {
@@ -553,16 +464,16 @@ export class SidebarController {
         return sidebarRendering.createSessionSection(this, title, sessions);
     }
 
-    createGroupElement(group, sessions) {
-        return sidebarRendering.createGroupElement(this, group, sessions);
+    createGroupElement(group, sessions, isSearching) {
+        return sidebarRendering.createGroupElement(this, group, sessions, isSearching);
     }
 
     createGroupTitleEditor(group) {
         return titleEdit.createGroupTitleEditor(this, group);
     }
 
-    focusEditingTitleInput() {
-        titleEdit.focusEditingTitleInput(this);
+    focusEditingTitleInput(editor) {
+        titleEdit.focusEditingTitleInput(this, editor);
     }
 
     createSessionTitleEditor(session) {

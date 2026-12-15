@@ -35,6 +35,7 @@ export function appendContextCompressionNotice(container, text, options = {}) {
 
     if (options.scroll !== false) {
         setTimeout(() => {
+            if (noticeElement.parentNode !== container) return;
             container.scrollTo({
                 top: noticeElement.offsetTop - 20,
                 behavior: 'smooth',

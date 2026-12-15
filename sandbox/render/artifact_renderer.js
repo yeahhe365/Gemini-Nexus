@@ -1,13 +1,16 @@
 import { createPrefixedId } from '../../shared/utils/index.js';
 import {
+    LIVE_ARTIFACT_FOLLOWUP_EVENT,
     LIVE_ARTIFACT_MESSAGE_CHANNEL,
     normalizeLiveArtifactFollowupPayload,
 } from '../core/live_artifacts.js';
-import { LIVE_ARTIFACT_FOLLOWUP_EVENT } from '../core/live_artifacts.js';
 import { t } from '../core/i18n.js';
-import { sanitizeArtifactMarkup, buildArtifactSrcDoc } from './artifact_sanitize.js';
-import { getCodeLanguage } from './artifact_sanitize.js';
-import { getArtifactKind } from './artifact_sanitize.js';
+import {
+    sanitizeArtifactMarkup,
+    buildArtifactSrcDoc,
+    getCodeLanguage,
+    getArtifactKind,
+} from './artifact_sanitize.js';
 
 let mermaidLoader = () => import('mermaid');
 let mermaidModulePromise = null;
@@ -18,7 +21,12 @@ const graphvizCache = new Map();
 
 async function loadMermaidModule() {
     if (!mermaidModulePromise) {
-        mermaidModulePromise = mermaidLoader().then((module) => module.default || module);
+        mermaidModulePromise = mermaidLoader()
+            .then((module) => module.default || module)
+            .catch((error) => {
+                mermaidModulePromise = null;
+                throw error;
+            });
     }
     return mermaidModulePromise;
 }
@@ -41,8 +49,9 @@ async function loadGraphvizInstance() {
     return graphvizInstancePromise;
 }
 
-async function renderMermaidToSvg(code) {
+async function renderMermaidToSvg(code, body) {
     const mermaid = await loadMermaidModule();
+    if (!body.isConnected) return;
     mermaid.initialize({
         startOnLoad: false,
         securityLevel: 'strict',
@@ -61,6 +70,7 @@ async function renderMermaidToSvg(code) {
         }
     }
 
+    if (!body.isConnected) return;
     const result = await mermaid.render(createPrefixedId('mermaid_svg'), code);
     return result?.svg || '';
 }
@@ -127,7 +137,7 @@ function prepareGraphvizCode(code, themeKey = getGraphvizThemeKey()) {
     };
 }
 
-async function renderGraphvizToSvg(code) {
+async function renderGraphvizToSvg(code, body) {
     const source = String(code || '');
     if (!source.trim()) return '';
 
@@ -142,6 +152,7 @@ async function renderGraphvizToSvg(code) {
     }
 
     const vizInstance = await loadGraphvizInstance();
+    if (!body.isConnected) return;
     const svgElement = await vizInstance.renderSVGElement(prepared.code);
     svgElement.style.maxWidth = '100%';
     svgElement.style.height = 'auto';
@@ -181,65 +192,35 @@ function setPreviewSvg(body, svg) {
     body.innerHTML = svg;
 }
 
-function renderMermaidPreview(body, code, renderMermaid = renderMermaidToSvg, options = {}) {
-    const deferErrors = options.deferErrors === true;
+function renderDiagramPreview(body, kind, code, options) {
+    const isMermaid = kind === 'mermaid';
+    const render = isMermaid ? options.renderMermaid : options.renderGraphviz;
+    const defaultRender = isMermaid ? renderMermaidToSvg : renderGraphvizToSvg;
+    const deferErrors = isMermaid ? options.deferMermaidErrors : options.deferGraphvizErrors;
     setPreviewLoading(body);
 
-    Promise.resolve(renderMermaid(code))
+    Promise.resolve(render ? render(code) : defaultRender(code, body))
         .then((svg) => {
             if (!body.isConnected) return;
-            if (isMermaidErrorSvg(svg)) {
+            // Mermaid can report a syntax error as an SVG instead of rejecting.
+            if (isMermaid && isMermaidErrorSvg(svg)) {
                 throw new Error(t('liveArtifactPreviewFailed'));
             }
-
             const sanitizedSvg = sanitizeArtifactMarkup(svg, 'svg');
-            if (!sanitizedSvg) {
+            if (!sanitizedSvg && (isMermaid || String(code || '').trim())) {
                 setPreviewError(body, t('liveArtifactPreviewFailed'));
                 return;
             }
-
             setPreviewSvg(body, sanitizedSvg);
         })
         .catch((error) => {
             if (!body.isConnected) return;
-            if (deferErrors) {
+            if (deferErrors === true) {
                 setPreviewLoading(body);
                 return;
             }
-
-            const errorMessage = error instanceof Error ? error.message : '';
-            setPreviewError(body, errorMessage || t('liveArtifactPreviewFailed'));
-        });
-}
-
-function formatGraphvizErrorMessage(error) {
-    const message = error instanceof Error ? error.message : '';
-    return message.replace(/.*error:\s*/i, '') || t('liveArtifactPreviewFailed');
-}
-
-function renderGraphvizPreview(body, code, renderGraphviz = renderGraphvizToSvg, options = {}) {
-    const deferErrors = options.deferErrors === true;
-    setPreviewLoading(body);
-
-    Promise.resolve(renderGraphviz(code))
-        .then((svg) => {
-            if (!body.isConnected) return;
-            const sanitizedSvg = sanitizeArtifactMarkup(svg, 'svg');
-            if (!sanitizedSvg && String(code || '').trim()) {
-                setPreviewError(body, t('liveArtifactPreviewFailed'));
-                return;
-            }
-
-            setPreviewSvg(body, sanitizedSvg);
-        })
-        .catch((error) => {
-            if (!body.isConnected) return;
-            if (deferErrors) {
-                setPreviewLoading(body);
-                return;
-            }
-
-            setPreviewError(body, formatGraphvizErrorMessage(error));
+            const message = error instanceof Error ? error.message : '';
+            setPreviewError(body, isMermaid ? message : message.replace(/.*error:\s*/i, ''));
         });
 }
 
@@ -269,17 +250,8 @@ export function createLiveArtifactPreview(kind, code, options = {}) {
     body.className = `live-artifact-body live-artifact-body-${kind}`;
     preview.appendChild(body);
 
-    if (kind === 'mermaid') {
-        renderMermaidPreview(body, code, options.renderMermaid, {
-            deferErrors: options.deferMermaidErrors === true,
-        });
-        return preview;
-    }
-
-    if (kind === 'graphviz') {
-        renderGraphvizPreview(body, code, options.renderGraphviz, {
-            deferErrors: options.deferGraphvizErrors === true,
-        });
+    if (kind === 'mermaid' || kind === 'graphviz') {
+        renderDiagramPreview(body, kind, code, options);
         return preview;
     }
 

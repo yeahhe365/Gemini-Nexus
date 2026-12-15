@@ -73,8 +73,11 @@ export function handleSwitchTab(context, request, sender, sendResponse) {
     respondWithUiTask(sendResponse, async () => {
         const tabId = request.tabId || null;
         const manager = context.controlManager;
+        const ownerTabId = context.getTargetSidePanelTabId(request, sender);
         const epoch = manager?.getControlEpoch?.();
-        const stale = () => manager?.isControlEpochCurrent?.(epoch) === false;
+        const stale = () =>
+            manager?.isControlEpochCurrent?.(epoch) === false ||
+            manager?.isOwnedByAnotherPanel?.(ownerTabId);
         if (stale()) return { status: 'cancelled' };
         if (tabId && manager?.isTabControllable) {
             const controllable = await manager.isTabControllable(tabId);
@@ -84,7 +87,7 @@ export function handleSwitchTab(context, request, sender, sendResponse) {
         }
 
         if (manager) {
-            manager.setOwnerSidePanelTabId?.(context.getTargetSidePanelTabId(request, sender));
+            manager.setOwnerSidePanelTabId?.(ownerTabId);
             manager.setTargetTab(tabId);
         }
         if (tabId && request.switchVisual !== false) {

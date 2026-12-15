@@ -1,33 +1,29 @@
+import { DOM_IDS } from '../constants.js';
 import { getSettingsElement } from '../dom.js';
 
 export class AppearanceSection {
     constructor(callbacks) {
         this.callbacks = callbacks || {};
-        this.elements = {};
         this.queryElements();
         this.bindEvents();
     }
 
     queryElements() {
         this.elements = {
-            themeSelect: getSettingsElement('theme-select'),
-            languageSelect: getSettingsElement('language-select'),
+            themeSelect: getSettingsElement(DOM_IDS.THEME_SELECT),
+            languageSelect: getSettingsElement(DOM_IDS.LANGUAGE_SELECT),
         };
     }
 
     bindEvents() {
         const { themeSelect, languageSelect } = this.elements;
 
-        if (themeSelect) {
-            themeSelect.addEventListener('change', (event) =>
-                this.fire('onThemeChange', event.target.value)
-            );
-        }
-        if (languageSelect) {
-            languageSelect.addEventListener('change', (event) =>
-                this.fire('onLanguageChange', event.target.value)
-            );
-        }
+        themeSelect?.addEventListener('change', (event) =>
+            this.callbacks.onThemeChange?.(event.target.value)
+        );
+        languageSelect?.addEventListener('change', (event) =>
+            this.callbacks.onLanguageChange?.(event.target.value)
+        );
 
         window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
             if (themeSelect && themeSelect.value === 'system') {
@@ -54,9 +50,5 @@ export class AppearanceSection {
             applied = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         }
         document.documentElement.setAttribute('data-theme', applied);
-    }
-
-    fire(event, data) {
-        if (this.callbacks[event]) this.callbacks[event](data);
     }
 }

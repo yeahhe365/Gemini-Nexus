@@ -1,26 +1,14 @@
 import {
-    saveShortcutsToStorage,
-    saveThemeToStorage,
-    saveLanguageToStorage,
-    saveTextSelectionToStorage,
+    saveSettingsToStorage,
+    savePreferenceToStorage,
     requestTextSelectionFromStorage,
-    saveTextSelectionBlacklistToStorage,
     requestTextSelectionBlacklistFromStorage,
-    saveImageToolsBlacklistToStorage,
     requestImageToolsBlacklistFromStorage,
-    saveCustomSelectionToolsToStorage,
     requestCustomSelectionToolsFromStorage,
-    saveSidebarBehaviorToStorage,
-    saveSidePanelScopeToStorage,
-    saveImageToolsToStorage,
     requestImageToolsFromStorage,
-    saveGeneratedImageWatermarkRemovalToStorage,
     requestGeneratedImageWatermarkRemovalFromStorage,
-    saveAccountIndicesToStorage,
     requestAccountIndicesFromStorage,
-    saveContextSettingsToStorage,
     requestContextSettingsFromStorage,
-    saveConnectionSettingsToStorage,
     requestConnectionSettingsFromStorage,
     exportHistoryData,
     importHistoryData,
@@ -36,26 +24,24 @@ import { formatLogDownloadText } from './log_download.js';
 import {
     DEFAULT_CONTEXT_MODE,
     DEFAULT_CONTEXT_RECENT_TURNS,
-    DEFAULT_MCP_HTTP_URL,
-    DEFAULT_MCP_TRANSPORT,
-    DEFAULT_OFFICIAL_BASE_URL,
-    DEFAULT_OFFICIAL_MODELS,
     DEFAULT_PROVIDER,
     DEFAULT_SHORTCUTS,
     DEFAULT_SIDE_PANEL_SCOPE,
-    DEFAULT_THINKING_LEVEL,
+    normalizeContextRecentTurns,
     normalizeShortcutDefaults,
 } from '../../../shared/config/constants.js';
-import { createDefaultMcpServer } from '../../../shared/settings/connection.js';
-import { DEFAULT_WEB_THINKING_LEVEL } from '../../../shared/models/web_thinking.js';
-import { normalizeDedicatedApiSettingsPayload } from '../../../shared/settings/dedicated_providers.js';
+import { changedRowIds, mergeSettingsRows } from '../../../shared/settings/save_normalize.js';
 import { normalizeCustomSelectionTools } from '../../../shared/settings/selection_tools.js';
 import {
-    buildConnectionSettingsForSave,
-    buildContextSettingsForSave,
-    buildGeneralSettingsForSave,
-    normalizeRecentTurns,
-} from './settings_save.js';
+    connectionFormChanged,
+    createInitialConnection,
+    mergeSettingsDraft,
+} from './settings_draft.js';
+import { buildSettingsSave } from './settings_save.js';
+
+function preferenceKey(field) {
+    return 'gemini' + field[0].toUpperCase() + field.slice(1);
+}
 
 export class SettingsController {
     constructor(callbacks) {
@@ -78,86 +64,50 @@ export class SettingsController {
             recentTurns: DEFAULT_CONTEXT_RECENT_TURNS,
         };
 
-        this.connectionData = {
-            provider: DEFAULT_PROVIDER,
-            useOfficialApi: false,
-            webThinkingLevel: DEFAULT_WEB_THINKING_LEVEL,
-            webTemporaryChat: false,
-            officialBaseUrl: DEFAULT_OFFICIAL_BASE_URL,
-            apiKey: '',
-            officialModel: DEFAULT_OFFICIAL_MODELS,
-            thinkingLevel: DEFAULT_THINKING_LEVEL,
-            officialWebSearch: false,
-            openaiBaseUrl: '',
-            openaiApiKey: '',
-            openaiModel: '',
-            openaiSelectedModel: '',
-            openaiThinkingLevel: DEFAULT_THINKING_LEVEL,
-            openaiUseResponsesApi: false,
-            openaiWebSearch: false,
-            dedicatedApiProviders: normalizeDedicatedApiSettingsPayload(),
-            mcpEnabled: false,
-            mcpTransport: DEFAULT_MCP_TRANSPORT,
-            mcpServerUrl: DEFAULT_MCP_HTTP_URL,
-            mcpServers: [createDefaultMcpServer()],
-            mcpActiveServerId: null,
-        };
+        this.connectionData = createInitialConnection();
 
-        this.view = new SettingsView({
+        // Quick toggles write immediately. A failed quick write must be retried
+        // on Save even though the controller already shows the requested value.
+        this.unconfirmedPreferences = new Map();
+        this.view = new SettingsView(this.viewCallbacks());
+        this.review = new ModelReview(this.view.connection);
+        window.addEventListener('message', (event) => this.handleWindowMessage(event));
+    }
+
+    viewCallbacks() {
+        return {
             onOpen: () => this.handleOpen(),
-            onClose: () => this.review.reset(),
+            onClose: () => {
+                this.review.reset();
+                this.pendingSave = null;
+                this.connectionBaseline = null;
+            },
             onSave: (formData) => this.saveSettings(formData),
             onReset: () => this.resetSettings(),
 
             onThemeChange: (theme) => this.setTheme(theme),
             onLanguageChange: (lang) => this.setLanguage(lang),
 
-            onTextSelectionChange: (value) => {
-                this.textSelectionEnabled = value === 'on' || value === true;
-                saveTextSelectionToStorage(this.textSelectionEnabled);
-            },
-            onImageToolsChange: (value) => {
-                this.imageToolsEnabled = value === 'on' || value === true;
-                saveImageToolsToStorage(this.imageToolsEnabled);
-            },
-            onImageToolsBlacklistChange: (value) => {
-                this.imageToolsBlacklist = value || '';
-                saveImageToolsBlacklistToStorage(this.imageToolsBlacklist);
-            },
-            onGeneratedImageWatermarkRemovalChange: (value) => {
-                this.generatedImageWatermarkRemovalEnabled = value === 'on' || value === true;
-                saveGeneratedImageWatermarkRemovalToStorage(
-                    this.generatedImageWatermarkRemovalEnabled
-                );
-            },
-            onSidebarBehaviorChange: (value) => {
-                this.sidebarBehavior = value || 'auto';
-                saveSidebarBehaviorToStorage(this.sidebarBehavior);
-            },
-            onSidePanelScopeChange: (value) => {
-                this.sidePanelScope = value || DEFAULT_SIDE_PANEL_SCOPE;
-                saveSidePanelScopeToStorage(this.sidePanelScope);
-            },
-            onDownloadLogs: () => this.downloadLogs(),
-            onExportHistory: () => this.exportHistory(),
-            onImportHistory: (payload) => this.importHistory(payload),
-            onExportSettings: () => this.exportSettings(),
-            onImportSettings: (payload) => this.importSettings(payload),
-        });
+            onTextSelectionChange: (value) => this.savePreference('textSelectionEnabled', value),
+            onImageToolsChange: (value) => this.savePreference('imageToolsEnabled', value),
+            onImageToolsBlacklistChange: (value) =>
+                this.savePreference('imageToolsBlacklist', value),
+            onGeneratedImageWatermarkRemovalChange: (value) =>
+                this.savePreference('generatedImageWatermarkRemovalEnabled', value),
+            onSidebarBehaviorChange: (value) => this.savePreference('sidebarBehavior', value),
+            onSidePanelScopeChange: (value) => this.savePreference('sidePanelScope', value),
+            onDownloadLogs: () => sendToBackground({ action: 'GET_LOGS' }),
+            onExportHistory: exportHistoryData,
+            onImportHistory: importHistoryData,
+            onExportSettings: exportSettingsData,
+            onImportSettings: importSettingsData,
+        };
+    }
 
-        this.review = new ModelReview(this.view.connection);
-
-        window.addEventListener('message', (messageEvent) => {
-            const { action, payload } = messageEvent.data || {};
-            if (action === 'BACKGROUND_MESSAGE' && payload?.logs) {
-                this.saveLogFile(payload.logs);
-                return;
-            }
-            if (action === 'DATA_IMPORT_RESULT') {
-                this.handleDataImportResult(payload);
-                return;
-            }
-        });
+    handleWindowMessage(event) {
+        const { action, payload } = event.data || {};
+        if (action === 'BACKGROUND_MESSAGE' && payload?.logs) this.saveLogFile(payload.logs);
+        if (action === 'DATA_IMPORT_RESULT') this.handleDataImportResult(payload);
     }
 
     open(target = null) {
@@ -172,6 +122,7 @@ export class SettingsController {
     }
 
     handleOpen() {
+        this.connectionBaseline = null;
         this.view.setShortcuts(this.shortcuts);
         this.view.setLanguageValue(getLanguagePreference());
         this.refreshToggles();
@@ -181,8 +132,13 @@ export class SettingsController {
         this.view.setSidebarBehavior(this.sidebarBehavior);
         this.view.setSidePanelScope(this.sidePanelScope);
         this.view.setContextSettings(this.contextSettings);
-        this.view.setConnectionSettings(this.connectionData);
+        this.restoreConnectionForm();
 
+        this.requestStoredSettings();
+        this.refreshGithubMetadata();
+    }
+
+    requestStoredSettings() {
         requestTextSelectionFromStorage();
         requestTextSelectionBlacklistFromStorage();
         requestCustomSelectionToolsFromStorage();
@@ -194,90 +150,106 @@ export class SettingsController {
         // The picker was built from the active connection. A second async restore
         // here would replace the model draft as soon as the modal opens.
         if (!this.review.target) requestConnectionSettingsFromStorage();
-
-        this.refreshGithubMetadata();
     }
 
-    saveSettings(formData) {
-        const previousProvider =
-            this.connectionData.provider ||
-            (this.connectionData.useOfficialApi ? 'official' : 'web');
-        const generalSettings = buildGeneralSettingsForSave(formData);
-
-        this.shortcuts = generalSettings.shortcuts;
-        saveShortcutsToStorage(this.shortcuts);
-
-        this.textSelectionEnabled = generalSettings.textSelectionEnabled;
-        saveTextSelectionToStorage(this.textSelectionEnabled);
-
-        this.textSelectionBlacklist = generalSettings.textSelectionBlacklist;
-        saveTextSelectionBlacklistToStorage(this.textSelectionBlacklist);
-
-        this.customSelectionTools = generalSettings.customSelectionTools;
-        this.view.setCustomSelectionTools(this.customSelectionTools);
-        saveCustomSelectionToolsToStorage(this.customSelectionTools);
-
-        this.imageToolsEnabled = generalSettings.imageToolsEnabled;
-        saveImageToolsToStorage(this.imageToolsEnabled);
-
-        this.imageToolsBlacklist = generalSettings.imageToolsBlacklist;
-        saveImageToolsBlacklistToStorage(this.imageToolsBlacklist);
-
-        this.generatedImageWatermarkRemovalEnabled =
-            generalSettings.generatedImageWatermarkRemovalEnabled;
-        saveGeneratedImageWatermarkRemovalToStorage(this.generatedImageWatermarkRemovalEnabled);
-
-        this.accountIndices = generalSettings.accountIndices;
-        this.view.setAccountIndices(this.accountIndices);
-        saveAccountIndicesToStorage(this.accountIndices);
-
-        this.sidebarBehavior = generalSettings.sidebarBehavior;
-        saveSidebarBehaviorToStorage(this.sidebarBehavior);
-
-        this.sidePanelScope = generalSettings.sidePanelScope;
-        saveSidePanelScopeToStorage(this.sidePanelScope);
-
-        this.contextSettings = buildContextSettingsForSave(formData);
-        saveContextSettingsToStorage(this.contextSettings);
-
-        this.connectionData = buildConnectionSettingsForSave(
-            formData.connection,
-            this.connectionData,
-            this.review.target
-        );
-        this.review.reset();
-        saveConnectionSettingsToStorage(this.connectionData);
-
-        if (this.callbacks.onSettingsChanged) {
-            this.callbacks.onSettingsChanged(this.connectionData, {
-                providerChanged: previousProvider !== this.connectionData.provider,
-            });
+    restoreConnectionForm() {
+        const draft = this.connectionBaseline && this.view.connection.getData();
+        if (this.connectionBaseline && !draft) return; // Keep invalid headers editable.
+        this.view.setConnectionSettings(this.connectionData);
+        const base = structuredClone(this.view.connection.getData());
+        if (draft) {
+            const merged = mergeSettingsDraft(this.connectionBaseline, draft, base);
+            if (connectionFormChanged(base, merged)) this.view.setConnectionSettings(merged);
         }
+        this.connectionBaseline = base;
+    }
+
+    async savePreference(field, value) {
+        this[field] = value;
+        const key = preferenceKey(field);
+        const write = savePreferenceToStorage(key, field, value);
+        this.unconfirmedPreferences.set(key, write);
+        if (!this.pendingSave) this.view.clearSaveFeedback();
+        const saved = await write;
+        if (this.unconfirmedPreferences.get(key) !== write) return;
+        if (saved) {
+            this.unconfirmedPreferences.delete(key);
+            return;
+        }
+        if (this.pendingSave) return;
+        if (this.view.elements.modal?.classList.contains('visible'))
+            this.view.showSaveFeedback(false);
+        else this.callbacks.onSaveFailed?.();
+    }
+
+    // The restore for a previous keystroke may arrive while its successor is pending.
+    restorePreference(field, value) {
+        const key = preferenceKey(field);
+        if (this.unconfirmedPreferences.has(key) && this[field] !== value) return false;
+        this.unconfirmedPreferences.delete(key);
+        this[field] = value;
+        return true;
+    }
+
+    async saveSettings(formData) {
+        const previous = this.connectionData;
+        const changes = buildSettingsSave(formData, {
+            general: this,
+            context: this.contextSettings,
+            connection: previous,
+            connectionBaseline: this.connectionBaseline,
+            pendingModel: this.review.target,
+            unconfirmedPreferences: this.unconfirmedPreferences,
+        });
+        const save = saveSettingsToStorage(changes);
+        this.pendingSave = save;
+        const saved = await save;
+        if (this.pendingSave !== save) return false;
+        this.pendingSave = null;
+        if (!saved) return false;
+
+        this.unconfirmedPreferences.clear();
+        this.applySavedSettings(changes, previous, formData.connection);
+        return true;
+    }
+
+    applySavedSettings(changes, previousConnection, submittedConnection) {
+        const { general, context, connection, changedKeys, changedShortcuts, changedRows } =
+            changes;
+        // Other views may already have broadcast unrelated edits. Commit only the
+        // fields from this save, including individual shortcut assignments.
+        for (const name of changedShortcuts) this.shortcuts[name] = general.shortcuts[name];
+        if (changedKeys.includes('geminiAccountIndices'))
+            this.accountIndices = general.accountIndices;
+        if (changedKeys.includes('geminiCustomSelectionTools')) {
+            this.customSelectionTools = mergeSettingsRows(
+                this.customSelectionTools,
+                general.customSelectionTools,
+                changedRows.geminiCustomSelectionTools
+            );
+        }
+        if (changedKeys.includes('geminiTextSelectionBlacklist'))
+            this.textSelectionBlacklist = general.textSelectionBlacklist;
+        if (changedKeys.includes('geminiContextMode')) this.contextSettings.mode = context.mode;
+        if (changedKeys.includes('geminiContextRecentTurns'))
+            this.contextSettings.recentTurns = context.recentTurns;
+        // chrome.storage.onChanged can arrive before the acknowledgement. Its
+        // complete payload also includes other panels' latest picker choices.
+        if (this.connectionData === previousConnection) {
+            this.connectionData = connection;
+            this.connectionBaseline = structuredClone(submittedConnection);
+        }
+        this.review.reset();
+        this.view.setAccountIndices(this.accountIndices);
+        this.view.setCustomSelectionTools(this.customSelectionTools);
+        this.callbacks.onSettingsChanged?.(this.connectionData, {
+            providerChanged: previousConnection.provider !== this.connectionData.provider,
+        });
     }
 
     resetSettings() {
         this.view.setShortcuts(this.defaultShortcuts);
         this.view.setAccountIndices('0');
-    }
-
-    downloadLogs() {
-        sendToBackground({ action: 'GET_LOGS' });
-    }
-
-    exportHistory() {
-        exportHistoryData();
-    }
-
-    importHistory(payload) {
-        importHistoryData(payload);
-    }
-
-    exportSettings() {
-        exportSettingsData();
-    }
-
-    importSettings(payload) {
-        importSettingsData(payload);
     }
 
     handleDataImportResult(result) {
@@ -320,28 +292,32 @@ export class SettingsController {
 
     setTheme(theme) {
         this.view.applyVisualTheme(theme);
-        saveThemeToStorage(theme);
+        this.savePreference('theme', theme);
     }
 
     updateTheme(theme) {
+        if (!this.restorePreference('theme', theme)) return;
         this.view.setThemeValue(theme);
     }
 
     setLanguage(newLang) {
         setLanguagePreference(newLang);
-        saveLanguageToStorage(newLang);
+        this.savePreference('language', newLang);
         document.dispatchEvent(new CustomEvent('gemini-language-changed'));
     }
 
     updateLanguage(lang) {
+        if (!this.restorePreference('language', lang)) return;
         setLanguagePreference(lang);
-        this.view.setLanguageValue(lang);
+        this.view.setLanguageValue(getLanguagePreference());
         document.dispatchEvent(new CustomEvent('gemini-language-changed'));
     }
 
     updateShortcuts(payload) {
+        const previous = this.shortcuts;
         this.shortcuts = normalizeShortcutDefaults(payload);
-        this.view.setShortcuts(this.shortcuts);
+        const draft = this.view.shortcuts.getData();
+        this.view.setShortcuts(mergeSettingsDraft(previous, draft, this.shortcuts));
     }
 
     refreshToggles() {
@@ -354,46 +330,57 @@ export class SettingsController {
     }
 
     updateTextSelection(enabled) {
-        this.textSelectionEnabled = enabled;
+        if (!this.restorePreference('textSelectionEnabled', enabled)) return;
         this.refreshToggles();
     }
 
     updateTextSelectionBlacklist(value) {
+        const input = this.view.general.elements.textSelectionBlacklistInput;
+        const editing = this.connectionBaseline && input?.value !== this.textSelectionBlacklist;
         this.textSelectionBlacklist = value || '';
-        this.view.setTextSelectionBlacklist(this.textSelectionBlacklist);
+        if (!editing) this.view.setTextSelectionBlacklist(this.textSelectionBlacklist);
     }
 
     updateCustomSelectionTools(tools) {
+        const draft = this.view.general.getCustomSelectionTools();
+        const edits = changedRowIds(this.customSelectionTools, draft);
         this.customSelectionTools = normalizeCustomSelectionTools(tools);
-        this.view.setCustomSelectionTools(this.customSelectionTools);
+        const merged = mergeSettingsRows(this.customSelectionTools, draft, edits);
+        if (JSON.stringify(merged) !== JSON.stringify(draft))
+            this.view.general.renderCustomSelectionTools(merged);
     }
 
     updateImageTools(enabled) {
-        // Sandbox cannot use chrome.storage — blacklist is restored separately via
-        // RESTORE_IMAGE_TOOLS_BLACKLIST from the parent sidepanel bridge.
-        this.imageToolsEnabled = enabled;
+        if (!this.restorePreference('imageToolsEnabled', enabled)) return;
         this.refreshToggles();
     }
 
     updateImageToolsBlacklist(blacklist) {
-        this.imageToolsBlacklist = blacklist || '';
+        if (!this.restorePreference('imageToolsBlacklist', blacklist || '')) return;
         this.refreshToggles();
     }
 
     updateGeneratedImageWatermarkRemoval(enabled) {
-        this.generatedImageWatermarkRemovalEnabled = enabled !== false;
+        if (!this.restorePreference('generatedImageWatermarkRemovalEnabled', enabled !== false))
+            return;
         this.refreshToggles();
     }
 
     updateConnectionSettings(settings) {
-        this.connectionData = { ...this.connectionData, ...settings };
+        const previous = this.connectionData;
+        this.connectionData = { ...previous, ...settings };
 
         if (!this.connectionData.provider) {
             if (settings.useOfficialApi === true) this.connectionData.provider = 'official';
             else this.connectionData.provider = DEFAULT_PROVIDER;
         }
 
-        if (!this.review.target) this.view.setConnectionSettings(this.connectionData);
+        if (
+            !this.review.target &&
+            (!this.view.connection.activeProvider || connectionFormChanged(previous, settings))
+        ) {
+            this.restoreConnectionForm();
+        }
     }
 
     updateAppVersion(version) {
@@ -402,59 +389,52 @@ export class SettingsController {
     }
 
     updateSidePanelScope(scope) {
-        this.sidePanelScope = scope || DEFAULT_SIDE_PANEL_SCOPE;
+        if (!this.restorePreference('sidePanelScope', scope || DEFAULT_SIDE_PANEL_SCOPE)) return;
         this.view.setSidePanelScope(this.sidePanelScope);
     }
 
     updateContextSettings(settings) {
+        const previous = this.contextSettings;
+        const { contextModeSelect, contextRecentTurnsInput } = this.view.general.elements;
+        const draft = {
+            mode: contextModeSelect?.value || previous.mode,
+            recentTurns: normalizeContextRecentTurns(contextRecentTurnsInput?.value),
+        };
         this.contextSettings = {
             mode: settings?.mode === 'recent' ? 'recent' : DEFAULT_CONTEXT_MODE,
-            recentTurns: normalizeRecentTurns(settings?.recentTurns),
+            recentTurns: normalizeContextRecentTurns(settings?.recentTurns),
         };
-        this.view.setContextSettings(this.contextSettings);
+        this.view.setContextSettings(
+            this.connectionBaseline
+                ? mergeSettingsDraft(previous, draft, this.contextSettings)
+                : this.contextSettings
+        );
+    }
+
+    acceptMcpResult(result, fallbackError) {
+        const connection = this.view.connection;
+        if (!connection.matchesMcpRequest(result)) return false;
+        if (result.ok === true) return true;
+        connection.setMcpTestStatus(
+            formatT('mcpFailed', { error: result.error || fallbackError }),
+            true
+        );
+        return false;
     }
 
     updateMcpTestResult(result) {
-        if (
-            !this.view ||
-            !this.view.connection ||
-            typeof this.view.connection.setMcpTestStatus !== 'function'
-        )
-            return;
-
-        if (result && result.ok === true) {
-            const count = typeof result.toolsCount === 'number' ? result.toolsCount : 0;
-            this.view.connection.setMcpTestStatus(formatT('mcpConnectedTools', { count }), false);
-            return;
-        }
-
-        const errorMessage = result && result.error ? result.error : t('mcpConnectionFailed');
-        this.view.connection.setMcpTestStatus(formatT('mcpFailed', { error: errorMessage }), true);
+        if (!this.acceptMcpResult(result, t('mcpConnectionFailed'))) return;
+        const count = typeof result.toolsCount === 'number' ? result.toolsCount : 0;
+        this.view.connection.setMcpTestStatus(formatT('mcpConnectedTools', { count }), false);
     }
 
     updateMcpToolsResult(result) {
-        if (
-            !this.view ||
-            !this.view.connection ||
-            typeof this.view.connection.setMcpToolsList !== 'function'
-        )
-            return;
-
-        if (!result || result.ok !== true) {
-            const errorMessage = result && result.error ? result.error : t('mcpFetchToolsFailed');
-            this.view.connection.setMcpTestStatus(
-                formatT('mcpFailed', { error: errorMessage }),
-                true
-            );
-            return;
-        }
-
+        if (!this.acceptMcpResult(result, t('mcpFetchToolsFailed'))) return;
         this.view.connection.setMcpToolsList(
             result.serverId || null,
             result.transport || 'sse',
             result.url || '',
-            Array.isArray(result.tools) ? result.tools : [],
-            result.requestKey || null
+            result.tools
         );
     }
 
@@ -463,13 +443,15 @@ export class SettingsController {
     }
 
     updateSidebarBehavior(behavior) {
-        this.sidebarBehavior = behavior || 'auto';
+        if (!this.restorePreference('sidebarBehavior', behavior || 'auto')) return;
         this.view.setSidebarBehavior(this.sidebarBehavior);
     }
 
     updateAccountIndices(indicesString) {
-        this.accountIndices = indicesString || '0';
-        this.view.setAccountIndices(this.accountIndices);
+        const input = this.view.general.elements.accountIndicesInput;
+        const editing = this.connectionBaseline && input?.value !== this.accountIndices;
+        this.accountIndices = String(indicesString || '0');
+        if (!editing) this.view.setAccountIndices(this.accountIndices);
     }
 
     async refreshGithubMetadata() {

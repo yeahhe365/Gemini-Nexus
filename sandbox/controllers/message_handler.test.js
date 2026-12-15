@@ -20,10 +20,6 @@ vi.mock('../render/context_compression.js', () => ({
     appendContextCompressionNotice: vi.fn(),
 }));
 
-vi.mock('../../shared/dom/crop_image.js', () => ({
-    cropImage: vi.fn(),
-}));
-
 vi.mock('../core/i18n.js', () => ({
     t: (key) => key,
 }));
@@ -48,6 +44,7 @@ function createMessageHandlerHarness() {
         historyDiv: document.createElement('div'),
         followStreamingContent: vi.fn(),
         scrollToBottom: vi.fn(),
+        updateStatus: vi.fn(),
         setLoading: vi.fn(),
     };
 
@@ -55,7 +52,6 @@ function createMessageHandlerHarness() {
         isGenerating: true,
         generatingSessionId: 'session-1',
         prompt: {
-            isCancellationRecent: vi.fn(() => false),
             forceClearGenerating: vi.fn(() => {
                 app.isGenerating = false;
                 app.generatingSessionId = null;
@@ -76,6 +72,53 @@ function createMessageHandlerHarness() {
 describe('MessageHandler.handleGeminiReply', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+    });
+
+    it('shows Web stages only for the active side panel run and restores progress without a bubble', async () => {
+        const { handler, app, ui, sessionManager } = createMessageHandlerHarness();
+        const status = {
+            action: 'GEMINI_WEB_PROGRESS',
+            source: 'sidepanel',
+            sessionId: 'session-1',
+            stage: 'recovering',
+        };
+        await handler.handle({ ...status, source: 'toolbar' });
+        await handler.handle({ ...status, stage: 'unknown' });
+        await handler.handle({ ...status, sessionId: 'session-2' });
+        app.prompt.requestId = 'current';
+        await handler.handle({ ...status, requestId: 'previous' });
+        status.requestId = 'current';
+        expect(ui.updateStatus).not.toHaveBeenCalled();
+        await handler.handle(status);
+        expect(ui.updateStatus).toHaveBeenLastCalledWith('webRecovering');
+        expect(app.prompt.markGenerationActivity).toHaveBeenCalledOnce();
+        expect(handler.streamState.get('session-1')).toBeUndefined();
+        handler.resetStream();
+        expect(ui.updateStatus).toHaveBeenLastCalledWith('');
+        sessionManager.setCurrentId('session-2');
+        await handler.handle({ ...status, stage: 'reading' });
+        expect(ui.updateStatus).toHaveBeenLastCalledWith('');
+        sessionManager.setCurrentId('session-1');
+        handler.restoreStreamForSession('session-1');
+        expect(ui.updateStatus).toHaveBeenLastCalledWith('webReading');
+        expect(appendMessage).not.toHaveBeenCalled();
+        handler.handleGeminiReply({
+            sessionId: 'session-1',
+            status: 'error',
+            text: 'Already sent',
+            requestId: 'current',
+            webSent: true,
+            retryable: false,
+        });
+        expect(appendMessage.mock.calls[0].at(-1)).toMatchObject({
+            webSent: true,
+            retryable: false,
+            isError: true,
+        });
+        ui.updateStatus.mockClear();
+        await handler.handle(status);
+        expect(ui.updateStatus).not.toHaveBeenCalled();
+        expect(handler.webProgress).toBeNull();
     });
 
     it('renders a final reply even if storage already persisted that reply', () => {
@@ -386,15 +429,28 @@ describe('MessageHandler.handleStreamUpdate', () => {
         );
     });
 
-    it('scopes the cancellation check to the updating session', () => {
+    it.each([
+        'GEMINI_REPLY',
+        'GEMINI_STREAM_UPDATE',
+        'GEMINI_CONTEXT_STATUS',
+        'TOOL_OUTPUT_MESSAGE',
+        'TOOL_CALL_STATUS_MESSAGE',
+        'AGENT_INTERMEDIATE_MESSAGE',
+    ])('ignores an earlier %s in the same chat', async (action) => {
         const { app, handler } = createMessageHandlerHarness();
-
-        handler.handleStreamUpdate({
-            action: 'GEMINI_STREAM_UPDATE',
-            sessionId: 'session-1',
-            text: 'fresh tokens',
-        });
-
-        expect(app.prompt.isCancellationRecent).toHaveBeenCalledWith('session-1');
+        app.prompt.requestId = 'current';
+        for (const requestId of ['earlier', undefined]) {
+            await handler.handle({
+                action,
+                requestId,
+                sessionId: 'session-1',
+                status: 'cancelled',
+                text: 'stale',
+            });
+        }
+        expect(app.prompt.forceClearGenerating).not.toHaveBeenCalled();
+        expect(app.prompt.markGenerationActivity).not.toHaveBeenCalled();
+        expect(appendMessage).not.toHaveBeenCalled();
+        expect(handler.streamState.get('session-1')).toBeUndefined();
     });
 });

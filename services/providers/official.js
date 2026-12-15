@@ -7,9 +7,8 @@ import {
     normalizeUserAttachments,
 } from '../../shared/attachments/index.js';
 import { debugLog } from '../../shared/logging/debug.js';
-import { assertResponseOk } from './openai_response_extractors.js';
-import { readSseJson } from './sse.js';
-import { throwIfTruncated } from './shared/finish_reason.js';
+import { fetchApiStream, readApiStream } from './sse.js';
+import { assertReplyText, throwIfTruncated } from './shared/finish_reason.js';
 import { normalizeBaseUrl } from './shared/urls.js';
 import { normalizeOfficialModelId } from '../../shared/models/aliases.js';
 
@@ -299,14 +298,12 @@ export async function sendOfficialMessage(
         };
     }
 
-    const response = await fetch(url, {
+    const response = await fetchApiStream(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         signal,
     });
-
-    await assertResponseOk(response);
 
     let fullText = '';
     let fullThoughts = '';
@@ -317,17 +314,21 @@ export async function sendOfficialMessage(
     const sources = [];
     const seenSourceUrls = new Set();
 
-    await readSseJson(
+    await readApiStream(
         response,
         (streamEvent) => {
+            const feedback = streamEvent.promptFeedback;
+            if (feedback?.blockReason && feedback.blockReason !== 'BLOCK_REASON_UNSPECIFIED') {
+                throw new Error(
+                    `Prompt blocked: ${feedback.blockReasonMessage || feedback.blockReason}`
+                );
+            }
             const candidate =
                 streamEvent.candidates && streamEvent.candidates[0]
                     ? streamEvent.candidates[0]
                     : null;
 
-            if (candidate?.finishReason) {
-                finishReason = finishReason || candidate.finishReason;
-            }
+            if (candidate?.finishReason) finishReason = candidate.finishReason;
 
             if (candidate && candidate.groundingMetadata) {
                 extractGroundingSources(candidate.groundingMetadata).forEach((source) => {
@@ -366,6 +367,9 @@ export async function sendOfficialMessage(
     });
 
     throwIfTruncated(finishReason);
+    if (!dedupedFunctionCalls.length && !modelParts.some((part) => part.inlineData)) {
+        assertReplyText(fullText);
+    }
 
     return {
         text: fullText,

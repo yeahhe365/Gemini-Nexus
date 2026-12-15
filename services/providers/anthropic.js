@@ -5,9 +5,8 @@ import {
 } from '../../shared/attachments/index.js';
 import { DEDICATED_API_PROVIDERS } from '../../shared/config/constants.js';
 import { debugLog } from '../../shared/logging/debug.js';
-import { assertResponseOk } from './openai_response_extractors.js';
-import { readSseJson } from './sse.js';
-import { throwIfTruncated } from './shared/finish_reason.js';
+import { fetchApiStream, readApiStream } from './sse.js';
+import { assertReplyText, throwIfTruncated } from './shared/finish_reason.js';
 import {
     getMessageAttachments,
     assertCurrentAttachmentsSupported,
@@ -105,6 +104,19 @@ function getThinkingConfig(thinkingLevel, model) {
 }
 
 function applyAnthropicStreamEvent(streamEvent, state, onUpdate) {
+    if (streamEvent.type === 'message' && streamEvent.role === 'assistant') {
+        state.stopReason = streamEvent.stop_reason;
+        let text = '';
+        let thoughts = '';
+        for (const part of streamEvent.content || []) {
+            if (part.type === 'text') text += part.text || '';
+            if (part.type === 'thinking') thoughts += part.thinking || '';
+        }
+        if (text.length > state.text.length) state.text = text;
+        if (thoughts.length > state.thoughts.length) state.thoughts = thoughts;
+        onUpdate(state.text, state.thoughts);
+        return;
+    }
     if (streamEvent.type === 'content_block_delta') {
         const delta = streamEvent.delta || {};
         if (delta.type === 'text_delta' && delta.text) {
@@ -122,10 +134,6 @@ function applyAnthropicStreamEvent(streamEvent, state, onUpdate) {
             onUpdate(state.text, state.thoughts);
         }
         return;
-    }
-
-    if (streamEvent.type === 'error' && streamEvent.error?.message) {
-        state.error = streamEvent.error.message;
     }
 
     if (streamEvent.type === 'message_delta' && streamEvent.delta?.stop_reason) {
@@ -174,7 +182,7 @@ export async function sendAnthropicMessage(
     const url = `${baseUrl}/messages`;
     debugLog(`[Anthropic API] Requesting ${model} at ${url}...`);
 
-    const response = await fetch(url, {
+    const response = await fetchApiStream(url, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -189,16 +197,13 @@ export async function sendAnthropicMessage(
         signal,
     });
 
-    await assertResponseOk(response);
-
     const state = {
         text: '',
         thoughts: '',
-        error: null,
         stopReason: null,
     };
 
-    await readSseJson(
+    await readApiStream(
         response,
         (streamEvent) => {
             applyAnthropicStreamEvent(streamEvent, state, onUpdate);
@@ -206,11 +211,8 @@ export async function sendAnthropicMessage(
         signal
     );
 
-    if (state.error) {
-        throw new Error(state.error);
-    }
-
     throwIfTruncated(state.stopReason);
+    assertReplyText(state.text);
 
     return {
         text: state.text,

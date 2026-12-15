@@ -2,7 +2,7 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { modelCatalog, filterModelCatalog } from './model_catalog.js';
 import { HeaderTemplate } from './templates/header.js';
-import { initModelPicker } from './model_picker.js';
+import { initModelPicker, updateWebModelLocks } from './model_picker.js';
 import { setLanguagePreference } from '../core/i18n.js';
 
 const el = (id) => document.getElementById(id);
@@ -85,6 +85,66 @@ describe('cross-provider catalog', () => {
             setLanguagePreference('system');
         }
     });
+    it('locks the current Web model without changing the selection, active search or API rows', () => {
+        vi.useFakeTimers();
+        try {
+            picker.select.value = 'neon';
+            picker.sync();
+            type('neon');
+            setLanguagePreference('zh');
+            updateWebModelLocks(picker.select, { values: ['neon'], expiresAt: Date.now() + 500 });
+            expect(picker.select.value).toBe('neon');
+            expect(picker.select.options[2].disabled).toBe(true);
+            expect(picker.current.querySelector('.model-picker-lock svg')).not.toBeNull();
+            expect(picker.search.value).toBe('neon');
+            const [web, official, router] = picker.listbox.children;
+            expect(web.textContent).toContain('当前账号不可用');
+            expect(web.disabled).toBe(true);
+            expect(web.querySelector('.model-picker-lock svg')).not.toBeNull();
+            expect(web.getAttribute('aria-disabled')).toBe('true');
+            expect(official.disabled || router.disabled).toBe(false);
+            web.click();
+            press('Enter');
+            expect(change).not.toHaveBeenCalled();
+            expect(review).not.toHaveBeenCalled();
+            expect(picker.isOpen).toBe(true);
+            setLanguagePreference('en');
+            document.dispatchEvent(new Event('gemini-language-changed'));
+            expect(picker.listbox.children[0].textContent).toContain(
+                'Unavailable for this account'
+            );
+            press('ArrowDown');
+            const active = picker.activeIndex;
+            vi.advanceTimersByTime(500);
+            expect(picker.activeIndex).toBe(active);
+            expect(picker.listbox.children[0].disabled).toBe(false);
+            expect(picker.current.textContent).toBe('4 Neon');
+            expect(change).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+            setLanguagePreference('en');
+        }
+    });
+
+    it('blocks reviews for locked Web rows while preserving a matching API selection', () => {
+        picker.select.dataset.provider = 'openai';
+        picker.select.innerHTML = '<option value="neon">4 Neon</option>';
+        picker.sync();
+        type('neon');
+        updateWebModelLocks(picker.select, { values: ['neon'], expiresAt: Date.now() + 500 });
+        expect(picker.select.options[0].disabled).toBe(false);
+        expect(picker.current.querySelector('.model-picker-lock')).toBeNull();
+        const index = picker.rows.findIndex((row) => row.provider === 'web');
+        expect(picker.listbox.children[index].disabled).toBe(true);
+        picker.choose(index);
+        expect(review).not.toHaveBeenCalled();
+        updateWebModelLocks(picker.select, null);
+        picker.choose(index);
+        expect(review).toHaveBeenCalledWith(
+            expect.objectContaining({ provider: 'web', model: 'neon' })
+        );
+    });
+
     it('finds the same model from three providers and reviews without silently switching', () => {
         expect(document.activeElement).toBe(picker.search);
         type('neon');

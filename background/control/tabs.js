@@ -39,7 +39,8 @@ export async function getRequestTab(context, request, sender) {
         try {
             return await chrome.tabs.get(targetTabId);
         } catch {
-            // 静默降级:目标 tab 已关闭时回退到 sender.tab 或活动 tab
+            // A closed target must not redirect a quote or screenshot to another page.
+            return null;
         }
     }
 

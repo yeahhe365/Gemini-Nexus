@@ -86,14 +86,8 @@
             // rebuild/language-change stacked another set on document.
             this._boundPan = (event) => this.pan(event);
             this._boundEndPan = () => this.endPan();
-            this._boundKeyDown = (event) => {
-                if (event.key === 'Escape' && preview.classList.contains('visible')) {
-                    this.close();
-                }
-            };
             document.addEventListener('mousemove', this._boundPan);
             document.addEventListener('mouseup', this._boundEndPan);
-            document.addEventListener('keydown', this._boundKeyDown);
 
             const parent = this.askWindow?.parentNode || document.body;
             parent.appendChild(preview);
@@ -103,7 +97,7 @@
         }
 
         destroy() {
-            // Remove the document-level pan/keydown listeners that
+            // Remove the document-level pan listeners that
             // ensurePreview() attached, so rebuilding the toolbar (e.g. on a
             // language change) does not leave orphaned listeners on document.
             if (this._boundPan) {
@@ -113,10 +107,6 @@
             if (this._boundEndPan) {
                 document.removeEventListener('mouseup', this._boundEndPan);
                 this._boundEndPan = null;
-            }
-            if (this._boundKeyDown) {
-                document.removeEventListener('keydown', this._boundKeyDown);
-                this._boundKeyDown = null;
             }
             // Remove the resultText click delegation if we can identify it.
             if (this._boundResultClick && this.resultText) {
@@ -141,8 +131,13 @@
             this.resetTransform();
         }
 
+        isOpen() {
+            return this.imagePreview?.hidden === false;
+        }
+
         close() {
             if (!this.imagePreview) return;
+            this.endPan();
             this.imagePreview.classList.remove('visible');
             this.imagePreview.hidden = true;
             if (this.previewImage) this.previewImage.removeAttribute('src');

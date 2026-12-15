@@ -83,8 +83,8 @@ function bindCaptureButton(buttonId, app, ui, mode, getStatusText) {
     const button = document.getElementById(buttonId);
     if (!button) return;
     button.addEventListener('click', () => {
-        app.setCaptureMode(mode);
-        sendToBackground({ action: 'INITIATE_CAPTURE', mode, source: 'sidepanel' });
+        const requestId = app.setCaptureMode(mode);
+        sendToBackground({ action: 'INITIATE_CAPTURE', mode, source: 'sidepanel', requestId });
         ui.updateStatus(getStatusText());
         closeMenu('capture-menu', 'capture-menu-btn');
     });
@@ -136,7 +136,7 @@ export function bindToolButtonEvents(app, ui) {
     const quoteBtn = document.getElementById('quote-btn');
     if (quoteBtn) {
         quoteBtn.addEventListener('click', () => {
-            sendToBackground({ action: 'GET_ACTIVE_SELECTION' });
+            app.requestSelection();
             if (ui.inputFn) ui.inputFn.focus();
         });
     }
@@ -149,9 +149,12 @@ export function bindToolButtonEvents(app, ui) {
     const screenCaptureBtn = document.getElementById('screen-capture-btn');
     if (screenCaptureBtn) {
         screenCaptureBtn.addEventListener('click', () => {
-            app.setCaptureMode('screen_capture');
+            const requestId = app.setCaptureMode('screen_capture');
             // Chrome extension sandbox: postMessage target must be '*'
-            window.parent.postMessage({ action: 'REQUEST_SCREEN_CAPTURE' }, '*');
+            window.parent.postMessage(
+                { action: 'REQUEST_SCREEN_CAPTURE', payload: { requestId } },
+                '*'
+            );
             ui.updateStatus(t('selectScreenCapture'));
             closeMenu('capture-menu', 'capture-menu-btn');
         });

@@ -1,4 +1,6 @@
+import { saveSidePanelSessionBinding } from './bridge_storage.js';
 import { CONNECTION_STORAGE_KEYS } from '../../shared/settings/connection.js';
+import { WEB_AVAILABILITY_KEYS } from '../../shared/models/web_models.js';
 import { getRuntimeLastErrorMessage } from '../../shared/logging/runtime_error.js';
 import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../../shared/settings/selection_tools.js';
 import {
@@ -69,16 +71,7 @@ function logStorageWriteError(error) {
 function safeSetStorage(storageArea, update) {
     try {
         const writeResult = storageArea.set(update);
-        writeResult?.catch?.(logStorageWriteError);
-    } catch (error) {
-        logStorageWriteError(error);
-    }
-}
-
-function safeRemoveStorage(storageArea, keys) {
-    try {
-        const writeResult = storageArea.remove(keys);
-        writeResult?.catch?.(logStorageWriteError);
+        return writeResult?.catch?.(logStorageWriteError);
     } catch (error) {
         logStorageWriteError(error);
     }
@@ -94,7 +87,10 @@ export class StateManager {
     constructor(frameManager) {
         this.frame = frameManager;
         this.localStorageData = null;
+        this.pendingLocalChanges = {};
         this.sessionStorageData = null;
+        this.windowId = null;
+        this.tabLookup = 0;
         this.ownerTabId = getOwnerTabIdFromLocation();
         this.isStandalonePage = isStandalonePageFromLocation();
         this.hostTabId = null;
@@ -108,10 +104,9 @@ export class StateManager {
             [
                 'geminiSessions',
                 'geminiGroups',
-                'pendingSessionId',
-                'pendingMode',
                 'geminiShortcuts',
-                'pendingImage',
+                'geminiTheme',
+                'geminiLanguage',
                 'geminiSidebarBehavior',
                 'geminiSidebarExpanded',
                 'geminiSidePanelScope',
@@ -121,7 +116,7 @@ export class StateManager {
                 'geminiImageToolsEnabled',
                 'geminiImageToolsBlacklist',
                 'geminiGeneratedImageWatermarkRemovalEnabled',
-                'geminiAccountIndices',
+                ...WEB_AVAILABILITY_KEYS,
                 ...CONNECTION_STORAGE_KEYS,
                 'geminiContextMode',
                 'geminiContextRecentTurns',
@@ -130,10 +125,14 @@ export class StateManager {
                 const errorMessage = getRuntimeLastErrorMessage();
                 if (errorMessage) {
                     console.warn('Failed to load side panel local state:', errorMessage);
+                    this.localReadFailed = true;
                     this.localStorageData = {};
                 } else {
                     this.localStorageData = result || {};
                 }
+                // Other views can save settings or sessions during the initial read.
+                this.syncLocalStorageChanges(this.pendingLocalChanges);
+                this.pendingLocalChanges = null;
                 this.trySendInitData();
             }
         );
@@ -142,9 +141,9 @@ export class StateManager {
             const errorMessage = getRuntimeLastErrorMessage();
             if (errorMessage) {
                 console.warn('Failed to load side panel session state:', errorMessage);
-                this.sessionStorageData = { geminiSidePanelSessionBindings: {} };
+                this.sessionStorageData ??= { geminiSidePanelSessionBindings: {} };
             } else {
-                this.sessionStorageData = result || { geminiSidePanelSessionBindings: {} };
+                this.sessionStorageData ??= result || { geminiSidePanelSessionBindings: {} };
             }
             this.trySendInitData();
         });
@@ -161,26 +160,17 @@ export class StateManager {
         if (this.hasFixedTabContext() || this.isStandalonePage) {
             this.trySendInitData();
         } else {
-            chrome.tabs.query({ currentWindow: true }, (tabs) => {
-                const errorMessage = getRuntimeLastErrorMessage();
-                if (errorMessage) {
-                    console.warn('Failed to resolve active side panel tab:', errorMessage);
-                    this.currentTabId = null;
-                } else {
-                    const tab = getContextTabFromTabs(tabs);
-                    this.currentTabId = this.getContextTabId(tab, null);
-                }
-                this.trySendInitData();
-            });
+            this.resolveWindowTab();
         }
 
         chrome.storage.onChanged.addListener((changes, areaName) => {
             if (areaName === 'session' && changes.geminiSidePanelSessionBindings) {
-                this.sessionStorageData = {
-                    geminiSidePanelSessionBindings:
-                        changes.geminiSidePanelSessionBindings.newValue || {},
-                };
-                this.postCurrentTabContext();
+                const before = this.getSessionBindings()[this.currentTabId];
+                const bindings = changes.geminiSidePanelSessionBindings.newValue || {};
+                this.sessionStorageData = { geminiSidePanelSessionBindings: bindings };
+                if (this.currentTabId && before !== bindings[this.currentTabId]) {
+                    this.postCurrentTabContext();
+                }
                 return;
             }
 
@@ -189,9 +179,14 @@ export class StateManager {
             }
         });
 
-        chrome.tabs.onActivated.addListener(({ tabId }) => {
+        chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
             if (this.hasFixedTabContext()) return;
             if (this.isStandalonePage) return;
+            if (this.currentTabId === undefined || (windowId != null && this.windowId == null)) {
+                this.resolveWindowTab();
+                return;
+            }
+            if (windowId != null && windowId !== this.windowId) return;
 
             this.updateCurrentTabFromActivatedTab(tabId);
         });
@@ -215,17 +210,7 @@ export class StateManager {
             if (this.hasFixedTabContext()) return;
             if (this.isStandalonePage) return;
 
-            if (this.currentTabId === tabId) {
-                chrome.tabs.query({ currentWindow: true }, (tabs) => {
-                    if (getRuntimeLastErrorMessage()) {
-                        this.currentTabId = null;
-                    } else {
-                        const tab = getContextTabFromTabs(tabs);
-                        this.currentTabId = this.getContextTabId(tab, null);
-                    }
-                    this.postCurrentTabContext();
-                });
-            }
+            if (this.currentTabId === tabId) this.resolveWindowTab();
         });
 
         setTimeout(() => {
@@ -268,53 +253,41 @@ export class StateManager {
                 'system',
             appVersion: `v${chrome.runtime.getManifest().version}`,
         });
+        // Refresh the shell cache when settings changed while the panel was closed.
+        for (const key of ['geminiTheme', 'geminiLanguage']) {
+            if (this.localStorageData[key])
+                applyLocalPreferenceSideEffects(key, this.localStorageData[key]);
+        }
         cacheSidebarExpandedPreference(this.localStorageData.geminiSidebarExpanded);
 
         restoreMessages.beforeTabContext.forEach((message) => this.frame.postMessage(message));
         this.postCurrentTabContext();
         restoreMessages.afterTabContext.forEach((message) => this.frame.postMessage(message));
+        if (this.localReadFailed) this.frame.postMessage({ action: 'HISTORY_LOAD_FAILED' });
 
-        this.replayPendingSidePanelActions();
-
-        restoreMessages.afterPendingActions.forEach((message) => this.frame.postMessage(message));
+        this.takePendingAction();
     }
 
-    replayPendingSidePanelActions() {
-        if (!this.localStorageData) return;
-
-        if (this.localStorageData.pendingSessionId) {
-            this.frame.postMessage({
-                action: 'BACKGROUND_MESSAGE',
-                payload: {
-                    action: 'SWITCH_SESSION',
-                    sessionId: this.localStorageData.pendingSessionId,
-                },
+    async takePendingAction() {
+        const tabId = this.currentTabId;
+        if (!this.hasInitialized || this.isStandalonePage || !tabId) return;
+        try {
+            const payload = await chrome.runtime.sendMessage?.({
+                action: 'TAKE_SIDE_PANEL_ACTION',
+                tabId,
             });
-            safeRemoveStorage(chrome.storage.local, 'pendingSessionId');
-            delete this.localStorageData.pendingSessionId;
-        }
-
-        if (this.localStorageData.pendingImage) {
-            this.frame.postMessage({
-                action: 'BACKGROUND_MESSAGE',
-                payload: this.localStorageData.pendingImage,
-            });
-            safeRemoveStorage(chrome.storage.local, 'pendingImage');
-            delete this.localStorageData.pendingImage;
-        }
-
-        if (this.localStorageData.pendingMode === 'browser_control') {
-            this.frame.postMessage({
-                action: 'BACKGROUND_MESSAGE',
-                payload: { action: 'ACTIVATE_BROWSER_CONTROL' },
-            });
-            safeRemoveStorage(chrome.storage.local, 'pendingMode');
-            delete this.localStorageData.pendingMode;
+            if (!payload || tabId !== this.currentTabId) return;
+            this.frame.postMessage({ action: 'BACKGROUND_MESSAGE', payload });
+        } catch (error) {
+            console.warn('Failed to read pending side panel action:', error);
         }
     }
 
     syncLocalStorageChanges(changes) {
-        if (!this.localStorageData) return;
+        if (!this.localStorageData) {
+            Object.assign(this.pendingLocalChanges, changes);
+            return;
+        }
 
         const changedKeys = Object.keys(changes);
         for (const key of changedKeys) {
@@ -338,8 +311,6 @@ export class StateManager {
             cacheSidebarExpandedPreference(this.localStorageData.geminiSidebarExpanded);
         }
 
-        this.replayPendingSidePanelActions();
-
         createLocalStorageRestoreMessages(this.localStorageData, changedKeys).forEach((message) =>
             this.frame.postMessage(message)
         );
@@ -350,22 +321,23 @@ export class StateManager {
     }
 
     save(key, value) {
-        if (this.localStorageData) this.localStorageData[key] = value;
-
-        const update = {};
-        update[key] = value;
-        safeSetStorage(chrome.storage.local, update);
-        applyLocalPreferenceSideEffects(key, value);
+        return this.saveMany({ [key]: value });
     }
 
     saveMany(update) {
         if (!update || typeof update !== 'object' || Array.isArray(update)) return;
 
+        // History callers handle write failures under the lock. Only onChanged
+        // may put these writes in the cache, once Chrome has committed them.
+        if (Object.hasOwn(update, 'geminiSessions') || Object.hasOwn(update, 'geminiGroups')) {
+            return chrome.storage.local.set(update);
+        }
+
         for (const [key, value] of Object.entries(update)) {
             if (this.localStorageData) this.localStorageData[key] = value;
             applyLocalPreferenceSideEffects(key, value);
         }
-        safeSetStorage(chrome.storage.local, update);
+        return safeSetStorage(chrome.storage.local, update);
     }
 
     getCurrentTabId() {
@@ -385,7 +357,25 @@ export class StateManager {
         return Number.isInteger(tab.id) && tab.id > 0 ? tab.id : fallback;
     }
 
+    resolveWindowTab() {
+        const lookup = ++this.tabLookup;
+        chrome.tabs.query({ currentWindow: true }, (tabs) => {
+            const errorMessage = getRuntimeLastErrorMessage();
+            if (lookup !== this.tabLookup) return;
+            if (errorMessage) {
+                console.warn('Failed to resolve active side panel tab:', errorMessage);
+                this.currentTabId = null;
+            } else {
+                this.windowId = tabs?.[0]?.windowId ?? this.windowId;
+                this.currentTabId = this.getContextTabId(getContextTabFromTabs(tabs), null);
+            }
+            if (this.hasInitialized) this.postCurrentTabContext();
+            else this.trySendInitData();
+        });
+    }
+
     updateCurrentTabFromActivatedTab(tabId) {
+        const lookup = ++this.tabLookup;
         if (!Number.isInteger(tabId) || tabId <= 0) {
             this.currentTabId = null;
             this.postCurrentTabContext();
@@ -400,7 +390,7 @@ export class StateManager {
 
         try {
             chrome.tabs.get(tabId, (tab) => {
-                if (chrome.runtime?.lastError) return;
+                if (chrome.runtime?.lastError || lookup !== this.tabLookup) return;
                 const nextTabId = this.getContextTabId(tab, this.currentTabId ?? null);
                 if (nextTabId === this.currentTabId) return;
 
@@ -468,14 +458,6 @@ export class StateManager {
     }
 
     removeSessionBinding(tabId) {
-        if (!Number.isInteger(tabId) || tabId <= 0) return;
-
-        const sessionBindings = this.getSessionBindings();
-        if (!Object.prototype.hasOwnProperty.call(sessionBindings, tabId)) return;
-
-        const nextBindings = { ...sessionBindings };
-        delete nextBindings[tabId];
-        this.sessionStorageData = { geminiSidePanelSessionBindings: nextBindings };
-        safeSetStorage(chrome.storage.session, { geminiSidePanelSessionBindings: nextBindings });
+        return saveSidePanelSessionBinding({ tabId, sessionId: null });
     }
 }
