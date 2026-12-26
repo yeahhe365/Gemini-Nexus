@@ -1,5 +1,10 @@
 # Changelog
 
+## v5.8.17 - 2026-12-26
+
+- 更新 Anthropic 与 OpenRouter 的预置模型：Claude Sonnet 5.6、Claude Opus 5.6、DeepSeek V4.1 Flash 1214。Anthropic 默认模型改为 Claude Sonnet 5.6。
+- 旧版本保存的默认模型列表会自动迁移到新列表；手动选择过的 5.5 等旧模型保持不变。
+
 ## v5.8.16 - 2026-12-15
 
 - 减少聊天界面向侧栏传递的数据。重命名、置顶和移动聊天只发送改动的字段，发送和编辑消息只传当前会话。保留其他窗口的最新回复和分组。

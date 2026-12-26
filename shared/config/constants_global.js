@@ -96,7 +96,7 @@
         );
     }
 
-    // API presets checked 2026-12-14. IDs are scoped to a provider. The first
+    // API presets checked 2026-12-26. IDs are scoped to a provider. The first
     // entry is the default. Web modes use a separate catalog.
     const PRESETS = {
         official: {
@@ -121,9 +121,9 @@
             'openai/gpt-6.2-sol': 'GPT-6.2 Sol',
             'openai/gpt-6.3-astra': 'GPT-6.3 Astra',
             'google/gemini-4-neon': 'Gemini 4 Neon',
-            'anthropic/claude-sonnet-5.5': 'Claude Sonnet 5.5',
-            'anthropic/claude-opus-5.5': 'Claude Opus 5.5',
-            'deepseek/deepseek-v4.1-flash-1017': 'DeepSeek V4.1 Flash 1017',
+            'anthropic/claude-sonnet-5.6': 'Claude Sonnet 5.6',
+            'anthropic/claude-opus-5.6': 'Claude Opus 5.6',
+            'deepseek/deepseek-v4.1-flash-1214': 'DeepSeek V4.1 Flash 1214',
             'qwen/qwen4-max': 'Qwen4 Max',
             'z-ai/glm-5.4': 'GLM-5.4',
         },
@@ -135,8 +135,8 @@
             'qwen3.7-plus': 'Qwen3.7 Plus',
         },
         anthropic: {
-            'claude-sonnet-5-5': 'Claude Sonnet 5.5',
-            'claude-opus-5-5': 'Claude Opus 5.5',
+            'claude-sonnet-5-6': 'Claude Sonnet 5.6',
+            'claude-opus-5-6': 'Claude Opus 5.6',
             'claude-haiku-5-5': 'Claude Haiku 5.5',
             'claude-fable-5-2': 'Claude Fable 5.2',
         },
@@ -174,9 +174,13 @@
         openrouter: [
             'openai/gpt-5.6-terra, anthropic/claude-sonnet-5, deepseek/deepseek-v4-flash',
             'openai/gpt-5.6-terra, anthropic/claude-sonnet-5, google/gemini-3.1-pro, deepseek/deepseek-v4-flash',
+            'openai/gpt-6.1-terra, openai/gpt-6.2-sol, openai/gpt-6.3-astra, google/gemini-4-neon, anthropic/claude-sonnet-5.5, anthropic/claude-opus-5.5, deepseek/deepseek-v4.1-flash-1017, qwen/qwen4-max, z-ai/glm-5.4',
         ],
         dashscope: ['qwen3.8-max, qwen3.8-flash-next, qwen3.7-max, qwen3-vl-plus, qwq-plus'],
-        anthropic: ['claude-sonnet-5, claude-opus-5, claude-fable-5-1, claude-haiku-4-5'],
+        anthropic: [
+            'claude-sonnet-5, claude-opus-5, claude-fable-5-1, claude-haiku-4-5',
+            'claude-sonnet-5-5, claude-opus-5-5, claude-haiku-5-5, claude-fable-5-2',
+        ],
         zhipu: ['glm-5.3, glm-5.2, glm-5.1, glm-5'],
     };
     const SUPERSEDED = {

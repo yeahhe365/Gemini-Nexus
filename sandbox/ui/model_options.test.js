@@ -34,12 +34,12 @@ describe('model options preferred selection', () => {
             label: 'Gemini 4 Neon',
         });
         expect(createModelOptions({ provider: 'anthropic' })).toContainEqual({
-            value: 'claude-sonnet-5-5',
-            label: 'Claude Sonnet 5.5',
+            value: 'claude-sonnet-5-6',
+            label: 'Claude Sonnet 5.6',
         });
         expect(createModelOptions({ provider: 'openrouter' })).toContainEqual({
-            value: 'anthropic/claude-sonnet-5.5',
-            label: 'Claude Sonnet 5.5',
+            value: 'anthropic/claude-sonnet-5.6',
+            label: 'Claude Sonnet 5.6',
         });
         expect(createModelOptions({ provider: 'openai', openaiModel: 'custom-model' })).toEqual([
             { value: 'custom-model', label: 'custom-model' },

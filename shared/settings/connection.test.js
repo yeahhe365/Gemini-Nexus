@@ -57,7 +57,7 @@ describe('connection settings helpers', () => {
                     provider: 'openrouter',
                     baseUrl: 'https://openrouter.ai/api/v1',
                     apiKey: '',
-                    model: 'openai/gpt-6.1-terra, openai/gpt-6.2-sol, openai/gpt-6.3-astra, google/gemini-4-neon, anthropic/claude-sonnet-5.5, anthropic/claude-opus-5.5, deepseek/deepseek-v4.1-flash-1017, qwen/qwen4-max, z-ai/glm-5.4',
+                    model: 'openai/gpt-6.1-terra, openai/gpt-6.2-sol, openai/gpt-6.3-astra, google/gemini-4-neon, anthropic/claude-sonnet-5.6, anthropic/claude-opus-5.6, deepseek/deepseek-v4.1-flash-1214, qwen/qwen4-max, z-ai/glm-5.4',
                     selectedModel: '',
                     thinkingLevel: 'low',
                     webSearch: false,
@@ -77,7 +77,7 @@ describe('connection settings helpers', () => {
                     provider: 'anthropic',
                     baseUrl: 'https://api.anthropic.com/v1',
                     apiKey: '',
-                    model: 'claude-sonnet-5-5, claude-opus-5-5, claude-haiku-5-5, claude-fable-5-2',
+                    model: 'claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5, claude-fable-5-2',
                     selectedModel: '',
                     thinkingLevel: 'low',
                     webSearch: false,
@@ -350,5 +350,30 @@ describe('connection settings helpers', () => {
         });
         expect(data.dedicatedApiProviders.dashscope.model).toBe('qwq-plus, my-model');
         expect(data.openaiModel).toBe('custom, gpt-5.6-terra');
+    });
+    it('adds the 5.6 Claude presets while keeping a previously chosen 5.5 model', () => {
+        const saved = {
+            geminiAnthropicModel:
+                'claude-sonnet-5-5, claude-opus-5-5, claude-haiku-5-5, claude-fable-5-2',
+            geminiAnthropicSelectedModel: 'claude-opus-5-5',
+            geminiOpenrouterModel:
+                'openai/gpt-6.1-terra, openai/gpt-6.2-sol, openai/gpt-6.3-astra, google/gemini-4-neon, anthropic/claude-sonnet-5.5, anthropic/claude-opus-5.5, deepseek/deepseek-v4.1-flash-1017, qwen/qwen4-max, z-ai/glm-5.4',
+            geminiOpenrouterSelectedModel: 'anthropic/claude-sonnet-5.5',
+        };
+        const next = createConnectionSettingsPayload(saved).dedicatedApiProviders;
+        expect(next.anthropic).toMatchObject({
+            model: 'claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5, claude-fable-5-2, claude-opus-5-5',
+            selectedModel: 'claude-opus-5-5',
+        });
+        expect(next.openrouter.model).toContain(
+            'anthropic/claude-sonnet-5.6, anthropic/claude-opus-5.6, deepseek/deepseek-v4.1-flash-1214'
+        );
+        expect(next.openrouter.model.endsWith(', anthropic/claude-sonnet-5.5')).toBe(true);
+        expect(next.openrouter.selectedModel).toBe('anthropic/claude-sonnet-5.5');
+        expect(
+            createConnectionSettingsPayload(
+                createConnectionStorageUpdate({ dedicatedApiProviders: next })
+            ).dedicatedApiProviders
+        ).toEqual(next);
     });
 });

@@ -153,6 +153,8 @@ describe('sendAnthropicMessage', () => {
         'claude-opus-5-5',
         'claude-fable-5-2',
         'claude-haiku-5-5',
+        'claude-sonnet-5-6',
+        'claude-opus-5-6',
     ])('requests adaptive thinking summaries for %s', async (model) => {
         const { payload } = await captureRequest(model, 'medium');
         expect(payload.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
@@ -175,6 +177,8 @@ describe('sendAnthropicMessage', () => {
         ['claude-haiku-5-5', 'disabled'],
         ['claude-opus-5', 'disabled'],
         ['claude-sonnet-5', 'disabled'],
+        ['claude-sonnet-5-6', 'adaptive'],
+        ['claude-opus-5-6', 'adaptive'],
     ])('uses the minimum supported thinking mode for %s', async (model, type) => {
         const { payload } = await captureRequest(model, 'minimal');
         expect(payload.thinking).toEqual({ type });
