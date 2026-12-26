@@ -1,5 +1,10 @@
 # Changelog
 
+## v5.8.23 - 2026-12-26
+
+- 将 Mermaid 从 10.9.6 升级到 10.9.8，修复配置 API 原型污染、CSS 注入以及 XY 图表无限循环拒绝服务等已知公告。
+- 将 Mermaid 依赖的 DOMPurify 从 3.4.5 升级到 3.5.2，修复多个 `IN_PLACE` / `SAFE_FOR_TEMPLATES` 清洗绕过与属性污染问题；`npm audit --omit=dev` 的高危与中危公告清零。
+
 ## v5.8.22 - 2026-12-26
 
 - 修复 Service Worker 在流式请求中意外终止后，流保活闹钟 `gemini_stream_heartbeat` 可能永久保留、每 30 秒持续唤醒扩展的问题；新的 Service Worker 启动时会清理遗留的流心跳闹钟。
