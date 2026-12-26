@@ -47,6 +47,12 @@ describe('KeepAliveManager alarm listener', () => {
         expect(chrome.alarms.onAlarm.addListener).toHaveBeenCalledTimes(1);
     });
 
+    it('clears a stale stream heartbeat alarm when a fresh worker initializes', () => {
+        keepAliveManager.init();
+
+        expect(chrome.alarms.clear).toHaveBeenCalledWith('gemini_stream_heartbeat');
+    });
+
     it('throttles rotation attempts using stored timestamps across restarts', async () => {
         const now = 1_700_000_000_000;
         storageData.geminiKeepAliveLastRotationAttempt = now - 1000;

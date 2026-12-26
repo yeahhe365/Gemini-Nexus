@@ -34,6 +34,15 @@ class KeepAliveManager {
     }
 
     init() {
+        // A fresh service worker owns no in-flight streams. Clear a heartbeat
+        // left behind by a worker that was terminated mid-stream so it cannot
+        // keep waking the extension every 30 seconds forever.
+        try {
+            chrome.alarms.clear(STREAM_HEARTBEAT_ALARM)?.catch?.(() => {});
+        } catch {
+            // 静默忽略:清除失败时不影响其他保活任务
+        }
+
         chrome.alarms.get(ALARM_NAME, (alarm) => {
             if (!alarm) {
                 chrome.alarms.create(ALARM_NAME, { periodInMinutes: INTERVAL_MINUTES });

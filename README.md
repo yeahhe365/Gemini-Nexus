@@ -15,7 +15,7 @@
   </p>
 </div>
 
-> **v5.8.21** Fixed narration retention during native tool calls, fail-fast MCP SSE POST errors, and trailing SSE events without newlines.
+> **v5.8.22** Cleared stale stream heartbeat alarms after a service worker restart so the extension stops waking every 30 seconds.
 
 ![Gemini Nexus in Chrome, with the model picker, message composer and three quick actions](docs/images/nexus-en.webp)
 
@@ -158,7 +158,7 @@ Changes to the Gemini website can affect model selection and how the extension r
 
 #### Install from a ZIP file
 
-1. Extract `gemini-nexus-v5.8.21.zip` to a folder you plan to keep. If you already have the unpacked folder, skip this step. Published builds are listed under **Assets** on [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases).
+1. Extract `gemini-nexus-v5.8.22.zip` to a folder you plan to keep. If you already have the unpacked folder, skip this step. Published builds are listed under **Assets** on [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases).
 2. Open `chrome://extensions/` and enable **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder that contains `manifest.json`.
 4. Open Gemini Nexus and choose a provider in **Settings → API**. Check what data the provider receives before sending your first message.
