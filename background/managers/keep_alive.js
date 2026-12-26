@@ -21,6 +21,7 @@ class KeepAliveManager {
         this.lastRotation = 0;
         this.isRotating = false;
         this.consecutiveErrors = 0;
+        this.activeStreams = 0;
         this.boundOnAlarm = this._onAlarm.bind(this);
         // Optional async () => void. When set (from background/index.js), 401/403
         // clears both in-memory AuthManager state and storage. Without it we
@@ -63,7 +64,10 @@ class KeepAliveManager {
     // resets the SW idle timer through reasoning/thinking pauses that emit no
     // tokens for >30s. Must be balanced by endStreamHeartbeat() when the stream
     // resolves or aborts, otherwise the alarm keeps firing indefinitely.
+    // Several requests can stream at once (side panel prompt, quick asks in
+    // other tabs), so only the last one to finish may clear the alarm.
     beginStreamHeartbeat() {
+        this.activeStreams++;
         try {
             chrome.alarms.create(STREAM_HEARTBEAT_ALARM, {
                 periodInMinutes: STREAM_HEARTBEAT_PERIOD_MIN,
@@ -75,6 +79,8 @@ class KeepAliveManager {
     }
 
     endStreamHeartbeat() {
+        this.activeStreams = Math.max(0, this.activeStreams - 1);
+        if (this.activeStreams > 0) return;
         try {
             chrome.alarms.clear(STREAM_HEARTBEAT_ALARM);
         } catch {

@@ -23,7 +23,10 @@ export class SessionMessageHandler {
                 request.action === 'QUICK_ASK_IMAGE'
                     ? this.quickAskHandler.handleQuickAskImage(request, sender)
                     : this.quickAskHandler.handleQuickAsk(request, sender);
-            run.finally(() => sendResponse({ status: 'completed' }));
+            run.then(
+                () => sendResponse({ status: 'completed' }),
+                () => sendResponse({ status: 'completed' })
+            );
             return true;
         }
 

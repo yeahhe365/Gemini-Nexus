@@ -1,5 +1,12 @@
 # Changelog
 
+## v5.8.18 - 2026-12-26
+
+- 修复多个请求同时进行时，最先结束的请求会提前关闭 Service Worker 的流式保活心跳，导致其余长时间思考的请求可能被终止的问题。现在改为引用计数，直到最后一个请求结束才关闭心跳。
+- 官方 API 的多 Key 轮询改为在串行队列内读取并推进指针，并发请求不会再拿到同一个 Key 或跳过下一个 Key。
+- MCP Streamable HTTP 在收到 JSON-RPC 结果后主动关闭响应流；WebSocket 发送失败时立即拒绝请求并清理挂起项，不再留下 30 秒后才超时的请求。
+- Quick Ask 处理流程在异常时不再产生未处理的 Promise 拒绝。
+
 ## v5.8.17 - 2026-12-26
 
 - 更新 Anthropic 与 OpenRouter 的预置模型：Claude Sonnet 5.6、Claude Opus 5.6、DeepSeek V4.1 Flash 1214。Anthropic 默认模型改为 Claude Sonnet 5.6。

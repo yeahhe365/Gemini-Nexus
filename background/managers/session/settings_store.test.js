@@ -86,6 +86,26 @@ describe('getConnectionSettings', () => {
         }
     });
 
+    it('gives concurrent requests different official API keys', async () => {
+        storedSettings = {
+            geminiProvider: 'official',
+            geminiApiKey: 'key-a, key-b, key-c',
+            geminiApiKeyPointer: 0,
+        };
+        chrome.storage.local.get = vi.fn(async () => ({ ...storedSettings }));
+        chrome.storage.local.set = vi.fn(async (update) => {
+            Object.assign(storedSettings, update);
+        });
+
+        const [first, second] = await Promise.all([
+            getConnectionSettings(),
+            getConnectionSettings(),
+        ]);
+
+        expect([first.apiKey, second.apiKey]).toEqual(['key-a', 'key-b']);
+        expect(storedSettings.geminiApiKeyPointer).toBe(2);
+    });
+
     it('restores Gemini Web thinking level with a fast default', async () => {
         storedSettings = {
             geminiProvider: 'web',

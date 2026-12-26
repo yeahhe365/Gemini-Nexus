@@ -81,7 +81,18 @@ export class McpConnectionClient {
         });
 
         if (conn.transport === 'ws') {
-            conn.ws.send(JSON.stringify(rpcRequest));
+            try {
+                conn.ws.send(JSON.stringify(rpcRequest));
+            } catch (error) {
+                const entry = conn.pending.get(id);
+                if (entry) {
+                    clearTimeout(entry.timeout);
+                    conn.pending.delete(id);
+                    entry.reject(
+                        new Error(`MCP WebSocket send failed: ${error?.message || String(error)}`)
+                    );
+                }
+            }
         } else {
             fetch(conn.ssePostUrl, {
                 method: 'POST',

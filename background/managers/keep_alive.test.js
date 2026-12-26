@@ -10,6 +10,7 @@ describe('KeepAliveManager alarm listener', () => {
         keepAliveManager.lastRotation = Date.now();
         keepAliveManager.isRotating = false;
         keepAliveManager.consecutiveErrors = 0;
+        keepAliveManager.activeStreams = 0;
         storageData = {};
 
         const listeners = new Set();
@@ -17,6 +18,7 @@ describe('KeepAliveManager alarm listener', () => {
             alarms: {
                 get: vi.fn((name, callback) => callback({ name })),
                 create: vi.fn(),
+                clear: vi.fn(),
                 onAlarm: {
                     hasListener: vi.fn((listener) => listeners.has(listener)),
                     addListener: vi.fn((listener) => listeners.add(listener)),
@@ -101,5 +103,17 @@ describe('KeepAliveManager alarm listener', () => {
         expect(onSessionExpired).toHaveBeenCalledTimes(1);
         // Handler path must not also do a redundant storage-only remove.
         expect(chrome.storage.local.remove).not.toHaveBeenCalled();
+    });
+
+    it('keeps the stream heartbeat alarm until every concurrent stream ends', () => {
+        keepAliveManager.beginStreamHeartbeat();
+        keepAliveManager.beginStreamHeartbeat();
+        keepAliveManager.endStreamHeartbeat();
+
+        expect(chrome.alarms.clear).not.toHaveBeenCalled();
+
+        keepAliveManager.endStreamHeartbeat();
+
+        expect(chrome.alarms.clear).toHaveBeenCalledWith('gemini_stream_heartbeat');
     });
 });

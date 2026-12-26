@@ -113,6 +113,7 @@ async function parseStreamableHttpResponse(response, requestId, onMessage = () =
         return undefined;
     };
 
+    let resolved = false;
     try {
         while (true) {
             const { done, value } = await reader.read();
@@ -126,7 +127,10 @@ async function parseStreamableHttpResponse(response, requestId, onMessage = () =
 
                 if (line === '') {
                     const result = dispatch();
-                    if (result !== undefined) return result;
+                    if (result !== undefined) {
+                        resolved = true;
+                        return result;
+                    }
                     continue;
                 }
                 if (line.startsWith(':')) continue;
@@ -146,9 +150,21 @@ async function parseStreamableHttpResponse(response, requestId, onMessage = () =
 
         if (dataLines.length) {
             const result = dispatch();
-            if (result !== undefined) return result;
+            if (result !== undefined) {
+                resolved = true;
+                return result;
+            }
         }
     } finally {
+        if (resolved) {
+            // The JSON-RPC reply is complete; close the response stream instead
+            // of leaving the HTTP connection open until the server ends it.
+            try {
+                await reader.cancel();
+            } catch {
+                // The stream may already be closed by the server.
+            }
+        }
         try {
             reader.releaseLock();
         } catch {

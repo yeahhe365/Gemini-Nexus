@@ -4,6 +4,7 @@ import { McpConnectionClient } from './connection_client.js';
 
 class FakeWebSocket {
     static instances = [];
+    static OPEN = 1;
 
     constructor(url) {
         this.url = url;
@@ -117,5 +118,22 @@ describe('McpConnectionClient', () => {
 
         expect(conn.ws).toBe(secondSocket);
         expect(conn.initialized).toBe(true);
+    });
+
+    it('rejects a WebSocket RPC and drops the pending entry when send throws', async () => {
+        const client = new McpConnectionClient();
+        vi.spyOn(client, '_initializeHandshake').mockImplementation(async (conn) => {
+            conn.initialized = true;
+        });
+        await client.ensureConnectedForServer('srv-1', 'ws', 'ws://example.test', {});
+        const conn = client.connections.get('srv-1');
+        conn.ws.send = () => {
+            throw new Error('socket closed');
+        };
+
+        await expect(client.sendRpc(conn, 'tools/list', {})).rejects.toThrow(
+            'MCP WebSocket send failed: socket closed'
+        );
+        expect(conn.pending.size).toBe(0);
     });
 });

@@ -55,36 +55,49 @@ export async function getConnectionSettings(options = {}) {
     let activeApiKey = stored.geminiApiKey || '';
 
     if (provider === 'official' && activeApiKey.includes(',')) {
-        const apiKeys = activeApiKey
-            .split(',')
-            .map((apiKey) => apiKey.trim())
-            .filter((apiKey) => apiKey);
+        // Read, pick and advance the pointer inside one serialized task. Reading
+        // the pointer before queueing lets two concurrent requests both pick the
+        // same key and write the same next index.
+        const rotateOfficialKey = async () => {
+            let latest = stored;
+            try {
+                latest = await chrome.storage.local.get(['geminiApiKey', 'geminiApiKeyPointer']);
+            } catch (error) {
+                console.warn(
+                    '[Gemini Nexus] Failed to refresh Official API keys before rotation:',
+                    error
+                );
+            }
+            const apiKeys = String(latest?.geminiApiKey ?? activeApiKey)
+                .split(',')
+                .map((apiKey) => apiKey.trim())
+                .filter((apiKey) => apiKey);
+            if (apiKeys.length === 0) return activeApiKey.trim();
 
-        if (apiKeys.length > 0) {
-            let pointer = stored.geminiApiKeyPointer || 0;
-
+            let pointer = latest?.geminiApiKeyPointer;
             if (typeof pointer !== 'number' || pointer >= apiKeys.length || pointer < 0) {
                 pointer = 0;
             }
-
-            activeApiKey = apiKeys[pointer];
-
-            const nextPointer = (pointer + 1) % apiKeys.length;
-            // Serialize pointer writes to avoid concurrent read-modify-write races
-            const toWrite = nextPointer;
-            const writeTask = pointerRotationQueue
-                .then(() => chrome.storage.local.set({ geminiApiKeyPointer: toWrite }))
-                .catch((error) => {
-                    console.warn(
-                        '[Gemini Nexus] Failed to persist Official API key rotation pointer:',
-                        error
-                    );
+            const key = apiKeys[pointer];
+            try {
+                await chrome.storage.local.set({
+                    geminiApiKeyPointer: (pointer + 1) % apiKeys.length,
                 });
-            pointerRotationQueue = writeTask.catch(() => {});
-            await writeTask.catch(() => {});
-
+            } catch (error) {
+                console.warn(
+                    '[Gemini Nexus] Failed to persist Official API key rotation pointer:',
+                    error
+                );
+            }
             debugLog(`[Gemini Nexus] Rotating Official API Key (Index: ${pointer})`);
-        }
+            return key;
+        };
+        const rotationTask = pointerRotationQueue.then(rotateOfficialKey, rotateOfficialKey);
+        pointerRotationQueue = rotationTask.then(
+            () => undefined,
+            () => undefined
+        );
+        activeApiKey = await rotationTask;
     } else {
         activeApiKey = activeApiKey.trim();
     }
