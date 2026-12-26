@@ -498,7 +498,13 @@
         }
 
         handleAction(actionType, actionPayload) {
-            this.dispatcher.dispatch(actionType, actionPayload);
+            Promise.resolve(this.dispatcher.dispatch(actionType, actionPayload))
+                .catch((error) => {
+                    console.warn('Gemini toolbar action failed:', error);
+                    this.ui.stopLoading?.();
+                    return this.showExtensionError(error?.message || String(error));
+                })
+                .catch(() => {});
         }
 
         async readSelectionAloud() {

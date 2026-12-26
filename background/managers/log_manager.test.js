@@ -93,3 +93,55 @@ describe('LogManager sinks', () => {
         expect(reentryCount).toBe(1); // re-entrant add was dropped by the guard
     });
 });
+
+describe('LogManager init', () => {
+    function installDeferredStorage(storedLogs) {
+        let resolveRead;
+        const readPromise = new Promise((resolve) => {
+            resolveRead = resolve;
+        });
+        globalThis.chrome = {
+            storage: {
+                local: {
+                    get: vi.fn(() => readPromise),
+                    set: vi.fn(() => Promise.resolve()),
+                },
+            },
+        };
+        return {
+            finish: async () => {
+                resolveRead({ gemini_nexus_logs: storedLogs });
+                await readPromise;
+                await Promise.resolve();
+                await Promise.resolve();
+            },
+        };
+    }
+
+    afterEach(() => {
+        delete globalThis.chrome;
+    });
+
+    it('keeps entries logged while stored logs are still loading', async () => {
+        const { finish } = installDeferredStorage([{ level: 'INFO', message: 'old' }]);
+        const manager = new LogManager();
+        manager._save = vi.fn();
+
+        manager.add({ level: 'INFO', message: 'startup' });
+        await finish();
+
+        expect(manager.logs.map((entry) => entry.message)).toEqual(['old', 'startup']);
+        expect(manager._save).toHaveBeenCalled();
+    });
+
+    it('does not resurrect logs that were cleared before storage finished loading', async () => {
+        const { finish } = installDeferredStorage([{ level: 'INFO', message: 'old' }]);
+        const manager = new LogManager();
+        manager._save = vi.fn();
+
+        manager.clear();
+        await finish();
+
+        expect(manager.logs.map((entry) => entry.message)).toEqual(['Logs cleared']);
+    });
+});

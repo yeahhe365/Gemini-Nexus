@@ -49,4 +49,15 @@ describe('source rendering utilities', () => {
             'Show 1 more'
         );
     });
+
+    it('never renders non-web citation URLs as links', () => {
+        const element = createSourcesElement([
+            { title: 'Bad', url: 'javascript:alert(1)' },
+            { title: 'Good', url: 'https://ok.example/page' },
+        ]);
+
+        const links = [...(element?.querySelectorAll('.source-link') || [])];
+        expect(links).toHaveLength(1);
+        expect(links[0].getAttribute('href')).toBe('https://ok.example/page');
+    });
 });

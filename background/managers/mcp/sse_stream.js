@@ -2,12 +2,15 @@ export async function readSseStream(
     conn,
     reader,
     baseUrl,
-    { resolvePendingRpcMessage, clearPending }
+    { resolvePendingRpcMessage, clearPending, abort = null }
 ) {
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     let eventType = 'message';
     let dataLines = [];
+    // A superseded stream (reconnect / disconnect) must not touch the shared
+    // connection state that a newer stream now owns.
+    const isActive = () => !abort || conn.sseAbort === abort;
 
     const dispatch = () => {
         const eventData = dataLines.join('\n');
@@ -17,6 +20,7 @@ export async function readSseStream(
 
         const payload = eventData.trim();
         if (!payload) return;
+        if (!isActive()) return;
 
         if (type === 'endpoint') {
             let endpoint = payload;
@@ -55,6 +59,7 @@ export async function readSseStream(
         while (true) {
             const { done, value } = await reader.read();
             if (done) break;
+            if (!isActive()) break;
 
             buffer += decoder.decode(value, { stream: true });
             let lineBreakIndex;
@@ -83,18 +88,20 @@ export async function readSseStream(
         } catch {
             // 静默降级:reader 释放失败时流已结束或被其他代码释放,无需处理
         }
-        clearPending(new Error('MCP SSE stream closed'));
-        conn.initialized = false;
-        conn.transport = null;
-        conn.configKey = null;
-        conn.sseAbort = null;
-        conn.ssePostUrl = null;
-        // Tear down any pending endpoint-handshake timer/resolver so a stopped
-        // reader doesn't leave a dangling 10s timeout on the conn.
-        if (conn._sseEndpointTimer) {
-            clearTimeout(conn._sseEndpointTimer);
-            conn._sseEndpointTimer = null;
+        if (isActive()) {
+            clearPending(new Error('MCP SSE stream closed'));
+            conn.initialized = false;
+            conn.transport = null;
+            conn.configKey = null;
+            conn.sseAbort = null;
+            conn.ssePostUrl = null;
+            // Tear down any pending endpoint-handshake timer/resolver so a stopped
+            // reader doesn't leave a dangling 10s timeout on the conn.
+            if (conn._sseEndpointTimer) {
+                clearTimeout(conn._sseEndpointTimer);
+                conn._sseEndpointTimer = null;
+            }
+            conn._resolveSseEndpoint = null;
         }
-        conn._resolveSseEndpoint = null;
     }
 }

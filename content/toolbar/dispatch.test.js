@@ -234,6 +234,40 @@ describe('ToolbarDispatcher', () => {
         expect(controller.ui.showError).toHaveBeenCalledWith('Could not read image.');
     });
 
+    it('shows the image error when an image action rejects asynchronously', async () => {
+        const rect = { left: 10, top: 20, width: 200, height: 120 };
+        const controller = {
+            ui: {
+                getSelectedModel: vi.fn(() => 'gemini-3-pro'),
+                hideImageButton: vi.fn(),
+                showAskWindow: vi.fn(async () => {}),
+                showError: vi.fn(),
+            },
+            actions: {
+                handleImagePrompt: vi.fn(async () => {
+                    throw new Error('window failed to open');
+                }),
+            },
+            imageDetector: {
+                getCurrentImage: vi.fn(() => ({
+                    src: 'https://example.test/image.png',
+                    getBoundingClientRect: () => rect,
+                })),
+            },
+            inputManager: {},
+            lastSessionId: 'previous-session',
+        };
+        window.GeminiToolbarStrings = {
+            errors: {
+                imageLoadFailed: 'Could not read image.',
+            },
+        };
+
+        await new window.GeminiToolbarDispatcher(controller).dispatch('image_analyze');
+
+        expect(controller.ui.showError).toHaveBeenCalledWith('Could not read image.');
+    });
+
     it('dispatches custom selection tools with the current selection', async () => {
         const controller = {
             ui: {

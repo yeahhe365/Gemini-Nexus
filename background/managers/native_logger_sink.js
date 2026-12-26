@@ -221,9 +221,16 @@ export class NativeLoggerSink {
             try {
                 this._port.postMessage(this._serialize(pending[i]));
             } catch {
+                // The port itself may be disconnected (not just one bad entry).
+                // Drop it so the next send reconnects instead of reusing a dead port.
+                this._port = null;
+                this._helloSent = false;
                 // Re-queue the failing entry AND everything after it, in order,
                 // so a single bad entry doesn't drop the tail of the backlog.
                 this._buffer.unshift(...pending.slice(i));
+                if (this._buffer.length > BUFFER_LIMIT) {
+                    this._buffer = this._buffer.slice(-BUFFER_LIMIT);
+                }
                 break;
             }
         }

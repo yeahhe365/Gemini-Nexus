@@ -232,4 +232,33 @@ describe('NativeLoggerSink', () => {
         expect(lastErrorRead).toBe(true);
         expect(sink._port).toBeNull();
     });
+
+    it('drops a dead port after a flush failure so the next log reconnects', () => {
+        let connectOk = false;
+        const port = {
+            postMessage: vi.fn((entry) => {
+                if (entry.message === 'queued') throw new Error('disconnected port');
+            }),
+            disconnect: vi.fn(),
+            onDisconnect: { addListener: () => {} },
+            onMessage: { addListener: () => {} },
+        };
+        const runtime = {
+            connectNative: vi.fn(() => {
+                if (!connectOk) throw new Error('down');
+                return port;
+            }),
+        };
+        const sink = new NativeLoggerSink({ runtime, enabled: true });
+        sink.log({ level: 'info', message: 'queued' }); // buffered (connect fails)
+
+        connectOk = true;
+        sink.log({ level: 'info', message: 'live' }); // flush fails → port dropped
+        expect(sink._port).toBeNull();
+        expect(sink._buffer.map((entry) => entry.message)).toEqual(['queued']);
+
+        const callsBefore = runtime.connectNative.mock.calls.length;
+        sink.log({ level: 'info', message: 'again' });
+        expect(runtime.connectNative.mock.calls.length).toBe(callsBefore + 1);
+    });
 });

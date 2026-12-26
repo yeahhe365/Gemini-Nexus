@@ -68,9 +68,9 @@
                     if (!image) return;
                     const { imageUrl, imageRect } = image;
                     if (imageMode === 'chat') {
-                        this.actions.handleImageChat(imageUrl, imageRect);
+                        await this.actions.handleImageChat(imageUrl, imageRect);
                     } else {
-                        this.actions.handleImagePrompt(
+                        await this.actions.handleImagePrompt(
                             imageUrl,
                             imageRect,
                             imageMode,

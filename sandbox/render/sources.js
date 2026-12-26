@@ -27,6 +27,15 @@ function normalizeSourceUrl(url) {
     return typeof url === 'string' ? url.trim() : '';
 }
 
+function isWebSourceUrl(url) {
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+        return false;
+    }
+}
+
 function escapeRegExp(value) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -163,7 +172,9 @@ export function createSourcesElement(sourceList) {
     let renderedCount = 0;
 
     sourceList.forEach((source) => {
-        if (!source || !source.url) return;
+        // Model output can carry any string as a citation URL; only web links
+        // may become anchors.
+        if (!source || !source.url || !isWebSourceUrl(source.url)) return;
 
         const sourceIndex = renderedCount + 1;
         const domain = getSourceDomain(source.url);

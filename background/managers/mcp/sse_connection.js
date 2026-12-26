@@ -30,6 +30,9 @@ export async function connectSse(conn, sseUrlStr, { onRpcMessage, clearPending }
             resolve(url);
         };
     });
+    // Failure paths below reject the handshake before anyone awaits it; mark it
+    // handled so they never surface as unhandled rejections.
+    endpointPromise.catch(() => {});
 
     let response;
     try {
@@ -73,11 +76,22 @@ export async function connectSse(conn, sseUrlStr, { onRpcMessage, clearPending }
     conn.sseReaderTask = readSseStream(conn, response.body.getReader(), sseUrl, {
         resolvePendingRpcMessage: (message) => onRpcMessage(conn, message),
         clearPending: (error) => clearPending(conn, error),
+        abort,
     }).catch((error) => {
         console.warn('[MCP] SSE stream error:', error?.message || error);
     });
 
-    conn.ssePostUrl = await endpointPromise;
+    try {
+        conn.ssePostUrl = await endpointPromise;
+    } catch (error) {
+        // Stop the open event stream instead of leaking it after a failed handshake.
+        try {
+            abort.abort();
+        } catch {
+            // ignore
+        }
+        throw error;
+    }
 }
 
 export async function ensureSseConnected({
@@ -107,7 +121,13 @@ export async function ensureSseConnected({
     conn.headers = normalizedHeaders;
 
     await connectSse(conn, sseUrlStr, { onRpcMessage, clearPending });
-    await initializeHandshake(conn);
+    try {
+        await initializeHandshake(conn);
+    } catch (error) {
+        // A failed handshake must not leave the SSE stream open and untracked.
+        disconnectState(conn);
+        throw error;
+    }
     bumpIdleClose(conn, serverId);
     return conn;
 }

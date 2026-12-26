@@ -104,7 +104,13 @@ export async function ensureWebSocketConnected({
         conn._wsListeners = listeners;
     });
 
-    await initializeHandshake(conn);
+    try {
+        await initializeHandshake(conn);
+    } catch (error) {
+        // A failed handshake must not leave an open socket without an idle timer.
+        disconnectState(conn);
+        throw error;
+    }
     bumpIdleClose(conn, serverId);
     return conn;
 }

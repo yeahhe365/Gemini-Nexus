@@ -78,4 +78,39 @@ describe('readSseStream', () => {
         expect(conn._resolveSseEndpoint).toBeNull();
         clearTimeoutSpy.mockRestore();
     });
+
+    it('leaves a newer SSE connection untouched when a superseded stream ends', async () => {
+        const oldAbort = {};
+        const newAbort = {};
+        const resolveSseEndpoint = vi.fn();
+        const conn = {
+            _resolveSseEndpoint: resolveSseEndpoint,
+            configKey: 'sse:new',
+            initialized: true,
+            sseAbort: newAbort,
+            ssePostUrl: 'http://localhost/new-messages',
+            transport: 'sse',
+        };
+        const resolvePendingRpcMessage = vi.fn();
+        const clearPending = vi.fn();
+        const reader = streamFromChunks([
+            'event: endpoint\ndata: "/old-messages"\n\n',
+            'event: mcp\ndata: {"jsonrpc":"2.0","id":1,"result":{}}\n\n',
+        ]).getReader();
+
+        await readSseStream(conn, reader, 'http://localhost/sse', {
+            resolvePendingRpcMessage,
+            clearPending,
+            abort: oldAbort,
+        });
+
+        expect(resolveSseEndpoint).not.toHaveBeenCalled();
+        expect(resolvePendingRpcMessage).not.toHaveBeenCalled();
+        expect(clearPending).not.toHaveBeenCalled();
+        expect(conn.initialized).toBe(true);
+        expect(conn.transport).toBe('sse');
+        expect(conn.configKey).toBe('sse:new');
+        expect(conn.sseAbort).toBe(newAbort);
+        expect(conn.ssePostUrl).toBe('http://localhost/new-messages');
+    });
 });

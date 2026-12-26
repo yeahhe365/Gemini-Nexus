@@ -39,14 +39,22 @@ export async function ensureStreamableHttpConnected({
     try {
         await initializeHandshake(conn);
     } catch (error) {
-        if (!isStreamableHttpFallbackError(error)) throw error;
+        if (!isStreamableHttpFallbackError(error)) {
+            disconnectState(conn);
+            throw error;
+        }
 
         disconnectState(conn);
         conn.configKey = key;
         conn.transport = 'sse';
         conn.headers = normalizedHeaders;
-        await connectSse(conn, httpUrl, { onRpcMessage, clearPending });
-        await initializeHandshake(conn);
+        try {
+            await connectSse(conn, httpUrl, { onRpcMessage, clearPending });
+            await initializeHandshake(conn);
+        } catch (fallbackError) {
+            disconnectState(conn);
+            throw fallbackError;
+        }
     }
 
     bumpIdleClose(conn, serverId);

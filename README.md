@@ -15,7 +15,7 @@
   </p>
 </div>
 
-> **v5.8.18** Concurrent requests now keep the stream heartbeat alive until the last one finishes, rotate official API keys reliably, and close finished MCP streams.
+> **v5.8.19** Hardened MCP SSE reconnect and handshake cleanup, citation links, native log delivery and toolbar image error handling.
 
 ![Gemini Nexus in Chrome, with the model picker, message composer and three quick actions](docs/images/nexus-en.webp)
 
@@ -158,7 +158,7 @@ Changes to the Gemini website can affect model selection and how the extension r
 
 #### Install from a ZIP file
 
-1. Extract `gemini-nexus-v5.8.18.zip` to a folder you plan to keep. If you already have the unpacked folder, skip this step. Published builds are listed under **Assets** on [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases).
+1. Extract `gemini-nexus-v5.8.19.zip` to a folder you plan to keep. If you already have the unpacked folder, skip this step. Published builds are listed under **Assets** on [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases).
 2. Open `chrome://extensions/` and enable **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder that contains `manifest.json`.
 4. Open Gemini Nexus and choose a provider in **Settings → API**. Check what data the provider receives before sending your first message.

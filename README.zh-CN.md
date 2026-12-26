@@ -15,7 +15,7 @@
   </p>
 </div>
 
-> **v5.8.18** 多个请求同时进行时，流式保活心跳会保持到最后一条请求结束；官方 API 多 Key 轮询和 MCP 连接清理也已修复。
+> **v5.8.19** 修复 MCP SSE 重连与握手清理、引用链接协议校验、原生日志投递和划词工具栏图片报错处理。
 
 ![Chrome 中的 Gemini Nexus，包含模型选择器、对话输入框和三个快捷入口](docs/images/nexus-zh.webp)
 
@@ -158,7 +158,7 @@ Gemini Nexus 可以选择连接到一个或多个外部 MCP 服务器（通过 *
 
 #### 从压缩包安装
 
-1. 将 `gemini-nexus-v5.8.18.zip` 解压到准备长期保留的目录。如果已有解压好的文件夹，可跳过此步。公开发布的安装包可在 [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases) 的 **Assets** 中查看。
+1. 将 `gemini-nexus-v5.8.19.zip` 解压到准备长期保留的目录。如果已有解压好的文件夹，可跳过此步。公开发布的安装包可在 [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases) 的 **Assets** 中查看。
 2. 在 Chrome 地址栏打开 `chrome://extensions/`，开启右上角的**开发者模式**。
 3. 点击**加载已解压的扩展程序**，选择解压后包含 `manifest.json` 的文件夹。
 4. 打开 Gemini Nexus，在**设置 → API** 中选择模型服务。首次发送消息前，请了解所选服务会接收哪些数据。

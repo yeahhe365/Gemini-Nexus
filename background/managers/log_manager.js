@@ -9,14 +9,28 @@ export class LogManager {
         this.sinks = Array.isArray(sinks) ? sinks : [];
         this._inAdd = false;
         this._saveTimer = null;
+        this._cleared = false;
         this.init();
     }
 
     async init() {
         try {
             const result = await chrome.storage.local.get(this.STORAGE_KEY);
-            if (result[this.STORAGE_KEY]) {
-                this.logs = result[this.STORAGE_KEY];
+            // clear() may run while the read is in flight; the cleared state wins.
+            if (this._cleared) return;
+            const stored = Array.isArray(result?.[this.STORAGE_KEY])
+                ? result[this.STORAGE_KEY]
+                : [];
+            if (this.logs.length > 0) {
+                // Entries were logged while storage was loading — keep both,
+                // newest last, instead of discarding the startup entries.
+                this.logs = [...stored, ...this.logs];
+                if (this.logs.length > this.MAX_LOGS) {
+                    this.logs = this.logs.slice(-this.MAX_LOGS);
+                }
+                this._save();
+            } else if (stored.length > 0) {
+                this.logs = stored;
             }
             // Avoid adding 'initialized' log here to prevent noise on every wake-up if not needed
         } catch (error) {
@@ -69,6 +83,7 @@ export class LogManager {
     }
 
     clear() {
+        this._cleared = true;
         this.logs = [];
         this._save();
         this.add({
