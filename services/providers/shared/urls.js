@@ -6,5 +6,5 @@
  * Normalize base URL by removing trailing slash
  */
 export function normalizeBaseUrl(baseUrl) {
-    return String(baseUrl || '').replace(/\/$/, '');
+    return String(baseUrl || '').replace(/\/+$/, '');
 }

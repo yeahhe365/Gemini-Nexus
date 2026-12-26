@@ -727,6 +727,26 @@ describe('Gemini Web request progress and post-send protection', () => {
         ]);
         expect(page.submitWebPrompt).toHaveBeenCalledOnce();
     });
+    it('extends the reply deadline while the answer keeps streaming', async () => {
+        const started = Date.now();
+        page.readVisibleGeminiReply.mockImplementation(() => {
+            const age = Date.now() - started;
+            tab.url = savedUrl;
+            return {
+                path,
+                done: age >= 300000,
+                text: 'x'.repeat(1 + Math.floor(age / 20000)),
+            };
+        });
+        const request = start({ temporaryChat: true });
+        await vi.advanceTimersByTimeAsync(301000);
+        await expect(request).resolves.toMatchObject({
+            text: expect.stringMatching(/^x+$/),
+        });
+        expect(tabs.create).toHaveBeenCalledOnce();
+        expect(onUpdate).toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+    });
     it('keeps waiting on the original when the extra tab cannot load, then times out once', async () => {
         copy.pendingUrl = savedUrl;
         const request = start().catch((e) => e);

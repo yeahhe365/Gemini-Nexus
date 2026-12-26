@@ -96,6 +96,10 @@ const ORIGIN = 'https://gemini.google.com';
 const STALL_MS = 12000;
 const RECOVERY_MS = 20000;
 const POLL_MS = 420;
+// A reply that is still streaming must not be cut off by the initial wait
+// window: each new chunk buys another window, up to a hard cap.
+const REPLY_WAIT_MS = 240000;
+const MAX_REPLY_WAIT_MS = 15 * 60 * 1000;
 
 // The in-page timers also pause if Chrome freezes the document. Never reissue
 // a composer operation when its result is unknown, especially a Send click.
@@ -336,7 +340,8 @@ export async function sendWebTabMessage(
         progress('generating');
         let lastText = '';
         let advancedAt = Date.now();
-        const end = advancedAt + 240000;
+        let end = advancedAt + REPLY_WAIT_MS;
+        const hardEnd = advancedAt + MAX_REPLY_WAIT_MS;
         let canRecover = textOnly && !temporaryChat;
         let copy, copyDeadline, nextRead;
         const readOriginal = createReplyPoll(async () => {
@@ -382,6 +387,7 @@ export async function sendWebTabMessage(
             } else if (!lastText && (advanced || reply.done)) progress('reading');
             if (advanced) {
                 advancedAt = Date.now();
+                end = Math.min(hardEnd, Math.max(end, advancedAt + REPLY_WAIT_MS));
                 lastText = reply.text;
                 onUpdate?.(lastText, null);
             }

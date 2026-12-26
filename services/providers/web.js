@@ -249,6 +249,8 @@ export async function sendWebMessage(
         } catch {}
     }
 
+    // Flush a trailing multi-byte UTF-8 sequence held back by the streaming decoder.
+    buffer += decoder.decode();
     if (buffer.length > 0) {
         const parsed = parseGeminiLine(buffer);
         if (parsed) finalResult = parsed;
