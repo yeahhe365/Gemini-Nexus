@@ -113,6 +113,24 @@ async function parseStreamableHttpResponse(response, requestId, onMessage = () =
         return undefined;
     };
 
+    const handleLine = (rawLine) => {
+        const line = rawLine.replace(/\r$/, '');
+        if (line === '') return dispatch();
+        if (line.startsWith(':')) return undefined;
+        if (line.startsWith('event:')) {
+            eventType = line.slice('event:'.length).trim() || 'message';
+            return undefined;
+        }
+        if (line.startsWith('data:')) {
+            dataLines.push(line.slice('data:'.length).trimStart());
+            return undefined;
+        }
+        if (line.startsWith('id:')) {
+            eventId = line.slice('id:'.length).trim();
+        }
+        return undefined;
+    };
+
     let resolved = false;
     try {
         while (true) {
@@ -122,29 +140,23 @@ async function parseStreamableHttpResponse(response, requestId, onMessage = () =
             buffer += decoder.decode(value, { stream: true });
             let lineBreakIndex;
             while ((lineBreakIndex = buffer.indexOf('\n')) !== -1) {
-                const line = buffer.slice(0, lineBreakIndex).replace(/\r$/, '');
+                const line = buffer.slice(0, lineBreakIndex);
                 buffer = buffer.slice(lineBreakIndex + 1);
 
-                if (line === '') {
-                    const result = dispatch();
-                    if (result !== undefined) {
-                        resolved = true;
-                        return result;
-                    }
-                    continue;
+                const result = handleLine(line);
+                if (result !== undefined) {
+                    resolved = true;
+                    return result;
                 }
-                if (line.startsWith(':')) continue;
-                if (line.startsWith('event:')) {
-                    eventType = line.slice('event:'.length).trim() || 'message';
-                    continue;
-                }
-                if (line.startsWith('data:')) {
-                    dataLines.push(line.slice('data:'.length).trimStart());
-                    continue;
-                }
-                if (line.startsWith('id:')) {
-                    eventId = line.slice('id:'.length).trim();
-                }
+            }
+        }
+
+        buffer += decoder.decode();
+        if (buffer) {
+            const result = handleLine(buffer);
+            if (result !== undefined) {
+                resolved = true;
+                return result;
             }
         }
 

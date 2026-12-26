@@ -1,5 +1,10 @@
 # Changelog
 
+## v5.8.20 - 2026-12-26
+
+- 划词工具栏的 Enter 与 Escape 处理改用完整输入法判定（`isComposing`、`Process`、`keyCode/which === 229`），输入法选词期间不再误发送提问或关闭窗口。
+- MCP Streamable HTTP 的 SSE 响应在最后一行缺少换行符时不再丢失事件；流结束时会冲刷 UTF-8 解码器并解析末尾的 `data:` 行。
+
 ## v5.8.19 - 2026-12-26
 
 - 修复 Gemini 网页回复中的引用来源可以把 `javascript:` 等非网页地址渲染为可点击链接的问题，现在只把 http/https 地址渲染为链接。

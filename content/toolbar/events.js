@@ -32,6 +32,15 @@
         ['replace', 'replaceResult'],
     ];
 
+    function isImeEvent(event) {
+        return (
+            event?.isComposing ||
+            event?.key === 'Process' ||
+            event?.keyCode === 229 ||
+            event?.which === 229
+        );
+    }
+
     class ToolbarEvents {
         constructor(toolbarUi) {
             this.toolbarUi = toolbarUi;
@@ -76,7 +85,7 @@
             });
 
             this._add(askInput, 'keydown', (event) => {
-                if (event.key === 'Enter' && !event.isComposing) {
+                if (event.key === 'Enter' && !isImeEvent(event)) {
                     event.preventDefault();
                     if (!event.repeat) this.toolbarUi.actions.submitAsk(event);
                 }
@@ -148,7 +157,7 @@
                 return;
             }
 
-            if (event.key === 'Escape' && !event.isComposing && !event.repeat) {
+            if (event.key === 'Escape' && !isImeEvent(event) && !event.repeat) {
                 if (this.toolbarUi.isWindowVisible() || this.toolbarUi.isWindowOpening?.()) {
                     event.preventDefault();
                     event.stopPropagation();

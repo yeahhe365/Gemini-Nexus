@@ -87,15 +87,38 @@ describe('ToolbarEvents', () => {
         const askInput = document.createElement('input');
         events.bind({ askInput, buttons: {} }, null);
         try {
-            for (const props of [{}, { repeat: true }, { isComposing: true }]) {
+            for (const props of [{}, { repeat: true }, { isComposing: true }, { key: 'Process' }]) {
                 askInput.dispatchEvent(
                     new document.defaultView.KeyboardEvent('keydown', { key: 'Enter', ...props })
                 );
             }
+            const legacyImeEvent = new document.defaultView.KeyboardEvent('keydown', {
+                key: 'Enter',
+            });
+            Object.defineProperty(legacyImeEvent, 'keyCode', { value: 229 });
+            askInput.dispatchEvent(legacyImeEvent);
             expect(submitAsk).toHaveBeenCalledOnce();
         } finally {
             events.disconnect();
         }
+    });
+
+    it('ignores IME Escape so composition cancels do not close the window', () => {
+        const cancelAsk = vi.fn();
+        const events = new window.GeminiToolbarEvents({
+            isWindowVisible: () => true,
+            actions: { cancelAsk },
+        });
+        const escape = {
+            key: 'Escape',
+            preventDefault: vi.fn(),
+            stopPropagation: vi.fn(),
+        };
+        events.handleGlobalKeydown({ ...escape, keyCode: 229 });
+        events.handleGlobalKeydown({ ...escape, key: 'Process' });
+        expect(cancelAsk).not.toHaveBeenCalled();
+        events.handleGlobalKeydown(escape);
+        expect(cancelAsk).toHaveBeenCalledOnce();
     });
 
     it('binds the image translation menu item to the image_translate action', () => {
