@@ -79,6 +79,35 @@ describe('readSseStream', () => {
         clearTimeoutSpy.mockRestore();
     });
 
+    it('dispatches a final SSE event that has no trailing newline', async () => {
+        const resolveSseEndpoint = vi.fn();
+        const conn = {
+            _resolveSseEndpoint: resolveSseEndpoint,
+            configKey: 'sse:key',
+            initialized: true,
+            sseAbort: {},
+            ssePostUrl: null,
+            transport: 'sse',
+        };
+        const resolvePendingRpcMessage = vi.fn();
+        const reader = streamFromChunks([
+            'event: endpoint\ndata: {"endpoint":"/messages"}\n\n',
+            'event: mcp\ndata: {"jsonrpc":"2.0","id":7,"result":{"ok":true}}',
+        ]).getReader();
+
+        await readSseStream(conn, reader, 'http://localhost/sse', {
+            resolvePendingRpcMessage,
+            clearPending: vi.fn(),
+        });
+
+        expect(resolveSseEndpoint).toHaveBeenCalledWith('http://localhost/messages');
+        expect(resolvePendingRpcMessage).toHaveBeenCalledWith({
+            jsonrpc: '2.0',
+            id: 7,
+            result: { ok: true },
+        });
+    });
+
     it('leaves a newer SSE connection untouched when a superseded stream ends', async () => {
         const oldAbort = {};
         const newAbort = {};

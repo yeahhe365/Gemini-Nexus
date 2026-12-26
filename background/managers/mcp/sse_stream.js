@@ -55,6 +55,23 @@ export async function readSseStream(
         }
     };
 
+    const handleLine = (rawLine) => {
+        const trimmed = rawLine.replace(/\r$/, '');
+
+        if (trimmed === '') {
+            dispatch();
+            return;
+        }
+        if (trimmed.startsWith(':')) return;
+        if (trimmed.startsWith('event:')) {
+            eventType = trimmed.slice('event:'.length).trim() || 'message';
+            return;
+        }
+        if (trimmed.startsWith('data:')) {
+            dataLines.push(trimmed.slice('data:'.length).trimStart());
+        }
+    };
+
     try {
         while (true) {
             const { done, value } = await reader.read();
@@ -66,22 +83,13 @@ export async function readSseStream(
             while ((lineBreakIndex = buffer.indexOf('\n')) !== -1) {
                 const line = buffer.slice(0, lineBreakIndex);
                 buffer = buffer.slice(lineBreakIndex + 1);
-                const trimmed = line.replace(/\r$/, '');
-
-                if (trimmed === '') {
-                    dispatch();
-                    continue;
-                }
-                if (trimmed.startsWith(':')) continue;
-                if (trimmed.startsWith('event:')) {
-                    eventType = trimmed.slice('event:'.length).trim() || 'message';
-                    continue;
-                }
-                if (trimmed.startsWith('data:')) {
-                    dataLines.push(trimmed.slice('data:'.length).trimStart());
-                }
+                handleLine(line);
             }
         }
+
+        buffer += decoder.decode();
+        if (buffer) handleLine(buffer);
+        if (dataLines.length) dispatch();
     } finally {
         try {
             reader.releaseLock();

@@ -67,6 +67,7 @@ describe('McpConnectionClient', () => {
     afterEach(() => {
         delete globalThis.WebSocket;
         delete globalThis.chrome;
+        vi.unstubAllGlobals();
         vi.restoreAllMocks();
     });
 
@@ -133,6 +134,31 @@ describe('McpConnectionClient', () => {
 
         await expect(client.sendRpc(conn, 'tools/list', {})).rejects.toThrow(
             'MCP WebSocket send failed: socket closed'
+        );
+        expect(conn.pending.size).toBe(0);
+    });
+
+    it('rejects an SSE RPC immediately when the POST response is not ok', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(
+                async () =>
+                    new Response('unauthorized', {
+                        status: 401,
+                        statusText: 'Unauthorized',
+                    })
+            )
+        );
+        const client = new McpConnectionClient();
+        const conn = {
+            transport: 'sse',
+            ssePostUrl: 'http://127.0.0.1:3006/messages',
+            headers: {},
+            pending: new Map(),
+        };
+
+        await expect(client.sendRpc(conn, 'tools/list', {})).rejects.toThrow(
+            'MCP POST error (401): unauthorized'
         );
         expect(conn.pending.size).toBe(0);
     });

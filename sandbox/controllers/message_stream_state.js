@@ -110,13 +110,15 @@ export function finalizeActiveStream(handler, state = {}) {
     if (!handler.streamingBubble) return;
     let finalText;
     if (state.clearToolCallJson) {
-        const split = splitToolCallFromText(state.text || '', { allowPartial: true });
+        const rawText = state.text || '';
+        const split = splitToolCallFromText(rawText, { allowPartial: true });
         if (split.hasToolCall) {
             finalText = split.displayText;
-        } else if (isToolCallOnlyText(state.text, { allowPartial: true })) {
+        } else if (isToolCallOnlyText(rawText, { allowPartial: true })) {
             finalText = '';
+        } else {
+            finalText = rawText;
         }
-        finalText = finalText || '';
     }
     if (
         state.clearToolCallJson &&

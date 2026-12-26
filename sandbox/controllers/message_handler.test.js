@@ -376,6 +376,31 @@ describe('MessageHandler.handleStreamUpdate', () => {
         );
     });
 
+    it('keeps streamed narration when the native tool call has no inline JSON', () => {
+        const { handler } = createMessageHandlerHarness();
+
+        handler.handleStreamUpdate({
+            action: 'GEMINI_STREAM_UPDATE',
+            sessionId: 'session-1',
+            text: 'I will check the configuration first.',
+        });
+
+        const controller = appendMessage.mock.results[0].value;
+        handler.handleToolCallStatusMessage({
+            action: 'TOOL_CALL_STATUS_MESSAGE',
+            sessionId: 'session-1',
+            toolName: 'get_config_info',
+            status: 'running',
+            toolCallText: '{"tool":"get_config_info","args":{}}',
+        });
+
+        expect(controller.finalize).toHaveBeenCalledWith(
+            'I will check the configuration first.',
+            undefined,
+            { suppressCopy: true }
+        );
+    });
+
     it('updates an existing tool status card for progress phases instead of appending duplicates', () => {
         const { handler, ui } = createMessageHandlerHarness();
         appendMessage.mockImplementationOnce(

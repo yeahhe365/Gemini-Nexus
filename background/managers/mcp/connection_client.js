@@ -79,33 +79,40 @@ export class McpConnectionClient {
 
             conn.pending.set(id, { resolve, reject, timeout });
         });
+        const failPending = (error) => {
+            const entry = conn.pending.get(id);
+            if (!entry) return;
+            clearTimeout(entry.timeout);
+            conn.pending.delete(id);
+            entry.reject(error);
+        };
 
         if (conn.transport === 'ws') {
             try {
                 conn.ws.send(JSON.stringify(rpcRequest));
             } catch (error) {
-                const entry = conn.pending.get(id);
-                if (entry) {
-                    clearTimeout(entry.timeout);
-                    conn.pending.delete(id);
-                    entry.reject(
-                        new Error(`MCP WebSocket send failed: ${error?.message || String(error)}`)
-                    );
-                }
+                failPending(
+                    new Error(`MCP WebSocket send failed: ${error?.message || String(error)}`)
+                );
             }
         } else {
             fetch(conn.ssePostUrl, {
                 method: 'POST',
                 headers: mergeHeaders({ 'Content-Type': 'application/json' }, conn.headers),
                 body: JSON.stringify(rpcRequest),
-            }).catch((error) => {
-                const entry = conn.pending.get(id);
-                if (entry) {
-                    clearTimeout(entry.timeout);
-                    conn.pending.delete(id);
-                    entry.reject(new Error(`MCP POST failed: ${error?.message || String(error)}`));
-                }
-            });
+            })
+                .then(async (response) => {
+                    if (response.ok) return;
+                    const text = await response.text().catch(() => '');
+                    failPending(
+                        new Error(
+                            `MCP POST error (${response.status}): ${text || response.statusText}`
+                        )
+                    );
+                })
+                .catch((error) => {
+                    failPending(new Error(`MCP POST failed: ${error?.message || String(error)}`));
+                });
         }
         return requestPromise;
     }
