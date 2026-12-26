@@ -9,183 +9,122 @@ import { inferMcpTransport, normalizeMcpHeaders } from '../../../../shared/mcp/t
 import { t } from '../../../core/i18n.js';
 
 export function bindConnectionSectionEvents(section) {
-    const { providerSelect } = section.elements;
-    if (providerSelect) {
-        providerSelect.addEventListener('change', (event) => {
-            saveDedicatedApiProviderEdits(section);
-            section.updateVisibility(event.target.value);
-        });
-    }
+    const { providerSelect, mcpEnabled, mcpRefreshTools, mcpTestConnection } = section.elements;
+    providerSelect?.addEventListener('change', () => {
+        saveDedicatedApiProviderEdits(section);
+        section.updateVisibility(providerSelect.value);
+    });
+    mcpEnabled?.addEventListener('change', () => {
+        section.updateMcpVisibility(mcpEnabled.checked === true);
+        section.setMcpTestStatus('');
+    });
 
-    const { mcpEnabled } = section.elements;
-    if (mcpEnabled) {
-        mcpEnabled.addEventListener('change', (event) => {
-            section.updateMcpVisibility(event.target.checked === true);
-            section.setMcpTestStatus('');
-        });
-    }
+    bindServerSelection(section);
+    bindServerEdits(section);
+    bindToolSelection(section);
+    mcpRefreshTools?.addEventListener('click', () => {
+        sendMcpRequest(section, 'MCP_LIST_TOOLS', t('mcpFetchingTools'));
+    });
+    mcpTestConnection?.addEventListener('click', () => {
+        sendMcpRequest(section, 'MCP_TEST_CONNECTION', t('mcpTestingConnection'));
+    });
+}
 
-    const {
-        mcpServerSelect,
-        mcpAddServer,
-        mcpRemoveServer,
-        mcpServerName,
-        mcpTransport,
-        mcpServerUrl,
-        mcpHeaders,
-        mcpServerEnabled,
-        mcpTestConnection,
-        mcpToolMode,
-        mcpRefreshTools,
-        mcpEnableAllTools,
-        mcpDisableAllTools,
-        mcpToolSearch,
-    } = section.elements;
+function bindServerSelection(section) {
+    const { mcpServerSelect, mcpAddServer, mcpRemoveServer, mcpHeaders } = section.elements;
+    mcpServerSelect?.addEventListener('change', () => {
+        if (!section._saveCurrentServerEdits()) {
+            mcpServerSelect.value = section.mcpActiveServerId;
+            mcpHeaders?.focus();
+            return;
+        }
+        section.selectMcpServer(mcpServerSelect.value);
+    });
 
-    if (mcpServerSelect) {
-        mcpServerSelect.addEventListener('change', (event) => {
-            if (!section._saveCurrentServerEdits()) {
-                mcpServerSelect.value = section.mcpActiveServerId;
-                mcpHeaders?.focus();
-                return;
-            }
-            section.mcpActiveServerId = event.target.value;
-            section._loadActiveServerIntoForm();
-            section._renderMcpServerOptions();
-            section.setMcpTestStatus('');
-        });
-    }
+    mcpAddServer?.addEventListener('click', () => {
+        if (!section._saveCurrentServerEdits()) return mcpHeaders?.focus();
+        const server = createDefaultMcpServer();
+        section.mcpServers.push(server);
+        section.selectMcpServer(server.id);
+    });
 
-    if (mcpAddServer) {
-        mcpAddServer.addEventListener('click', () => {
-            if (!section._saveCurrentServerEdits()) return mcpHeaders?.focus();
-            const server = createDefaultMcpServer();
-            section.mcpServers.push(server);
-            section.mcpActiveServerId = server.id;
-            section._renderMcpServerOptions();
-            section._loadActiveServerIntoForm();
-            section.setMcpTestStatus('');
-        });
-    }
+    mcpRemoveServer?.addEventListener('click', () => {
+        section._saveCurrentServerEdits();
+        const id = section.mcpActiveServerId;
+        if (!id) return;
+        section.disconnectMcpServer(id);
+        section.mcpToolsUiState.delete(id);
+        section.mcpServers = section.mcpServers.filter((server) => server.id !== id);
+        if (!section.mcpServers.length) {
+            section.mcpServers.push({ ...createDefaultMcpServer(), enabled: false });
+        }
+        section.selectMcpServer(section.mcpServers[0].id);
+    });
+}
 
-    if (mcpRemoveServer) {
-        mcpRemoveServer.addEventListener('click', () => {
-            section._saveCurrentServerEdits();
-            const id = section.mcpActiveServerId;
-            if (!id) return;
-
-            // Tear down the live transport + clear the cached tool list for the
-            // server being removed. Without this the SSE/WebSocket/streamable-
-            // HTTP connection stays open in the background's connection map and
-            // the UI keeps a stale tool entry for a server that no longer exists.
-            section.disconnectMcpServer(id);
-            section.mcpToolsCache.delete(id);
-            section.mcpToolsUiState.delete(id);
-
-            section.mcpServers = section.mcpServers.filter((server) => server.id !== id);
-
-            if (section.mcpServers.length === 0) {
-                const server = createDefaultMcpServer();
-                server.enabled = false;
-                section.mcpServers = [server];
-            }
-
-            section.mcpActiveServerId = section.mcpServers[0].id;
-            section._renderMcpServerOptions();
-            section._loadActiveServerIntoForm();
-            section.setMcpTestStatus('');
-        });
-    }
-
+function bindServerEdits(section) {
+    const { mcpServerName, mcpTransport, mcpServerUrl, mcpHeaders, mcpServerEnabled } =
+        section.elements;
     const onEdit = () => {
         section._saveCurrentServerEdits();
         section._renderMcpServerOptions();
     };
-
-    if (mcpServerName) mcpServerName.addEventListener('input', onEdit);
-    if (mcpServerUrl) mcpServerUrl.addEventListener('input', onEdit);
-    if (mcpHeaders) mcpHeaders.addEventListener('input', onEdit);
-    if (mcpTransport) {
-        mcpTransport.addEventListener('change', () => {
-            const server = section._getActiveServer();
-            const prevTransport = server ? server.transport || 'sse' : 'sse';
-            const nextTransport = mcpTransport.value || 'sse';
-
-            if (mcpServerUrl) {
-                mcpServerUrl.placeholder = getDefaultMcpUrlForTransport(nextTransport);
+    for (const input of [mcpServerName, mcpServerUrl, mcpHeaders]) {
+        input?.addEventListener('input', onEdit);
+    }
+    mcpServerEnabled?.addEventListener('change', onEdit);
+    mcpTransport?.addEventListener('change', () => {
+        const server = section._getActiveServer();
+        if (mcpServerUrl) {
+            const url = (mcpServerUrl.value || '').trim();
+            const nextDefault = getDefaultMcpUrlForTransport(mcpTransport.value || 'sse');
+            mcpServerUrl.placeholder = nextDefault;
+            // Keep user-supplied endpoints when changing transports.
+            if (
+                server &&
+                (!url || url === getDefaultMcpUrlForTransport(server.transport || 'sse'))
+            ) {
+                mcpServerUrl.value = nextDefault;
             }
+        }
+        onEdit();
+    });
+}
 
-            if (server && mcpServerUrl) {
-                const currentUrl = (mcpServerUrl.value || '').trim();
-                const prevDefault = getDefaultMcpUrlForTransport(prevTransport);
-                if (!currentUrl || currentUrl === prevDefault) {
-                    mcpServerUrl.value = getDefaultMcpUrlForTransport(nextTransport);
-                }
-            }
+function bindToolSelection(section) {
+    const { mcpToolMode, mcpToolSearch, mcpEnableAllTools, mcpDisableAllTools } = section.elements;
+    mcpToolMode?.addEventListener('change', () => {
+        section._saveCurrentServerEdits();
+        section._renderToolsUI();
+    });
+    mcpToolSearch?.addEventListener('input', () => section._renderToolsUI());
+    mcpEnableAllTools?.addEventListener('click', () => selectAllTools(true));
+    mcpDisableAllTools?.addEventListener('click', () => selectAllTools(false));
 
-            onEdit();
-        });
+    function selectAllTools(enabled) {
+        if (!section._saveCurrentServerEdits()) return section.elements.mcpHeaders?.focus();
+        const server = section._getActiveServer();
+        if (!server) return;
+        const tools = enabled ? section._getCachedTools(server) : [];
+        if (enabled && !tools?.length) return;
+        server.toolMode = 'selected';
+        server.enabledTools = tools.map((tool) => tool.name).filter(Boolean);
+        section._loadActiveServerIntoForm();
     }
-    if (mcpServerEnabled) mcpServerEnabled.addEventListener('change', onEdit);
+}
 
-    if (mcpToolMode) {
-        mcpToolMode.addEventListener('change', () => {
-            section._saveCurrentServerEdits();
-            section._renderToolsUI();
-        });
-    }
-
-    if (mcpToolSearch) {
-        mcpToolSearch.addEventListener('input', () => {
-            section._renderToolsUI();
-        });
-    }
-
-    function bindMcpRequest(button, action, status) {
-        button?.addEventListener('click', () => {
-            if (!section._saveCurrentServerEdits()) return;
-            const server = section._getActiveServer();
-            if (!server) return;
-
-            const requestId = createPrefixedId('mcp');
-            section.setMcpTestStatus(status(), false, requestId);
-            sendToBackground({
-                action,
-                requestId,
-                serverId: server.id,
-                transport: inferMcpTransport(server.transport, server.url),
-                url: server.url || '',
-                headers: normalizeMcpHeaders(server.headers),
-            });
-        });
-    }
-
-    bindMcpRequest(mcpRefreshTools, 'MCP_LIST_TOOLS', () => t('mcpFetchingTools'));
-    bindMcpRequest(mcpTestConnection, 'MCP_TEST_CONNECTION', () => t('mcpTestingConnection'));
-
-    if (mcpEnableAllTools) {
-        mcpEnableAllTools.addEventListener('click', () => {
-            if (!section._saveCurrentServerEdits()) return mcpHeaders?.focus();
-            const server = section._getActiveServer();
-            if (!server) return;
-            const cached = section._getCachedTools(server);
-            if (!cached || cached.length === 0) return;
-            server.toolMode = 'selected';
-            server.enabledTools = cached.map((tool) => tool.name).filter(Boolean);
-            section._loadActiveServerIntoForm();
-            section._renderToolsUI();
-        });
-    }
-
-    if (mcpDisableAllTools) {
-        mcpDisableAllTools.addEventListener('click', () => {
-            if (!section._saveCurrentServerEdits()) return mcpHeaders?.focus();
-            const server = section._getActiveServer();
-            if (!server) return;
-            server.toolMode = 'selected';
-            server.enabledTools = [];
-            section._loadActiveServerIntoForm();
-            section._renderToolsUI();
-        });
-    }
+function sendMcpRequest(section, action, status) {
+    if (!section._saveCurrentServerEdits()) return;
+    const server = section._getActiveServer();
+    if (!server) return;
+    const requestId = createPrefixedId('mcp');
+    section.setMcpTestStatus(status, false, requestId);
+    sendToBackground({
+        action,
+        requestId,
+        serverId: server.id,
+        transport: inferMcpTransport(server.transport, server.url),
+        url: server.url || '',
+        headers: normalizeMcpHeaders(server.headers),
+    });
 }

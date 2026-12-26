@@ -197,10 +197,7 @@ describe('AppController session restore behavior', () => {
 
         expect(sessionManager.currentSessionId).toBeNull();
         expect(sessionManager.sessions).toEqual([expect.objectContaining({ id: 'real' })]);
-        expect(saveSessionsToStorage).toHaveBeenCalledWith(
-            [expect.objectContaining({ id: 'real' })],
-            { type: 'pruneSessions' }
-        );
+        expect(saveSessionsToStorage).toHaveBeenCalledWith([], { type: 'pruneSessions' });
         expect(window.parent.postMessage).toHaveBeenCalledWith(
             {
                 action: 'SAVE_SIDE_PANEL_SESSION_BINDING',

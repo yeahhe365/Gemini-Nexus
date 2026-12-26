@@ -30,9 +30,15 @@ async function moveSessionToTopAndSave(geminiSessions, sessionIndex, session) {
     await saveSessionsAndNotify(geminiSessions);
 }
 
-function normalizeStoredAttachments(filesObj = null) {
-    const attachments = normalizeUserAttachments(filesObj);
-    return attachments.length > 0 ? attachments : null;
+function createQuickAskMessage(text, files) {
+    const attachments = normalizeUserAttachments(files);
+    const images = attachments.length ? getImageAttachmentDataUrls(attachments) : [];
+    return {
+        role: 'user',
+        text,
+        image: images.length ? images : null,
+        attachments: attachments.length ? attachments : null,
+    };
 }
 
 function createAiHistoryMessage(result) {
@@ -50,12 +56,9 @@ function createAiHistoryMessage(result) {
     };
 }
 
-function normalizeDeletedSessionIds(value) {
-    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-}
-
-function isDeletedSessionId(sessionId, deletedSessionIds) {
-    return Boolean(sessionId && deletedSessionIds?.[sessionId]);
+function isDeletedSessionId(sessionId, value) {
+    const deleted = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    return Boolean(sessionId && deleted[sessionId]);
 }
 
 /**
@@ -74,25 +77,12 @@ export async function saveToHistory(text, result, filesObj = null) {
             const sessionId = generateUUID();
             const title = safeText.length > 30 ? safeText.substring(0, 30) + '...' : safeText;
 
-            const storedAttachments = normalizeStoredAttachments(filesObj);
-            const imageDataUrls = storedAttachments
-                ? getImageAttachmentDataUrls(storedAttachments)
-                : [];
-            const storedImages = imageDataUrls.length > 0 ? imageDataUrls : null;
-
+            const userMessage = createQuickAskMessage(safeText, filesObj);
             const newSession = {
                 id: sessionId,
                 title: title || 'Quick Ask',
                 timestamp: Date.now(),
-                messages: [
-                    {
-                        role: 'user',
-                        text: safeText,
-                        image: storedImages,
-                        attachments: storedAttachments,
-                    },
-                    createAiHistoryMessage(result),
-                ],
+                messages: [userMessage, createAiHistoryMessage(result)],
                 context: result.context,
             };
 
@@ -107,100 +97,67 @@ export async function saveToHistory(text, result, filesObj = null) {
     });
 }
 
-/**
- * Appends an AI response to an existing session in local storage.
- * Critical for ensuring history is saved even if the UI is closed during generation.
- * @param {string} sessionId
- * @param {object} result
- */
-export async function appendAiMessage(sessionId, result) {
+// Validate and append under one lock so queued writes see the latest session.
+// All appends move the same session object to the top of the saved list.
+function appendToSession(sessionId, { canAppend, append, errorMessage, failure = false }) {
     return withHistoryWriteLock(async () => {
         try {
-            const geminiSessions = await readSessions();
-            const sessionIndex = geminiSessions.findIndex(
-                (storedSession) => storedSession.id === sessionId
-            );
+            if (canAppend && !canAppend()) return failure;
+            const sessions = await readSessions();
+            const index = sessions.findIndex((session) => session.id === sessionId);
+            if (index === -1) return failure;
 
-            if (sessionIndex !== -1) {
-                const session = geminiSessions[sessionIndex];
-
-                session.messages.push(createAiHistoryMessage(result));
-                session.context = result.context;
-                session.timestamp = Date.now();
-
-                await moveSessionToTopAndSave(geminiSessions, sessionIndex, session);
-
-                return true;
-            }
-            return false;
+            const session = sessions[index];
+            const result = append(session);
+            session.timestamp = Date.now();
+            await moveSessionToTopAndSave(sessions, index, session);
+            return result;
         } catch (error) {
-            console.error('Error appending history:', error);
-            return false;
+            console.error(errorMessage, error);
+            return failure;
         }
+    });
+}
+
+function appendReply(session, result) {
+    session.messages.push(createAiHistoryMessage(result));
+    session.context = result.context;
+}
+
+export async function appendAiMessage(sessionId, result) {
+    return appendToSession(sessionId, {
+        errorMessage: 'Error appending history:',
+        append(session) {
+            appendReply(session, result);
+            return true;
+        },
     });
 }
 
 export async function appendTurnToHistory(sessionId, text, result, filesObj = null) {
-    return withHistoryWriteLock(async () => {
-        try {
-            if (!sessionId || !result || result.status !== 'success') return null;
-
-            const geminiSessions = await readSessions();
-            const sessionIndex = geminiSessions.findIndex(
-                (storedSession) => storedSession.id === sessionId
-            );
-            if (sessionIndex === -1) return null;
-
-            const session = geminiSessions[sessionIndex];
-            const attachments = normalizeStoredAttachments(filesObj);
-            const imageDataUrls = attachments ? getImageAttachmentDataUrls(attachments) : [];
-            session.messages.push({
-                role: 'user',
-                text,
-                image: imageDataUrls.length > 0 ? imageDataUrls : null,
-                attachments,
-            });
-            session.messages.push(createAiHistoryMessage(result));
-            session.context = result.context;
-            session.timestamp = Date.now();
-
-            await moveSessionToTopAndSave(geminiSessions, sessionIndex, session);
-
+    return appendToSession(sessionId, {
+        canAppend: () => sessionId && result && result.status === 'success',
+        errorMessage: 'Error appending turn history:',
+        failure: null,
+        append(session) {
+            const message = createQuickAskMessage(text, filesObj);
+            session.messages.push(message);
+            appendReply(session, result);
             return session;
-        } catch (error) {
-            console.error('Error appending turn history:', error);
-            return null;
-        }
+        },
     });
 }
 
 export async function appendRawMessages(sessionId, messages) {
-    return withHistoryWriteLock(async () => {
-        try {
-            if (!sessionId || !Array.isArray(messages) || messages.length === 0) return false;
-
-            const geminiSessions = await readSessions();
-            const sessionIndex = geminiSessions.findIndex(
-                (storedSession) => storedSession.id === sessionId
-            );
-
-            if (sessionIndex === -1) return false;
-
-            const session = geminiSessions[sessionIndex];
+    return appendToSession(sessionId, {
+        canAppend: () => sessionId && Array.isArray(messages) && messages.length > 0,
+        errorMessage: 'Error appending raw history messages:',
+        append(session) {
             messages.forEach((message) => {
-                if (message && typeof message === 'object') {
-                    session.messages.push(message);
-                }
+                if (message && typeof message === 'object') session.messages.push(message);
             });
-            session.timestamp = Date.now();
-
-            await moveSessionToTopAndSave(geminiSessions, sessionIndex, session);
-
             return true;
-        } catch (error) {
-            console.error('Error appending raw history messages:', error);
-            return false;
-        }
+        },
     });
 }
 
@@ -234,46 +191,20 @@ export async function appendAiMessageIfDisplayable(sessionId, result) {
  * @param {object} metadata - Optional structured metadata for non-chat UI rows.
  */
 export async function appendUserMessage(sessionId, text, images = null, metadata = null) {
-    return withHistoryWriteLock(async () => {
-        try {
-            const geminiSessions = await readSessions();
-            const sessionIndex = geminiSessions.findIndex(
-                (storedSession) => storedSession.id === sessionId
-            );
-
-            if (sessionIndex !== -1) {
-                const session = geminiSessions[sessionIndex];
-
-                const attachments = normalizeUserAttachments(images);
-                const message = {
-                    role: 'user',
-                    text,
-                    image: images,
-                };
-                if (attachments.length > 0) {
-                    message.attachments = attachments;
+    return appendToSession(sessionId, {
+        errorMessage: 'Error appending user message:',
+        append(session) {
+            const attachments = normalizeUserAttachments(images);
+            const message = { role: 'user', text, image: images };
+            if (attachments.length) message.attachments = attachments;
+            if (metadata && typeof metadata === 'object') {
+                for (const [key, value] of Object.entries(metadata)) {
+                    if (value != null && value !== '') message[key] = value;
                 }
-
-                if (metadata && typeof metadata === 'object') {
-                    Object.entries(metadata).forEach(([key, value]) => {
-                        if (value !== undefined && value !== null && value !== '') {
-                            message[key] = value;
-                        }
-                    });
-                }
-
-                session.messages.push(message);
-                session.timestamp = Date.now();
-
-                await moveSessionToTopAndSave(geminiSessions, sessionIndex, session);
-
-                return true;
             }
-            return false;
-        } catch (error) {
-            console.error('Error appending user message:', error);
-            return false;
-        }
+            session.messages.push(message);
+            return true;
+        },
     });
 }
 
@@ -285,11 +216,7 @@ export async function appendUserMessage(sessionId, text, images = null, metadata
 export async function replaceSessionSnapshot(sessionSnapshot) {
     return withHistoryWriteLock(async () => {
         try {
-            if (
-                !sessionSnapshot ||
-                !sessionSnapshot.id ||
-                !Array.isArray(sessionSnapshot.messages)
-            ) {
+            if (!sessionSnapshot?.id || !Array.isArray(sessionSnapshot.messages)) {
                 return false;
             }
 
@@ -301,10 +228,7 @@ export async function replaceSessionSnapshot(sessionSnapshot) {
             );
             if (
                 sessionIndex === -1 &&
-                isDeletedSessionId(
-                    sessionSnapshot.id,
-                    normalizeDeletedSessionIds(geminiDeletedSessionIds)
-                )
+                isDeletedSessionId(sessionSnapshot.id, geminiDeletedSessionIds)
             ) {
                 return false;
             }
@@ -343,50 +267,32 @@ export async function getSessionContextSummary(sessionId) {
     }
 }
 
-export async function updateSessionContextSummary(sessionId, contextSummary) {
-    if (!sessionId || !contextSummary) return false;
-
+// Summary changes must not change chat order or the last message timestamp.
+function writeContextSummary(sessionId, summary) {
     return withHistoryWriteLock(async () => {
         try {
-            const geminiSessions = await readSessions();
-            const sessionIndex = geminiSessions.findIndex(
-                (storedSession) => storedSession.id === sessionId
-            );
-            if (sessionIndex === -1) return false;
-
-            geminiSessions[sessionIndex].contextSummary = contextSummary;
-            await saveSessionsAndNotify(geminiSessions);
+            const sessions = await readSessions();
+            const session = sessions.find((stored) => stored.id === sessionId);
+            if (!session || (summary === null && session.contextSummary == null)) return false;
+            session.contextSummary = summary;
+            await saveSessionsAndNotify(sessions);
             return true;
         } catch (error) {
-            console.error('Error updating context summary:', error);
+            const action = summary === null ? 'invalidating' : 'updating';
+            console.error('Error ' + action + ' context summary:', error);
             return false;
         }
     });
 }
 
-// Invalidate any persisted compressed summary for a session. Called when the
-// user edits a historical message: editUserMessageAndTruncate clears the
-// in-memory `session.contextSummary`, but that change only reaches the
-// background via a full sessionSnapshot (replaceSessionSnapshot). If the
-// snapshot path is skipped or loses the race, prepareManagedContext would
-// later load the stale persisted summary that references messages that no
-// longer exist. This makes the invalidation explicit and direct.
+export async function updateSessionContextSummary(sessionId, contextSummary) {
+    if (!sessionId || !contextSummary) return false;
+    return writeContextSummary(sessionId, contextSummary);
+}
+
+// Edits can truncate messages before their replacement snapshot reaches storage.
+// Clear the old summary explicitly so it cannot contribute deleted turns.
 export async function invalidateSessionContextSummary(sessionId) {
     if (!sessionId) return false;
-    return withHistoryWriteLock(async () => {
-        try {
-            const geminiSessions = await readSessions();
-            const sessionIndex = geminiSessions.findIndex(
-                (storedSession) => storedSession.id === sessionId
-            );
-            if (sessionIndex === -1) return false;
-            if (geminiSessions[sessionIndex].contextSummary == null) return false;
-            geminiSessions[sessionIndex].contextSummary = null;
-            await saveSessionsAndNotify(geminiSessions);
-            return true;
-        } catch (error) {
-            console.error('Error invalidating context summary:', error);
-            return false;
-        }
-    });
+    return writeContextSummary(sessionId, null);
 }

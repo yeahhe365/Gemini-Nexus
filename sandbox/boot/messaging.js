@@ -1,3 +1,36 @@
+const UI_ACTIONS = {
+    RESTORE_SHORTCUTS: (ui, payload) => ui.updateShortcuts(payload),
+    RESTORE_THEME: (ui, payload) => ui.updateTheme(payload),
+    RESTORE_LANGUAGE: (ui, payload) => ui.updateLanguage(payload),
+    RESTORE_TEXT_SELECTION: (ui, payload) => ui.settings.updateTextSelection(payload),
+    RESTORE_TEXT_SELECTION_BLACKLIST: (ui, payload) =>
+        ui.settings.updateTextSelectionBlacklist(payload),
+    RESTORE_CUSTOM_SELECTION_TOOLS: (ui, payload) =>
+        ui.settings.updateCustomSelectionTools(payload),
+    RESTORE_IMAGE_TOOLS: (ui, payload) => ui.settings.updateImageTools(payload),
+    RESTORE_IMAGE_TOOLS_BLACKLIST: (ui, payload) => ui.settings.updateImageToolsBlacklist(payload),
+    RESTORE_GENERATED_IMAGE_WATERMARK_REMOVAL: (ui, payload) =>
+        ui.settings.updateGeneratedImageWatermarkRemoval(payload),
+    RESTORE_ACCOUNT_INDICES: (ui, payload) => ui.settings.updateAccountIndices(payload),
+    RESTORE_APP_VERSION: (ui, payload) => ui.settings.updateAppVersion(payload),
+    RESTORE_SIDEBAR_EXPANDED(ui, payload) {
+        if (typeof ui.sidebar?.restoreSidebarExpanded === 'function') {
+            ui.sidebar.restoreSidebarExpanded(payload);
+        }
+    },
+    OPEN_SETTINGS_MODAL: (ui) => ui.settings.open(),
+};
+
+function restoreModel(select, model) {
+    const previousModelValue = select.value;
+    select.value = model;
+    if (select.selectedIndex !== -1) return;
+
+    // A stored model can disappear after changing providers or editing the list.
+    select.value = previousModelValue || select.options[0]?.value || '';
+    if (select.selectedIndex === -1 && select.options.length) select.selectedIndex = 0;
+}
+
 export class AppMessageBridge {
     constructor() {
         this.app = null;
@@ -36,34 +69,25 @@ export class AppMessageBridge {
     }
 
     flush() {
-        if (this.app && this.ui) {
-            const deferred = [];
-            while (this.queue.length > 0) {
-                const item = this.queue.shift();
-                if (!this.tryDispatch(item) && !item.retried) {
-                    // One retry pass for transient failures (e.g. a
-                    // chrome.storage hiccup during boot).
-                    deferred.push({ ...item, retried: true });
-                }
-            }
-            for (const item of deferred) {
-                this.tryDispatch(item);
+        if (!this.app || !this.ui) return;
+        const queued = this.queue;
+        this.queue = [];
+        const deferred = new Map();
+        for (const item of queued) {
+            // Retry only the latest snapshot of a setting. Commands are independent.
+            const restore = typeof item.action === 'string' && item.action.startsWith('RESTORE_');
+            const key = restore ? item.action : item;
+            deferred.delete(key);
+            try {
+                this.dispatch(item.action, item.payload, item.event);
+            } catch {
+                deferred.set(key, item);
             }
         }
-    }
-
-    tryDispatch({ action, payload, event, retried }) {
-        try {
-            this.dispatch(action, payload, event);
-            return true;
-        } catch (error) {
-            // A single bad restore message must not abort sandbox boot
-            // (historically RESTORE_IMAGE_TOOLS threw on chrome.storage).
-            // Only the final attempt is recorded and logged; the first
-            // failure is silently requeued for the retry pass below.
-            if (retried) {
-                // Persistently failing actions are recorded for telemetry
-                // instead of failing silently.
+        for (const { action, payload, event } of deferred.values()) {
+            try {
+                this.dispatch(action, payload, event);
+            } catch (error) {
                 this.failedActions.push(action);
                 console.error(
                     '[Gemini Nexus] Failed to dispatch queued parent message:',
@@ -71,84 +95,18 @@ export class AppMessageBridge {
                     error
                 );
             }
-            return false;
         }
     }
 
     dispatch(action, payload, event) {
-        if (action === 'RESTORE_SHORTCUTS') {
-            this.ui.updateShortcuts(payload);
-            return;
-        }
-        if (action === 'RESTORE_THEME') {
-            this.ui.updateTheme(payload);
-            return;
-        }
-        if (action === 'RESTORE_LANGUAGE') {
-            this.ui.updateLanguage(payload);
+        if (typeof action === 'string' && Object.hasOwn(UI_ACTIONS, action)) {
+            UI_ACTIONS[action](this.ui, payload);
             return;
         }
         if (action === 'RESTORE_MODEL') {
-            if (this.ui.modelSelect) {
-                const previousModelValue = this.ui.modelSelect.value;
-                this.ui.modelSelect.value = payload;
-                if (this.ui.modelSelect.selectedIndex === -1) {
-                    this.ui.modelSelect.value =
-                        previousModelValue ||
-                        (this.ui.modelSelect.options.length > 0
-                            ? this.ui.modelSelect.options[0].value
-                            : '');
-                    if (
-                        this.ui.modelSelect.selectedIndex === -1 &&
-                        this.ui.modelSelect.options.length > 0
-                    ) {
-                        this.ui.modelSelect.selectedIndex = 0;
-                    }
-                }
-                if (this.resizeCallback) this.resizeCallback();
-            }
-            return;
-        }
-        if (action === 'RESTORE_TEXT_SELECTION') {
-            this.ui.settings.updateTextSelection(payload);
-            return;
-        }
-        if (action === 'RESTORE_TEXT_SELECTION_BLACKLIST') {
-            this.ui.settings.updateTextSelectionBlacklist(payload);
-            return;
-        }
-        if (action === 'RESTORE_CUSTOM_SELECTION_TOOLS') {
-            this.ui.settings.updateCustomSelectionTools(payload);
-            return;
-        }
-        if (action === 'RESTORE_IMAGE_TOOLS') {
-            this.ui.settings.updateImageTools(payload);
-            return;
-        }
-        if (action === 'RESTORE_IMAGE_TOOLS_BLACKLIST') {
-            this.ui.settings.updateImageToolsBlacklist(payload);
-            return;
-        }
-        if (action === 'RESTORE_GENERATED_IMAGE_WATERMARK_REMOVAL') {
-            this.ui.settings.updateGeneratedImageWatermarkRemoval(payload);
-            return;
-        }
-        if (action === 'RESTORE_ACCOUNT_INDICES') {
-            this.ui.settings.updateAccountIndices(payload);
-            return;
-        }
-        if (action === 'RESTORE_SIDEBAR_EXPANDED') {
-            if (typeof this.ui.sidebar?.restoreSidebarExpanded === 'function') {
-                this.ui.sidebar.restoreSidebarExpanded(payload);
-            }
-            return;
-        }
-        if (action === 'RESTORE_APP_VERSION') {
-            this.ui.settings.updateAppVersion(payload);
-            return;
-        }
-        if (action === 'OPEN_SETTINGS_MODAL') {
-            this.ui.settings.open();
+            if (!this.ui.modelSelect) return;
+            restoreModel(this.ui.modelSelect, payload);
+            if (this.resizeCallback) this.resizeCallback();
             return;
         }
         if (action === 'SET_HOST_CONTEXT') {

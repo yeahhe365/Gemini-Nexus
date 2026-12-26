@@ -41,7 +41,7 @@ beforeEach(async () => {
         row.hidden = true;
     };
     expect(await prepareWebComposer({ model: 'auto', accountIndex: '0' })).toBe('ready');
-    expect(stageWebPrompt('')).toBe('staged');
+    expect(await stageWebPrompt('')).toBe('staged');
 });
 
 afterEach(() => {

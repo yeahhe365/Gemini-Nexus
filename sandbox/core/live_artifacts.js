@@ -490,7 +490,7 @@ function stringifyState(state) {
     }
 }
 
-export function normalizeLiveArtifactFollowupPayload(payload) {
+function parseFollowup(payload) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         return null;
     }
@@ -506,50 +506,57 @@ export function normalizeLiveArtifactFollowupPayload(payload) {
         return null;
     }
 
-    if (payload.state !== undefined && stringifyState(payload.state) === null) {
-        return null;
-    }
+    const stateJson = payload.state === undefined ? undefined : stringifyState(payload.state);
+    if (stateJson === null) return null;
 
     return {
-        instruction,
-        ...(payload.state !== undefined ? { state: payload.state } : {}),
-        ...(title ? { title } : {}),
-        ...(source ? { source } : {}),
+        payload: {
+            instruction,
+            ...(stateJson !== undefined && { state: payload.state }),
+            ...(title && { title }),
+            ...(source && { source }),
+        },
+        stateJson,
     };
+}
+
+export function normalizeLiveArtifactFollowupPayload(payload) {
+    return parseFollowup(payload)?.payload ?? null;
 }
 
 export function getLiveArtifactLanguage() {
     return document.documentElement.lang?.toLowerCase().startsWith('en') ? 'en' : 'zh';
 }
 
+const followupLabels = {
+    en: {
+        intro: 'Please continue based on the interaction selected in the Live Artifact.',
+        title: 'Artifact title:',
+        instruction: 'Instruction:',
+        state: 'Interaction state:',
+        source: 'Source:',
+    },
+    zh: {
+        intro: '请根据 Live Artifact 中的交互选择继续处理。',
+        title: 'Artifact 标题：',
+        instruction: '指令：',
+        state: '交互状态：',
+        source: '来源：',
+    },
+};
+
 export function formatLiveArtifactFollowupPrompt(payload, language = 'zh') {
-    const normalized = normalizeLiveArtifactFollowupPayload(payload);
-    if (!normalized) return null;
+    const parsed = parseFollowup(payload);
+    if (!parsed) return null;
 
-    const stateJson = normalized.state === undefined ? null : stringifyState(normalized.state);
-    if (normalized.state !== undefined && stateJson === null) return null;
-
-    if (language === 'en') {
-        return [
-            'Please continue based on the interaction selected in the Live Artifact.',
-            normalized.title ? `Artifact title:\n${normalized.title}` : null,
-            `Instruction:\n${normalized.instruction}`,
-            stateJson ? `Interaction state:\n${stateJson}` : null,
-            normalized.source ? `Source:\n${normalized.source}` : null,
-        ]
-            .filter(Boolean)
-            .join('\n\n');
-    }
-
-    return [
-        '请根据 Live Artifact 中的交互选择继续处理。',
-        normalized.title ? `Artifact 标题：\n${normalized.title}` : null,
-        `指令：\n${normalized.instruction}`,
-        stateJson ? `交互状态：\n${stateJson}` : null,
-        normalized.source ? `来源：\n${normalized.source}` : null,
-    ]
-        .filter(Boolean)
-        .join('\n\n');
+    const { title, instruction, source } = parsed.payload;
+    const labels = language === 'en' ? followupLabels.en : followupLabels.zh;
+    const sections = [labels.intro];
+    if (title) sections.push(labels.title + '\n' + title);
+    sections.push(labels.instruction + '\n' + instruction);
+    if (parsed.stateJson) sections.push(labels.state + '\n' + parsed.stateJson);
+    if (source) sections.push(labels.source + '\n' + source);
+    return sections.join('\n\n');
 }
 
 export function getLiveArtifactsSystemInstruction(language = 'zh') {

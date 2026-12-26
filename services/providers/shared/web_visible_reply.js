@@ -18,12 +18,20 @@ export function readVisibleGeminiReply(expected = null) {
             !['hidden', 'collapse'].includes(style.visibility) &&
             style.contentVisibility !== 'hidden' &&
             (style.opacity !== '0' ||
-                (toolbar && el.matches('message-actions, .message-actions'))) &&
+                (toolbar &&
+                    el.closest(
+                        'message-actions, .message-actions, [data-testid="chat-response-action-bar"]'
+                    ))) &&
             !(el.parentElement?.matches('details:not([open])') && !el.matches('summary')) &&
             isShown(el.parentElement, toolbar);
         cache.set(el, shown);
         return shown;
     }
+    // Gemini moved from <user-query>/<model-response> elements to sections that
+    // carry the same names as data-test-id values. Accept both.
+    const querySelector = 'user-query, [data-test-id="user-query"]';
+    const responseSelector = 'model-response, [data-test-id="model-response"]';
+    const turnSelector = `${querySelector}, ${responseSelector}`;
     const shown = (root, selector) => Array.from(root.querySelectorAll(selector)).filter(visible);
     const empty = { text: '', done: false, error: null };
     // SPA navigation can change the chat without changing the document. A second
@@ -45,20 +53,33 @@ export function readVisibleGeminiReply(expected = null) {
             empty.temporary = true;
     }
     if (expected?.prompt) {
-        const turns = document.querySelectorAll('user-query, model-response');
+        const turns = document.querySelectorAll(turnSelector);
         const [query, response] = turns;
         if (
             turns.length > 2 ||
-            (query && !query.matches('user-query')) ||
+            (query && !query.matches(querySelector)) ||
             (response &&
-                (!response.matches('model-response') || response.parentNode !== query.parentNode))
+                (!response.matches(responseSelector) || response.parentNode !== query.parentNode))
         )
             return null;
         if (query) {
-            const lines = Array.from(query.querySelectorAll('.query-text .query-text-line'));
             // Gemini repeats the entire prompt in a screen-reader heading and adds
             // expand/copy buttons. Only the displayed paragraphs belong to the prompt.
-            const normalize = (s) => s.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+            const normalize = (s) =>
+                s
+                    .replace(/\r\n?/g, '\n')
+                    .replace(/\u00a0/g, ' ')
+                    .replace(/\u200b/g, '')
+                    .split('\n')
+                    .map((line) => line.replace(/[ \t]+$/, ''))
+                    .join('\n');
+            // The current UI renders each line as its own paragraph, turning blank
+            // lines into &nbsp; and prefixing list-like lines with a zero-width
+            // space. The older Quill UI used .query-text-line elements.
+            const content = query.querySelector('[data-testid="user-prompt-content"]');
+            const lines = content
+                ? Array.from(content.querySelectorAll('p'))
+                : Array.from(query.querySelectorAll('.query-text .query-text-line'));
             const text = lines.map((line) => line.textContent).join('\n');
             // The saved answer may render before the question's paragraphs.
             if (!text) return empty;
@@ -68,10 +89,10 @@ export function readVisibleGeminiReply(expected = null) {
             if (editor && /[^\s\u200b]/.test(editor.textContent)) return null;
         } else return empty;
     }
-    const lastTurn = shown(document, 'user-query, model-response').at(-1);
-    const reply = lastTurn?.matches('model-response') ? lastTurn : null;
+    const lastTurn = shown(document, turnSelector).at(-1);
+    const reply = lastTurn?.matches(responseSelector) ? lastTurn : null;
     const answer =
-        'message-content, .model-response-text, .markdown, .markdown-main-panel, [data-test-id="model-response-text"]';
+        'message-content, .model-response-text, .markdown, .markdown-main-panel, [data-test-id="model-response-text"], [data-inline-copy-host]';
     const controls =
         'button, [role="button"], message-actions, .message-actions, .response-container-footer';
     const ignored = `${controls}, mat-icon, svg, style, script, noscript, template, model-thoughts, thoughts-container, [data-gwr-processing-overlay]`;
@@ -144,11 +165,11 @@ export function readVisibleGeminiReply(expected = null) {
     for (const notice of shown(document, notices)) {
         if (
             notice.closest(
-                `user-query, model-thoughts, thoughts-container, ${answer}, [contenteditable="true"]`
+                `${querySelector}, model-thoughts, thoughts-container, ${answer}, [contenteditable="true"]`
             )
         )
             continue;
-        const owner = notice.closest('model-response');
+        const owner = notice.closest(responseSelector);
         if (owner && owner !== reply) continue;
         const message = render(notice).replace(/\s+/g, ' ').trim();
         if (
@@ -206,12 +227,16 @@ export function readVisibleGeminiReply(expected = null) {
         }
     }
     if (pending.size || images.size) empty.hasImage = true;
+    // The current UI marks a finished turn explicitly.
+    const turnStatus = reply.getAttribute('data-turn-status');
+    const settled = turnStatus === 'settled';
     if (
         pending.size ||
         (!text && !images.size) ||
         shown(document, stop).length ||
         reply.matches('[aria-busy="true"], .is-generating') ||
-        shown(reply, '[aria-busy="true"], .is-generating').length
+        shown(reply, '[aria-busy="true"], .is-generating').length ||
+        (turnStatus && !settled)
     ) {
         return { ...empty, text };
     }
@@ -219,23 +244,27 @@ export function readVisibleGeminiReply(expected = null) {
     // A code block's own Copy control can appear long before the answer ends.
     const actions =
         'button, [role="button"], [data-test-id="copy-button"], [data-test-id="copy-response-button"]';
-    const done = Array.from(reply.querySelectorAll(actions)).some((action) => {
-        if (!isShown(action, true)) return false;
-        if (
-            action.closest(
-                `pre, code, code-block, ${answer}, model-thoughts, thoughts-container, [disabled], [aria-disabled="true"]`
+    const done =
+        settled ||
+        Array.from(reply.querySelectorAll(actions)).some((action) => {
+            if (!isShown(action, true)) return false;
+            if (
+                action.closest(
+                    `pre, code, code-block, ${answer}, model-thoughts, thoughts-container, [disabled], [aria-disabled="true"]`
+                )
             )
-        )
-            return false;
-        const id = action.getAttribute('data-test-id') || '';
-        const label = action.getAttribute('aria-label') || action.title || '';
-        return (
-            /^(?:copy(?:-response)?|thumbs?-(?:up|down)|(?:good|bad)-response)-button$/.test(id) ||
-            /^(?:copy(?: response| answer| text)?|(?:good|bad) response|thumbs (?:up|down)|复制(?:(?:回答|回复)(?:内容)?|文本|内容)?|回答得[好差]|答得不?好|赞同|不赞同)$/i.test(
-                label.trim()
-            )
-        );
-    });
+                return false;
+            const id = action.getAttribute('data-test-id') || '';
+            const label = action.getAttribute('aria-label') || action.title || '';
+            return (
+                /^(?:copy(?:-response)?|thumbs?-(?:up|down)|(?:good|bad)-response)-button$/.test(
+                    id
+                ) ||
+                /^(?:copy(?: response| answer| text)?|(?:good|bad) response|thumbs (?:up|down)|复制(?:(?:回答|回复)(?:内容)?|文本|内容)?|回答得[好差]|答得不?好|赞同|不赞同)$/i.test(
+                    label.trim()
+                )
+            );
+        });
     if (done && images.size && !expected?.prompt) empty.images = [...images];
     return { ...empty, text, done };
 }

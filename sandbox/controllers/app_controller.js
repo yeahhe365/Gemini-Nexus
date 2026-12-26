@@ -375,9 +375,7 @@ export class AppController {
         this.sessionsRestored = true;
         this.sessionFlow.refreshHistoryUI();
         if (this.sessionManager.sessions.length !== restoredSessions.length) {
-            saveSessionsToStorage(this.sessionManager.getPersistableSessions(), {
-                type: 'pruneSessions',
-            });
+            saveSessionsToStorage([], { type: 'pruneSessions' });
         }
 
         if (previousCurrentId && previousCurrentSession) {

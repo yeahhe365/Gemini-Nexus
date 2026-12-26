@@ -235,13 +235,11 @@ export async function sendWebTabMessage(
     const chatUrl = (route = path) => `${ORIGIN}${route}?hl=${language}`;
     const changed = () =>
         fail(sendState === 'sent' && translation ? 'translationChanged' : 'changed');
-    const check = (func) => {
+    // The user may open the background tab to watch the request. Every write is
+    // still verified against the draft and model before it happens, and a viewed
+    // tab is left open instead of being closed afterwards.
+    const check = () => {
         signal?.throwIfAborted();
-        if (
-            page?.viewed &&
-            !(sendState === 'sent' && translation && func === readVisibleGeminiReply)
-        )
-            throw changed();
     };
     let heartbeat, currentStage;
     const progress = (stage) => {
@@ -300,7 +298,7 @@ export async function sendWebTabMessage(
         for (;;) {
             check();
             const tab = await page.inspect();
-            if (!tab || page.viewed) throw fail('changed');
+            if (!tab) throw fail('changed');
             if (!tab.pendingUrl && tab.url && tab.url !== 'about:blank') {
                 const current = new URL(tab.url);
                 const route = current.pathname.replace(/\/$/, '');
@@ -360,7 +358,7 @@ export async function sendWebTabMessage(
                 path = page.path = reply.path;
             }
             // Activation can race the read. Verify the query on the next sample.
-            if (page.viewed && !verifyPrompt) continue;
+            if (translation && page.viewed && !verifyPrompt) continue;
             if (reply.temporary) temporaryChat = true;
             if (reply.error) throw new Error(reply.error);
             if (temporaryChat || reply.hasImage) canRecover = false;
@@ -379,7 +377,7 @@ export async function sendWebTabMessage(
                 await copy.close();
                 copy = null;
                 check(readVisibleGeminiReply);
-                if (page.viewed && !verifyPrompt) continue;
+                if (translation && page.viewed && !verifyPrompt) continue;
                 progress(lastText || advanced ? 'reading' : 'generating');
             } else if (!lastText && (advanced || reply.done)) progress('reading');
             if (advanced) {

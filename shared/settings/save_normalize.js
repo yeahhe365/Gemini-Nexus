@@ -1,5 +1,5 @@
+import { normalizeSidePanelScopeSetting } from './side_panel_scope.js';
 import {
-    DEFAULT_SIDE_PANEL_SCOPE,
     DEFAULT_CONTEXT_MODE,
     normalizeContextRecentTurns,
     normalizeShortcutDefaults,
@@ -14,7 +14,6 @@ export const MAX_BLACKLIST_LENGTH = 20000;
 
 const THEME_SETTINGS = new Set(['system', 'dark', 'light']);
 const SIDEBAR_BEHAVIOR_SETTINGS = new Set(['auto', 'restore', 'new']);
-const SIDE_PANEL_SCOPE_SETTINGS = new Set(['remembered_tabs', 'global']);
 
 /**
  * Strict toggle coercion: only real booleans (and their string forms) count.
@@ -36,10 +35,6 @@ export function normalizeLanguageSetting(value, fallback = 'system') {
 
 export function normalizeSidebarBehaviorSetting(value) {
     return SIDEBAR_BEHAVIOR_SETTINGS.has(value) ? value : 'auto';
-}
-
-export function normalizeSidePanelScopeSetting(value) {
-    return SIDE_PANEL_SCOPE_SETTINGS.has(value) ? value : DEFAULT_SIDE_PANEL_SCOPE;
 }
 
 export function normalizeBlacklistSetting(value) {

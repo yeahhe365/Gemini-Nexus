@@ -39,6 +39,41 @@ export function createMcpServerId() {
     return createPrefixedId('srv');
 }
 
+function restoreMcpServers(settings) {
+    const servers = Array.isArray(settings?.mcpServers)
+        ? settings.mcpServers.filter(isMcpServerConfig)
+        : [];
+    if (servers.length) {
+        return servers.map((serverConfig) => ({
+            id: serverConfig.id || createMcpServerId(),
+            name: serverConfig.name || '',
+            transport: serverConfig.transport || DEFAULT_MCP_TRANSPORT,
+            url: serverConfig.url || '',
+            headers: normalizeMcpHeaders(serverConfig.headers),
+            enabled: serverConfig.enabled !== false,
+            toolMode: serverConfig.toolMode === 'selected' ? 'selected' : 'all',
+            enabledTools: Array.isArray(serverConfig.enabledTools) ? serverConfig.enabledTools : [],
+        }));
+    }
+    // Older settings stored a single server in top-level fields.
+    const server = createDefaultMcpServer();
+    if (typeof settings?.mcpTransport === 'string' && settings.mcpTransport)
+        server.transport = settings.mcpTransport;
+    if (typeof settings?.mcpServerUrl === 'string' && settings.mcpServerUrl)
+        server.url = settings.mcpServerUrl;
+    server.headers = normalizeMcpHeaders(settings?.mcpHeaders);
+    server.enabled = settings?.mcpEnabled === true;
+    return [server];
+}
+
+function setValue(field, value) {
+    if (field) field.value = value;
+}
+
+function setChecked(field, enabled) {
+    if (field) field.checked = enabled === true;
+}
+
 export class ConnectionSection {
     constructor() {
         this.elements = queryConnectionElements(getSettingsElement);
@@ -52,156 +87,91 @@ export class ConnectionSection {
         bindConnectionSectionEvents(this);
     }
 
-    setData(data) {
-        const {
-            providerSelect,
-            officialBaseUrl,
-            apiKeyInput,
-            officialModel,
-            thinkingLevelSelect,
-            webTemporaryChat,
-            officialWebSearchEnabled,
-            openaiBaseUrl,
-            openaiApiKey,
-            openaiModel,
-            openaiThinkingLevelSelect,
-            openaiUseResponsesApi,
-            openaiWebSearch,
-            mcpEnabled,
-        } = this.elements;
-
+    setData(settings) {
+        const { providerSelect, mcpEnabled } = this.elements;
         this.modelEditor?.reset();
-        if (providerSelect) providerSelect.value = data?.provider || DEFAULT_PROVIDER;
-
-        if (officialBaseUrl)
-            officialBaseUrl.value = data?.officialBaseUrl || DEFAULT_OFFICIAL_BASE_URL;
-        if (apiKeyInput) apiKeyInput.value = data?.apiKey || '';
-        if (officialModel) officialModel.value = data?.officialModel || DEFAULT_OFFICIAL_MODELS;
-        if (thinkingLevelSelect)
-            thinkingLevelSelect.value = data?.thinkingLevel || DEFAULT_THINKING_LEVEL;
-        if (webTemporaryChat) webTemporaryChat.checked = data?.webTemporaryChat === true;
-        if (officialWebSearchEnabled)
-            officialWebSearchEnabled.checked = data?.officialWebSearch === true;
-
-        if (openaiBaseUrl) openaiBaseUrl.value = data?.openaiBaseUrl || '';
-        if (openaiApiKey) openaiApiKey.value = data?.openaiApiKey || '';
-        if (openaiModel) openaiModel.value = data?.openaiModel || '';
-        if (openaiThinkingLevelSelect)
-            openaiThinkingLevelSelect.value = data?.openaiThinkingLevel || DEFAULT_THINKING_LEVEL;
-        const openaiSettings = normalizeOpenAIWebSearchSettings(data || {});
-        if (openaiUseResponsesApi) openaiUseResponsesApi.checked = openaiSettings.useResponsesApi;
-        if (openaiWebSearch) openaiWebSearch.checked = openaiSettings.webSearch;
-
-        this.dedicatedApiProviders = normalizeDedicatedApiSettingsPayload(
-            data?.dedicatedApiProviders
-        );
+        setValue(providerSelect, settings?.provider || DEFAULT_PROVIDER);
+        this._restoreProviderFields(settings || {});
         this.updateVisibility(providerSelect?.value || DEFAULT_PROVIDER);
 
         if (mcpEnabled) {
-            mcpEnabled.checked = data?.mcpEnabled === true;
+            mcpEnabled.checked = settings?.mcpEnabled === true;
             this.updateMcpVisibility(mcpEnabled.checked);
         }
+        this.mcpServers = restoreMcpServers(settings);
+        const active = this.mcpServers.find((server) => server.id === settings?.mcpActiveServerId);
+        this.selectMcpServer(active?.id || this.mcpServers[0].id);
+    }
 
-        const servers = Array.isArray(data?.mcpServers)
-            ? data.mcpServers.filter(isMcpServerConfig)
-            : [];
-        const activeId =
-            data && typeof data.mcpActiveServerId === 'string' ? data.mcpActiveServerId : null;
+    _restoreProviderFields(settings) {
+        const fields = this.elements;
+        setValue(fields.officialBaseUrl, settings.officialBaseUrl || DEFAULT_OFFICIAL_BASE_URL);
+        setValue(fields.apiKeyInput, settings.apiKey || '');
+        setValue(fields.officialModel, settings.officialModel || DEFAULT_OFFICIAL_MODELS);
+        setValue(fields.thinkingLevelSelect, settings.thinkingLevel || DEFAULT_THINKING_LEVEL);
+        setChecked(fields.webTemporaryChat, settings.webTemporaryChat);
+        setChecked(fields.officialWebSearchEnabled, settings.officialWebSearch);
 
-        if (servers.length > 0) {
-            this.mcpServers = servers.map((serverConfig) => ({
-                id: serverConfig.id || createMcpServerId(),
-                name: serverConfig.name || '',
-                transport: serverConfig.transport || DEFAULT_MCP_TRANSPORT,
-                url: serverConfig.url || '',
-                headers: normalizeMcpHeaders(serverConfig.headers),
-                enabled: serverConfig.enabled !== false,
-                toolMode: serverConfig.toolMode === 'selected' ? 'selected' : 'all',
-                enabledTools: Array.isArray(serverConfig.enabledTools)
-                    ? serverConfig.enabledTools
-                    : [],
-            }));
-            this.mcpActiveServerId =
-                activeId && this.mcpServers.some((serverConfig) => serverConfig.id === activeId)
-                    ? activeId
-                    : this.mcpServers[0].id;
-        } else {
-            const server = createDefaultMcpServer();
-            if (typeof data?.mcpTransport === 'string' && data.mcpTransport)
-                server.transport = data.mcpTransport;
-            if (typeof data?.mcpServerUrl === 'string' && data.mcpServerUrl)
-                server.url = data.mcpServerUrl;
-            server.headers = normalizeMcpHeaders(data?.mcpHeaders);
-            server.enabled = data?.mcpEnabled === true;
-            this.mcpServers = [server];
-            this.mcpActiveServerId = server.id;
-        }
-
-        this._renderMcpServerOptions();
-        this._loadActiveServerIntoForm();
-        this.setMcpTestStatus('');
+        const openai = normalizeOpenAIWebSearchSettings(settings);
+        setValue(fields.openaiBaseUrl, settings.openaiBaseUrl || '');
+        setValue(fields.openaiApiKey, settings.openaiApiKey || '');
+        setValue(fields.openaiModel, settings.openaiModel || '');
+        setValue(
+            fields.openaiThinkingLevelSelect,
+            settings.openaiThinkingLevel || DEFAULT_THINKING_LEVEL
+        );
+        setChecked(fields.openaiUseResponsesApi, openai.useResponsesApi);
+        setChecked(fields.openaiWebSearch, openai.webSearch);
+        this.dedicatedApiProviders = normalizeDedicatedApiSettingsPayload(
+            settings.dedicatedApiProviders
+        );
     }
 
     getData() {
-        const {
-            providerSelect,
-            officialBaseUrl,
-            apiKeyInput,
-            officialModel,
-            thinkingLevelSelect,
-            webTemporaryChat,
-            officialWebSearchEnabled,
-            openaiBaseUrl,
-            openaiApiKey,
-            openaiModel,
-            openaiThinkingLevelSelect,
-            openaiUseResponsesApi,
-            openaiWebSearch,
-            mcpEnabled,
-        } = this.elements;
-
-        const provider = providerSelect ? providerSelect.value : DEFAULT_PROVIDER;
+        const fields = this.elements;
+        const provider = fields.providerSelect?.value ?? DEFAULT_PROVIDER;
         saveDedicatedApiProviderEdits(this, provider);
-        if (!this._saveCurrentServerEdits() && mcpEnabled?.checked) return null;
-        const servers = Array.isArray(this.mcpServers) ? this.mcpServers : [];
-        const firstEnabled = servers.find(
-            (serverConfig) =>
-                serverConfig.enabled !== false && serverConfig.url && serverConfig.url.trim()
-        );
+        if (!this._saveCurrentServerEdits() && fields.mcpEnabled?.checked) return null;
 
+        // Missing controls use defaults. Empty text fields are deliberate edits.
         return {
             provider,
-            officialBaseUrl: officialBaseUrl
-                ? officialBaseUrl.value.trim()
-                : DEFAULT_OFFICIAL_BASE_URL,
-            apiKey: apiKeyInput ? apiKeyInput.value.trim() : '',
-            officialModel: officialModel ? officialModel.value.trim() : DEFAULT_OFFICIAL_MODELS,
-            thinkingLevel: thinkingLevelSelect ? thinkingLevelSelect.value : DEFAULT_THINKING_LEVEL,
-            webTemporaryChat: webTemporaryChat ? webTemporaryChat.checked === true : false,
-            officialWebSearch: officialWebSearchEnabled
-                ? officialWebSearchEnabled.checked === true
-                : false,
-            openaiBaseUrl: openaiBaseUrl ? openaiBaseUrl.value.trim() : '',
-            openaiApiKey: openaiApiKey ? openaiApiKey.value.trim() : '',
-            openaiModel: openaiModel ? openaiModel.value.trim() : '',
-            openaiThinkingLevel: openaiThinkingLevelSelect
-                ? openaiThinkingLevelSelect.value
-                : DEFAULT_THINKING_LEVEL,
-            openaiUseResponsesApi: openaiUseResponsesApi
-                ? openaiUseResponsesApi.checked === true
-                : false,
-            openaiWebSearch: openaiWebSearch ? openaiWebSearch.checked === true : false,
+            officialBaseUrl: fields.officialBaseUrl?.value.trim() ?? DEFAULT_OFFICIAL_BASE_URL,
+            apiKey: fields.apiKeyInput?.value.trim() ?? '',
+            officialModel: fields.officialModel?.value.trim() ?? DEFAULT_OFFICIAL_MODELS,
+            thinkingLevel: fields.thinkingLevelSelect?.value ?? DEFAULT_THINKING_LEVEL,
+            webTemporaryChat: fields.webTemporaryChat?.checked === true,
+            officialWebSearch: fields.officialWebSearchEnabled?.checked === true,
+            openaiBaseUrl: fields.openaiBaseUrl?.value.trim() ?? '',
+            openaiApiKey: fields.openaiApiKey?.value.trim() ?? '',
+            openaiModel: fields.openaiModel?.value.trim() ?? '',
+            openaiThinkingLevel: fields.openaiThinkingLevelSelect?.value ?? DEFAULT_THINKING_LEVEL,
+            openaiUseResponsesApi: fields.openaiUseResponsesApi?.checked === true,
+            openaiWebSearch: fields.openaiWebSearch?.checked === true,
             dedicatedApiProviders: this.dedicatedApiProviders,
-
-            mcpEnabled: mcpEnabled ? mcpEnabled.checked === true : false,
-            mcpServers: structuredClone(servers),
-            mcpActiveServerId: this.mcpActiveServerId || (servers[0] ? servers[0].id : null),
-
-            mcpTransport: firstEnabled
-                ? firstEnabled.transport || DEFAULT_MCP_TRANSPORT
-                : DEFAULT_MCP_TRANSPORT,
-            mcpServerUrl: firstEnabled ? firstEnabled.url || '' : '',
+            ...this._getMcpSettings(),
         };
+    }
+
+    _getMcpSettings() {
+        const servers = Array.isArray(this.mcpServers) ? this.mcpServers : [];
+        const firstEnabled = servers.find(
+            (server) => server.enabled !== false && server.url?.trim()
+        );
+        return {
+            mcpEnabled: this.elements.mcpEnabled?.checked === true,
+            mcpServers: structuredClone(servers),
+            mcpActiveServerId: this.mcpActiveServerId || (servers[0]?.id ?? null),
+            mcpTransport: firstEnabled?.transport || DEFAULT_MCP_TRANSPORT,
+            mcpServerUrl: firstEnabled?.url || '',
+        };
+    }
+
+    selectMcpServer(id) {
+        this.mcpActiveServerId = id;
+        this._renderMcpServerOptions();
+        this._loadActiveServerIntoForm();
+        this.setMcpTestStatus('');
     }
 
     updateVisibility(provider) {
@@ -215,7 +185,7 @@ export class ConnectionSection {
         if (dedicatedApiFields) dedicatedApiFields.hidden = !isDedicatedApiProvider(provider);
         apiKeyContainer.hidden = provider === 'web';
         loadDedicatedApiProviderIntoForm(this, provider);
-        document.getElementById('connection-provider-icon')?.replaceChildren(modelIcon(provider));
+        getSettingsElement('connection-provider-icon')?.replaceChildren(modelIcon(provider));
         this.activeProvider = provider;
         this.modelEditor?.show(provider);
     }
@@ -270,30 +240,21 @@ export class ConnectionSection {
         if (mcpServerEnabled) server.enabled = mcpServerEnabled.checked === true;
         if (mcpToolMode) server.toolMode = mcpToolMode.value === 'selected' ? 'selected' : 'all';
 
-        // If the connection identity (transport/url/headers) changed, the
-        // previously-fetched tool list and live transport are stale. Disconnect
-        // the live connection so the next call reconnects with the new config,
-        // and drop the cached tool list. Disabling a server also tears down its
-        // transport so it stops consuming the connection / streaming in the
-        // background.
+        // Disabling or reconfiguring a server invalidates its transport and tool list.
         const nextKey = this._serverKey(server);
         const becameDisabled = wasEnabled && server.enabled === false;
         if (prevKey !== nextKey || becameDisabled) {
             this.setMcpTestStatus('');
             this.disconnectMcpServer(server.id);
-            this.mcpToolsCache.delete(server.id);
             this._renderToolsUI();
         }
         return true;
     }
 
-    // Ask the background to close the live MCP transport for a server and
-    // clear its tool-list cache. Best-effort: failures (e.g. SW restarted,
-    // server never connected) are swallowed by the handler. This is the single
-    // chokepoint for #11 (remove), #12 (cache invalidation), and #13 (save /
-    // disable) — all three previously left the transport open.
+    // The worker may already have closed the connection.
     disconnectMcpServer(serverId) {
         if (!serverId) return;
+        this.mcpToolsCache.delete(serverId);
         try {
             sendToBackground({ action: 'MCP_DISCONNECT', serverId });
         } catch (error) {
@@ -315,11 +276,11 @@ export class ConnectionSection {
         const server = this._getActiveServer();
         if (!server) return;
 
-        if (mcpServerSelect) mcpServerSelect.value = server.id;
-        if (mcpServerName) mcpServerName.value = server.name || '';
+        setValue(mcpServerSelect, server.id);
+        setValue(mcpServerName, server.name || '');
         const transport = inferMcpTransport(server.transport || 'sse', server.url || '');
         server.transport = transport;
-        if (mcpTransport) mcpTransport.value = transport;
+        setValue(mcpTransport, transport);
         if (mcpServerUrl) {
             mcpServerUrl.value = server.url || '';
             mcpServerUrl.placeholder = getDefaultMcpUrlForTransport(transport);
@@ -328,8 +289,8 @@ export class ConnectionSection {
             mcpHeaders.value = formatMcpHeaders(server.headers);
             mcpHeaders.removeAttribute('aria-invalid');
         }
-        if (mcpServerEnabled) mcpServerEnabled.checked = server.enabled !== false;
-        if (mcpToolMode) mcpToolMode.value = server.toolMode === 'selected' ? 'selected' : 'all';
+        setChecked(mcpServerEnabled, server.enabled !== false);
+        setValue(mcpToolMode, server.toolMode === 'selected' ? 'selected' : 'all');
 
         this._renderToolsUI();
     }
@@ -415,7 +376,7 @@ export class ConnectionSection {
         renderMcpToolsUI({
             server,
             tools: cached,
-            search: mcpToolSearch ? mcpToolSearch.value || '' : '',
+            search: mcpToolSearch?.value || '',
             summaryElement: mcpToolsSummary,
             listElement: mcpToolList,
             uiState: this._getToolsUiState(server.id),
@@ -428,9 +389,7 @@ export class ConnectionSection {
         const existing = this.mcpToolsUiState.get(key);
         if (existing) return existing;
 
-        const state = { openGroups: new Set() };
-        // Default: keep groups expanded for usability.
-        state.openGroups.add('(other)');
+        const state = { openGroups: new Set(['(other)']) };
         this.mcpToolsUiState.set(key, state);
         return state;
     }

@@ -242,6 +242,20 @@ describe('connection model presets', () => {
         expect(mark().src).toBe(routerIcon);
     });
 
+    it('keeps focus in search while choosing a composition candidate', () => {
+        section.setData({ provider: 'openai', openaiModel: 'alpha,beta' });
+        const search = document.getElementById('openai-model-search');
+        search.focus();
+        const arrow = new KeyboardEvent('keydown', {
+            key: 'ArrowDown',
+            isComposing: true,
+            cancelable: true,
+        });
+        search.dispatchEvent(arrow);
+        expect(arrow.defaultPrevented).toBe(false);
+        expect(document.activeElement).toBe(search);
+    });
+
     it('keeps a bounded view, filters all 5,000 results and supports keyboard navigation', () => {
         section.setData({ provider: 'openai' });
         const pending = request('openai');

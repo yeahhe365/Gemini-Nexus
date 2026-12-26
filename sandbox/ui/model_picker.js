@@ -1,7 +1,13 @@
 import { createWebModelLockUpdater } from '../../shared/models/web_models.js';
-import { TemplateIcons } from './templates/icons.js';
+import { isImeEvent } from '../core/input_helpers.js';
+import {
+    buildOptionRow,
+    getPickerElements,
+    lockIcon,
+    updatePickerScope,
+} from './model_picker_view.js';
 import { t } from '../core/i18n.js';
-import { filterModelCatalog, modelProviderName, webModelHint } from './model_catalog.js';
+import { createModelSearch, modelProviderName } from './model_catalog.js';
 import { modelIcon } from './model_icon.js';
 
 const pickerControllers = new WeakMap();
@@ -15,104 +21,32 @@ export function abbreviateModelName(modelName) {
         .trim();
 }
 
-function getPickerElements(select) {
-    const wrapper = select?.closest?.('.model-select-wrapper');
-    if (!wrapper) return null;
-    const trigger = wrapper.querySelector('#model-picker-trigger');
-    const current = wrapper.querySelector('.model-picker-current');
-    const menu = wrapper.querySelector('#model-picker-menu');
-    const listbox = wrapper.querySelector('#model-picker-listbox');
-    if (!trigger || !current || !menu || !listbox) return null;
-    return {
-        wrapper,
-        trigger,
-        current: trigger.querySelector('.model-picker-name') || current,
-        family: trigger.querySelector('.model-picker-family'),
-        menu,
-        listbox,
-        brand: trigger.querySelector('.model-picker-brand'),
-        providerButton: menu.querySelector('#model-provider-settings'),
-        search: menu.querySelector('#model-picker-search'),
-        scope: menu.querySelector('#model-picker-scope'),
-        local: menu.querySelector('#model-picker-local'),
-        empty: menu.querySelector('#model-picker-empty'),
-        count: menu.querySelector('#model-picker-count'),
-        previous: menu.querySelector('#model-picker-prev'),
-        next: menu.querySelector('#model-picker-next'),
-    };
+function pickerCandidates(select, catalog) {
+    const provider = select.dataset.provider;
+    const native = Array.from(select.options, (option, nativeIndex) => ({
+        provider,
+        nativeIndex,
+        label: option.text,
+        value: option.value,
+    }));
+    if (!catalog) return native;
+    const configured = new Set(native.map((option) => option.value));
+    return native.concat(
+        catalog.filter((entry) => entry.provider !== provider || !configured.has(entry.value))
+    );
 }
 
-function textSpan(className, text) {
-    const el = document.createElement('span');
-    el.className = className;
-    el.textContent = text;
-    el.title = text;
-    return el;
-}
-
-function lockIcon() {
-    const lock = document.createElement('span');
-    lock.className = 'model-picker-lock';
-    lock.setAttribute('aria-hidden', 'true');
-    lock.innerHTML = TemplateIcons.LOCK_CLOSED;
-    return lock;
-}
-
-function buildOptionRow(controller, entry, index) {
-    const { select, activeIndex } = controller;
-    const { provider, value, label, nativeIndex } = entry;
-    const selected = nativeIndex === select.selectedIndex;
-    const locked = controller.isLocked(entry);
-    const review = nativeIndex == null && !locked;
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.tabIndex = -1;
-    row.id = `model-picker-option-${index}`;
-    row.className = 'model-picker-option';
-    row.classList.toggle('is-selected', selected);
-    row.classList.toggle('is-active', activeIndex === index);
-    row.setAttribute('role', 'option');
-    row.setAttribute('aria-selected', String(selected));
-    row.setAttribute('aria-posinset', String(index + 1));
-    row.setAttribute('aria-setsize', String(controller.rows.length));
-    row.dataset.modelIndex = String(index);
-    row.dataset.provider = provider;
-    if (locked) {
-        row.disabled = true;
-        row.setAttribute('aria-disabled', 'true');
-        row.title = t('webModelUnavailable');
+function activeResultIndex(rows, previous, query, selectedIndex) {
+    if (!rows.length) return -1;
+    if (previous) {
+        // Providers can have identical model IDs. Never carry focus across them.
+        const index = rows.findIndex(
+            ({ provider, value }) => provider === previous.provider && value === previous.value
+        );
+        if (index !== -1) return index;
     }
-
-    const copy = document.createElement('span');
-    copy.className = 'model-picker-option-copy';
-    copy.append(textSpan('model-picker-option-name', label));
-    const web = provider === 'web';
-    const hint = locked ? t('webModelUnavailable') : web && webModelHint(value);
-    if (hint) {
-        copy.append(textSpan('model-picker-web-hint', hint));
-    } else if (!web && value !== label) {
-        copy.append(textSpan('model-picker-option-id', value));
-    } else {
-        row.classList.add('is-compact');
-    }
-    row.append(modelIcon(provider, value), copy);
-    if (controller.all && provider) {
-        const source = textSpan('model-picker-source', modelProviderName(provider));
-        row.append(source);
-    }
-    if (locked) row.append(lockIcon());
-    else if (selected || review) {
-        const glyph = document.createElement('span');
-        glyph.className = selected ? 'model-picker-check' : 'model-picker-review';
-        glyph.innerHTML = selected ? TemplateIcons.CHECK : TemplateIcons.CHEVRON_DOWN;
-        glyph.setAttribute('aria-hidden', 'true');
-        row.append(glyph);
-    }
-    if (review) {
-        row.title = `${modelProviderName(provider)} · ${t('pickerReview')}`;
-        row.append(textSpan('visually-hidden', t('pickerReview')));
-    }
-    return row;
+    if (query.trim()) return 0;
+    return rows.findIndex((entry) => entry.nativeIndex === selectedIndex);
 }
 
 class ModelPicker {
@@ -134,14 +68,14 @@ class ModelPicker {
     setCatalog(catalog, onReview) {
         this.catalog = catalog;
         this.onReview = onReview;
-        if (this.isOpen) this.refresh();
+        this.sync();
     }
 
     isLocked({ provider, value }) {
         return provider === 'web' && this.lockedWebModels.includes(value);
     }
 
-    sync({ keepPosition = false } = {}) {
+    sync({ keepPosition = false, resetActive = false } = {}) {
         const { select } = this;
         if (select.selectedIndex < 0 && select.options.length) select.selectedIndex = 0;
         const current = select.options[select.selectedIndex];
@@ -172,51 +106,20 @@ class ModelPicker {
             const { scrollTop } = this.listbox;
             this.renderPage();
             this.listbox.scrollTop = scrollTop;
-        } else this.refresh();
+        } else this.refresh({ preserveActive: !resetActive && this.isOpen });
     }
 
-    refresh() {
-        const { select, search } = this;
-        const provider = select.dataset.provider;
-        const native = Array.from(select.options, (option, nativeIndex) => ({
-            provider,
-            nativeIndex,
-            label: option.text,
-            value: option.value,
-        }));
-        let candidates = native;
-        if (this.all) {
-            const configured = new Set(native.map((option) => option.value));
-            candidates = native.concat(
-                this.catalog.filter(
-                    (entry) => entry.provider !== provider || !configured.has(entry.value)
-                )
-            );
-        }
-        const query = search?.value || '';
-        this.rows = filterModelCatalog(candidates, query);
-        this.activeIndex = query.trim()
-            ? 0
-            : this.rows.findIndex((entry) => entry.nativeIndex === select.selectedIndex);
-        if (!this.rows.length) this.activeIndex = -1;
-        if (this.scope) {
-            this.scope.setAttribute('aria-pressed', String(this.all));
-            if (this.local) {
-                this.local.setAttribute('aria-pressed', String(!this.all));
-                this.local.title = modelProviderName(provider);
-                if (search) {
-                    const hint =
-                        this.scopeOverride === false ? t('modelListSearch') : t('pickerSearch');
-                    search.placeholder = search.title = hint;
-                    search.setAttribute('aria-label', hint);
-                }
-                this.local.setAttribute(
-                    'aria-label',
-                    `${modelProviderName(provider)} · ${t('pickerBrowseCurrent')}`
-                );
-            }
-            this.scope.textContent = t('pickerBrowseAll');
-        }
+    refresh({ preserveActive = false } = {}) {
+        const candidates = pickerCandidates(this.select, this.all ? this.catalog : null);
+        this.searchRows = createModelSearch(candidates);
+        updatePickerScope(this);
+        this.filterRows(preserveActive ? this.rows?.[this.activeIndex] : null);
+    }
+
+    filterRows(previous = null) {
+        const query = this.search?.value || '';
+        this.rows = this.searchRows(query);
+        this.activeIndex = activeResultIndex(this.rows, previous, query, this.select.selectedIndex);
         this.renderPage();
     }
 
@@ -263,6 +166,7 @@ class ModelPicker {
             this.refresh();
             this.search?.focus({ preventScroll: true });
         } else {
+            this.searchRows = null;
             this.updateAria();
         }
     }
@@ -294,12 +198,7 @@ class ModelPicker {
 
     handleKeyDown(event) {
         const { key, target } = event;
-        if (
-            event.defaultPrevented ||
-            event.isComposing ||
-            event.keyCode === 229 ||
-            target.closest?.('#web-thinking-toggle')
-        )
+        if (event.defaultPrevented || isImeEvent(event) || target.closest?.('#web-thinking-toggle'))
             return;
         if (key === 'Escape' && this.isOpen) {
             event.preventDefault();
@@ -309,11 +208,7 @@ class ModelPicker {
             return;
         }
         if (
-            target === this.providerButton ||
-            target === this.scope ||
-            target === this.local ||
-            target === this.previous ||
-            target === this.next
+            [this.providerButton, this.scope, this.local, this.previous, this.next].includes(target)
         )
             return;
         if (key === 'Tab' && this.isOpen && !this.search) {
@@ -323,22 +218,29 @@ class ModelPicker {
             } else this.setOpen(false);
             return;
         }
+        if (key === 'Enter' || (key === ' ' && target !== this.search)) {
+            event.preventDefault();
+            if (event.repeat) return;
+            if (!this.isOpen) this.setOpen(true);
+            else this.choose(this.activeIndex);
+            return;
+        }
+        this.navigate(event);
+    }
+
+    navigate(event) {
+        const { key } = event;
         if (key === 'ArrowDown' || key === 'ArrowUp') {
             event.preventDefault();
             if (!this.isOpen) this.setOpen(true);
             else this.setActive(this.activeIndex + (key === 'ArrowDown' ? 1 : -1));
-        } else if (
-            (key === 'Home' || key === 'End') &&
-            this.isOpen &&
-            (!this.search?.value || event.ctrlKey || event.metaKey)
-        ) {
-            event.preventDefault();
-            this.setActive(key === 'Home' ? 0 : this.rows.length - 1);
-        } else if (key === 'Enter' || (key === ' ' && target !== this.search)) {
-            event.preventDefault();
-            if (!this.isOpen) this.setOpen(true);
-            else this.choose(this.activeIndex);
+            return;
         }
+        if (!this.isOpen || (key !== 'Home' && key !== 'End')) return;
+        // Leave native cursor movement available while editing a query.
+        if (this.search?.value && !event.ctrlKey && !event.metaKey) return;
+        event.preventDefault();
+        this.setActive(key === 'Home' ? 0 : this.rows.length - 1);
     }
 
     bindEvents() {
@@ -357,7 +259,12 @@ class ModelPicker {
         this.local?.addEventListener('click', () => setScope(false));
         this.scope?.addEventListener('click', () => setScope(true));
         this.search?.addEventListener('input', () => {
-            this.all = this.scopeOverride ?? Boolean(this.search.value.trim());
+            const all = this.scopeOverride ?? Boolean(this.search.value.trim());
+            if (this.searchRows && this.all === all) {
+                this.filterRows();
+                return;
+            }
+            this.all = all;
             this.refresh();
         });
         this.listbox.addEventListener('click', (event) => {
@@ -370,7 +277,7 @@ class ModelPicker {
                 this.search.focus();
             });
         }
-        this.select.addEventListener('change', () => this.sync());
+        this.select.addEventListener('change', () => this.sync({ resetActive: true }));
         document.addEventListener('click', (event) => {
             if (
                 this.isOpen &&
@@ -385,7 +292,7 @@ class ModelPicker {
     }
 }
 
-export function initModelPicker(select) {
+export function initModelPicker(select, { catalog, onReview } = {}) {
     if (!select) return null;
     let controller = pickerControllers.get(select);
     if (!controller) {
@@ -394,7 +301,8 @@ export function initModelPicker(select) {
         controller = new ModelPicker(select, elements);
         pickerControllers.set(select, controller);
     }
-    controller.sync();
+    if (catalog) controller.setCatalog(catalog, onReview);
+    else controller.sync();
     return controller;
 }
 

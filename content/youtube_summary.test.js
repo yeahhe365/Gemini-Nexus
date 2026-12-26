@@ -552,6 +552,40 @@ describe('YouTube summary content script', () => {
         await Promise.resolve();
     });
 
+    it.each([
+        ['c++', 'c++'],
+        ['c#', 'c#'],
+        [' js title=demo', 'js'],
+        ['shell-script', 'shell-script'],
+        ['', undefined],
+    ])(
+        'renders a code fence labelled "%s" and advances to the next paragraph',
+        (info, language) => {
+            const dom = createPage(TEST_WATCH_URL);
+            installScript(dom);
+            const { document, GeminiYouTubeSummaryRender } = dom.window;
+            // Bound the regression: the old parser kept appending empty paragraphs on this line.
+            const createElement = document.createElement.bind(document);
+            let paragraphs = 0;
+            vi.spyOn(document, 'createElement').mockImplementation((tag) => {
+                if (tag === 'p' && ++paragraphs > 2) throw new Error('Paragraph parser stalled');
+                return createElement(tag);
+            });
+            const source = ['Before', '```' + info, '<test> 0:30', '```', 'After'];
+            const result = GeminiYouTubeSummaryRender.renderSummaryText(
+                source.join('\n'),
+                TEST_WATCH_URL
+            );
+            const code = result.querySelector('pre code');
+            expect(code.textContent).toBe('<test> 0:30');
+            expect(code.dataset.language).toBe(language);
+            expect([...result.querySelectorAll('p')].map((p) => p.textContent)).toEqual([
+                'Before',
+                'After',
+            ]);
+        }
+    );
+
     it('renders streamed markdown summary content as structured DOM', async () => {
         const pending = deferred();
         const sendMessage = vi.fn(() => pending.promise);

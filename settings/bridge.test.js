@@ -91,6 +91,16 @@ describe('StandaloneSettingsBridge', () => {
         };
     });
 
+    it('ignores a malformed tool list and falls back for an unsupported side panel scope', async () => {
+        chrome.storage.local.get.mockImplementation((keys, complete) =>
+            complete({ geminiSidePanelScope: 'legacy', geminiCustomSelectionTools: 'broken' })
+        );
+        const controller = createController();
+        await new StandaloneSettingsBridge(controller).restoreInitialState();
+        expect(controller.updateSidePanelScope).toHaveBeenCalledWith('remembered_tabs');
+        expect(controller.updateCustomSelectionTools).toHaveBeenCalledWith([]);
+    });
+
     it.each([true, false])(
         'acknowledges the whole form only after the storage callback (ok=%s)',
         async (ok) => {

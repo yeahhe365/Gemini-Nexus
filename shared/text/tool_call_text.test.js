@@ -149,6 +149,39 @@ describe('tool call text utilities', () => {
         });
     });
 
+    it('keeps the surrounding prose when a fenced call appears between paragraphs', () => {
+        const call = JSON.stringify({ tool: 'lookup', args: { query: 'a } ] "b"' } });
+        const text = 'Before.\n```json\n' + call + '\n```\nAfter.';
+        expect(splitToolCallFromText(text)).toEqual({
+            displayText: 'Before. After.',
+            toolCallText: call,
+            hasToolCall: true,
+        });
+        expect(parseToolCommand(text)).toEqual({ name: 'lookup', args: { query: 'a } ] "b"' } });
+    });
+
+    it('keeps partial streamed calls out of command execution', () => {
+        const partial = '{"tool":"lookup","args":{"query":"pending';
+        const text = 'Before.\n```json\n' + partial;
+        expect(splitToolCallFromText(text, { allowPartial: true })).toEqual({
+            displayText: 'Before.',
+            toolCallText: partial,
+            hasToolCall: true,
+        });
+        expect(parseToolCommand(text)).toBeNull();
+    });
+
+    it('groups adjacent trailing calls even when separated by blank lines', () => {
+        const first = '{"tool":"lookup","args":{}}';
+        const last = '{"tool":"summarize","args":{}}';
+        const text = ['Results', '', first, '', last, '  '].join('\n');
+        expect(splitToolCallFromText(text)).toEqual({
+            displayText: 'Results',
+            toolCallText: last,
+            hasToolCall: true,
+        });
+    });
+
     const steps = [
         { tool: 'fill', args: { uid: '2_3', value: 'search "term" with {brackets} [ok]' } },
         { tool: 'press_key', args: { key: 'Enter' } },

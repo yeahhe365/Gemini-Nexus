@@ -8,16 +8,58 @@ const prepare = execute(prepareWebComposer),
     send = execute(submitWebPrompt);
 const settings = { model: 'auto', accountIndex: '0', temporaryChat: false, thinkingLevel: null };
 let submitted;
+let lastPasteRange;
+class FakeDataTransfer {
+    constructor() {
+        this.data = new Map();
+    }
+    setData(type, value) {
+        this.data.set(type, value);
+    }
+    getData(type) {
+        return this.data.get(type) || '';
+    }
+}
+class FakeClipboardEvent extends Event {
+    constructor(type, init = {}) {
+        super(type, init);
+        this.clipboardData = init.clipboardData || null;
+    }
+}
+globalThis.DataTransfer = FakeDataTransfer;
+globalThis.ClipboardEvent = FakeClipboardEvent;
 beforeEach(() => {
     history.replaceState({}, '', '/app');
     document.body.innerHTML = `<form><div role="textbox" contenteditable="true"></div><button type="button" class="input-area-switch" aria-expanded="false">Auto</button><button type="button" aria-label="Send message">Send</button></form>`;
     const picker = document.querySelector('.input-area-switch');
     submitted = vi.fn();
+    lastPasteRange = null;
     document.querySelector('[aria-label="Send message"]').onclick = submitted;
     document.execCommand = (command, _, value) => {
         document.querySelector('[role=textbox]').textContent = value;
         return command === 'insertText';
     };
+    const field = document.querySelector('[role=textbox]');
+    // Lexical splits pasted plain text into one paragraph per line and uses a
+    // single <br> for an empty paragraph.
+    field.addEventListener('paste', (event) => {
+        event.preventDefault();
+        const range = window.getSelection().getRangeAt(0);
+        lastPasteRange = {
+            startContainer: range.startContainer,
+            startOffset: range.startOffset,
+            endContainer: range.endContainer,
+            endOffset: range.endOffset,
+            children: field.childNodes.length,
+        };
+        const text = event.clipboardData.getData('text/plain');
+        field.innerHTML = text
+            .split('\n')
+            .map((line) =>
+                line ? `<p><span data-lexical-text="true">${line}</span></p>` : '<p><br></p>'
+            )
+            .join('');
+    });
     const menu = document.createElement('div');
     menu.setAttribute('role', 'menu');
     const close = () => {
@@ -66,7 +108,7 @@ describe('Gemini Web visible model selection', () => {
         'selects %s and confirms the level before submitting exactly once',
         async (model, thinkingLevel) => {
             expect(await prepare({ ...settings, model, thinkingLevel })).toBe('ready');
-            expect(stage('first\nsecond')).toBe('staged');
+            expect(await stage('first\nsecond')).toBe('staged');
             expect(send()).toBe('sent');
             expect(send()).toBe('changed');
             expect(submitted).toHaveBeenCalledTimes(1);
@@ -136,7 +178,7 @@ describe('Gemini Web visible model selection', () => {
         const status = prepare({ ...settings, model: 'hydrogen', thinkingLevel: 'high' });
         await vi.advanceTimersByTimeAsync(6000);
         expect(await status).toBe('thinking');
-        expect(stage('test')).toBe('changed');
+        expect(await stage('test')).toBe('changed');
         expect(submitted).not.toHaveBeenCalled();
     });
     it('does not activate a locked option or enter any text', async () => {
@@ -146,7 +188,81 @@ describe('Gemini Web visible model selection', () => {
         row.onclick = vi.fn();
         expect(await prepare({ ...settings, model: 'neon', thinkingLevel: 'low' })).toBe('locked');
         expect(row.onclick).not.toHaveBeenCalled();
-        expect(stage('no')).toBe('changed');
+        expect(await stage('no')).toBe('changed');
+    });
+    it('accepts the renamed Helium option for the Hydrogen model', async () => {
+        const picker = document.querySelector('.input-area-switch');
+        picker.click();
+        const menu = document.querySelector('[role=menu]');
+        const [auto, helium] = menu.querySelectorAll('[role=menuitemradio]');
+        helium.textContent = '日常帮助\nHelium';
+        helium.onclick = () => {
+            auto.setAttribute('aria-checked', 'false');
+            helium.setAttribute('aria-checked', 'true');
+            picker.textContent = '4 Helium';
+        };
+        picker.click();
+        expect(await prepare({ ...settings, model: 'hydrogen', thinkingLevel: 'low' })).toBe(
+            'ready'
+        );
+        expect(await stage('hello')).toBe('staged');
+        expect(send()).toBe('sent');
+    });
+    it('reports a model that only exists as a locked upsell row without clicking it', async () => {
+        vi.useFakeTimers();
+        const picker = document.querySelector('.input-area-switch');
+        picker.click();
+        const menu = document.querySelector('[role=menu]');
+        menu.innerHTML = `<div role="menuitemradio" aria-checked="true">check_small 自动 根据需求调整回答</div>
+            <div role="menuitem">lock 日常帮助 Helium</div>
+            <div role="menuitem">lock 更深入的分析 Neon</div>
+            <div role="menuitem">lock 代码和复杂工作 Carbon</div>`;
+        const click = vi.fn();
+        for (const item of menu.children) item.onclick = click;
+        picker.click();
+        const pending = prepare({
+            ...settings,
+            model: 'hydrogen',
+            thinkingLevel: 'low',
+            captureAvailability: true,
+        });
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(await pending).toEqual({
+            status: 'locked',
+            availability: { auto: true, hydrogen: false, neon: false, carbon: false },
+        });
+        expect(click).not.toHaveBeenCalled();
+        expect(await stage('test')).toBe('changed');
+    });
+    it('keeps waiting when the menu reports expanded before its rows render', async () => {
+        vi.useFakeTimers();
+        const picker = document.querySelector('.input-area-switch');
+        picker.click();
+        const menu = document.querySelector('[role=menu]');
+        const rows = Array.from(menu.children);
+        menu.replaceChildren();
+        setTimeout(() => menu.append(...rows), 6000);
+        picker.click();
+        const pending = prepare(settings);
+        await vi.advanceTimersByTimeAsync(7000);
+        expect(await pending).toBe('ready');
+    });
+    it('reads menu rows that are still fading in with opacity 0', async () => {
+        const proto = window.Element.prototype;
+        proto.checkVisibility = function (options) {
+            return !(options?.opacityProperty && getComputedStyle(this).opacity === '0');
+        };
+        try {
+            const picker = document.querySelector('.input-area-switch');
+            picker.click();
+            const menu = document.querySelector('[role=menu]');
+            for (const item of menu.querySelectorAll('[role=menuitemradio]'))
+                item.style.opacity = '0';
+            picker.click();
+            expect(await prepare(settings)).toBe('ready');
+        } finally {
+            delete proto.checkVisibility;
+        }
     });
     it('captures visible models and lock icons without opening or selecting anything extra', async () => {
         const picker = document.querySelector('.input-area-switch');
@@ -169,7 +285,7 @@ describe('Gemini Web visible model selection', () => {
         });
         expect(opens).toHaveBeenCalledOnce();
         expect(click).not.toHaveBeenCalled();
-        expect(stage('test')).toBe('staged');
+        expect(await stage('test')).toBe('staged');
     });
     it('reports a locked request and skips temporarily disabled models without writing', async () => {
         document.querySelector('.input-area-switch').click();
@@ -184,7 +300,7 @@ describe('Gemini Web visible model selection', () => {
             availability: { auto: true, carbon: false },
         });
         expect(carbon.onclick).not.toHaveBeenCalled();
-        expect(stage('test')).toBe('changed');
+        expect(await stage('test')).toBe('changed');
         expect(submitted).not.toHaveBeenCalled();
     });
     it('keeps a disabled-only request blocked without caching the model as locked', async () => {
@@ -199,7 +315,7 @@ describe('Gemini Web visible model selection', () => {
             status: 'locked',
             availability: { auto: true },
         });
-        expect(stage('test')).toBe('changed');
+        expect(await stage('test')).toBe('changed');
     });
     it('omits missing or ambiguous models even when the requested option is absent', async () => {
         vi.useFakeTimers();
@@ -212,7 +328,7 @@ describe('Gemini Web visible model selection', () => {
         const result = prepare({ ...settings, model: 'carbon', captureAvailability: true });
         await vi.advanceTimersByTimeAsync(5000);
         expect(await result).toEqual({ status: 'menu', availability: { auto: true } });
-        expect(stage('test')).toBe('changed');
+        expect(await stage('test')).toBe('changed');
     });
     it.each(['Auto', '4 Neon / Auto'])(
         'does not use the first matching row when the menu is ambiguous (%s)',
@@ -226,7 +342,7 @@ describe('Gemini Web visible model selection', () => {
             const pending = prepare({ ...settings, captureAvailability: true });
             await vi.advanceTimersByTimeAsync(10000);
             expect(await pending).toMatchObject({ status: 'menu' });
-            expect(stage('sample')).toBe('changed');
+            expect(await stage('sample')).toBe('changed');
             expect(submitted).not.toHaveBeenCalled();
         }
     );
@@ -252,7 +368,7 @@ describe('Gemini Web visible model selection', () => {
             await vi.advanceTimersByTimeAsync(10000);
             expect(click).not.toHaveBeenCalled();
             expect(await pending).toBe(scenario === 'redraw' ? 'ready' : 'thinking');
-            if (scenario !== 'redraw') expect(stage('sample')).toBe('changed');
+            if (scenario !== 'redraw') expect(await stage('sample')).toBe('changed');
             expect(submitted).not.toHaveBeenCalled();
         }
     );
@@ -279,7 +395,7 @@ describe('Gemini Web visible model selection', () => {
         button.onclick = () => button.setAttribute('aria-pressed', 'true');
         document.body.append(button);
         expect(await prepare({ ...settings, temporaryChat: true })).toBe('ready');
-        expect(stage('test')).toBe('staged');
+        expect(await stage('test')).toBe('staged');
         button.setAttribute('aria-pressed', 'false');
         expect(send()).toBe('temporary');
         expect(submitted).not.toHaveBeenCalled();
@@ -291,16 +407,11 @@ describe('Gemini Web visible model selection', () => {
             field.className = 'ql-editor ql-blank';
             field.innerHTML = html;
             expect(await prepare(settings)).toBe('ready');
-            const write = document.execCommand;
-            document.execCommand = (...args) => {
-                const range = window.getSelection().getRangeAt(0);
-                expect(range.startContainer).toBe(field);
-                expect(range.startOffset).toBe(0);
-                expect(range.endContainer).toBe(field);
-                expect(range.endOffset).toBe(field.childNodes.length);
-                return write(...args);
-            };
-            expect(stage('one\n\ntwo')).toBe('staged');
+            expect(await stage('one\n\ntwo')).toBe('staged');
+            expect(lastPasteRange.startContainer).toBe(field);
+            expect(lastPasteRange.startOffset).toBe(0);
+            expect(lastPasteRange.endContainer).toBe(field);
+            expect(lastPasteRange.endOffset).toBe(lastPasteRange.children);
             expect(send()).toBe('sent');
             expect(submitted).toHaveBeenCalledOnce();
         }
@@ -330,7 +441,7 @@ describe('Gemini Web visible model selection', () => {
         const pending = prepare(settings);
         await vi.advanceTimersByTimeAsync(1200);
         expect(await pending).toBe('existing');
-        expect(stage('test')).toBe('changed');
+        expect(await stage('test')).toBe('changed');
         expect(field.innerHTML).toBe(html);
         expect(submitted).not.toHaveBeenCalled();
     });
@@ -338,10 +449,10 @@ describe('Gemini Web visible model selection', () => {
         const preview = document.createElement('uploader-file-preview');
         expect(await prepare(settings)).toBe('ready');
         document.querySelector('form').append(preview);
-        expect(stage('hello')).toBe('existing');
+        expect(await stage('hello')).toBe('existing');
         expect(document.querySelector('[role=textbox]').textContent).toBe('');
         preview.hidden = true;
-        expect(stage('hello')).toBe('staged');
+        expect(await stage('hello')).toBe('staged');
         preview.hidden = false;
         expect(send()).toBe('attachment');
         preview.remove();
@@ -358,7 +469,7 @@ describe('Gemini Web visible model selection', () => {
         expect(await ready).toBe('existing');
         editor.textContent = '';
         expect(await prepare(settings)).toBe('ready');
-        expect(stage('test')).toBe('staged');
+        expect(await stage('test')).toBe('staged');
         document.querySelector('.input-area-switch').textContent = '4 Neon';
         expect(send()).toBe('model');
         expect(submitted).not.toHaveBeenCalled();
@@ -379,7 +490,7 @@ describe('Gemini Web visible model selection', () => {
         const ready = prepare(settings);
         await vi.advanceTimersByTimeAsync(700);
         expect(await ready).toBe('ready');
-        expect(stage('text')).toBe('staged');
+        expect(await stage('text')).toBe('staged');
         expect(send()).toBe('sent');
     });
     it('opens a picker that was not interactive on first render', async () => {
@@ -398,7 +509,7 @@ describe('Gemini Web visible model selection', () => {
         const picker = document.querySelector('.input-area-switch');
         picker.replaceWith(picker.cloneNode(true));
         const editor = document.querySelector('[role=textbox]');
-        expect(stage('first line\r\n\r\nsecond')).toBe('staged');
+        expect(await stage('first line\r\n\r\nsecond')).toBe('staged');
         const replacement = editor.cloneNode(false);
         replacement.innerHTML = '<p>first&nbsp;line</p><p><br></p><p><span>second</span></p>';
         editor.replaceWith(replacement);
@@ -409,7 +520,7 @@ describe('Gemini Web visible model selection', () => {
         'blocks a modified draft %j',
         async (value) => {
             expect(await prepare(settings)).toBe('ready');
-            expect(stage('first\n\nsecond')).toBe('staged');
+            expect(await stage('first\n\nsecond')).toBe('staged');
             document.querySelector('[role=textbox]').textContent = value;
             expect(send()).toBe('draft');
             expect(submitted).not.toHaveBeenCalled();
@@ -420,16 +531,16 @@ describe('Gemini Web visible model selection', () => {
         document.execCommand = vi.fn();
         const field = document.querySelector('[role=textbox]');
         field.onfocus = () => document.querySelector('.input-area-switch').focus();
-        expect(stage('sample')).toBe('editor');
+        expect(await stage('sample')).toBe('editor');
         field.onfocus = () => {
             field.textContent = 'restored';
         };
-        expect(stage('sample')).toBe('existing');
+        expect(await stage('sample')).toBe('existing');
         expect(document.execCommand).not.toHaveBeenCalled();
     });
     it('blocks a form replacement, ambiguous editors and navigation in the same document', async () => {
         expect(await prepare(settings)).toBe('ready');
-        expect(stage('test')).toBe('staged');
+        expect(await stage('test')).toBe('staged');
         const form = document.querySelector('form');
         const other = form.cloneNode(true);
         document.body.append(other);
@@ -442,7 +553,7 @@ describe('Gemini Web visible model selection', () => {
     });
     it('waits for a unique enabled button in the same form', async () => {
         expect(await prepare(settings)).toBe('ready');
-        expect(stage('test')).toBe('staged');
+        expect(await stage('test')).toBe('staged');
         const button = document.querySelector('[aria-label="Send message"]');
         button.setAttribute('aria-label', '发送消息');
         button.disabled = true;
@@ -469,16 +580,78 @@ describe('Gemini Web visible model selection', () => {
         const ready = prepare({ ...settings, model: 'hydrogen', thinkingLevel: 'low' });
         await vi.advanceTimersByTimeAsync(700);
         expect(await ready).toBe('ready');
-        expect(stage('sample')).toBe('staged');
+        expect(await stage('sample')).toBe('staged');
         expect(send()).toBe('sent');
     });
     it('does not click Stop when the wrapper still has the Send class', async () => {
         expect(await prepare(settings)).toBe('ready');
-        expect(stage('sample')).toBe('staged');
+        expect(await stage('sample')).toBe('staged');
         const button = document.querySelector('[aria-label="Send message"]');
         button.className = 'send-button';
         button.setAttribute('aria-label', '停止生成');
         expect(send()).toBe('send');
         expect(submitted).not.toHaveBeenCalled();
+    });
+    it('waits for Lexical to reconcile the inserted text before judging the draft', async () => {
+        expect(await prepare(settings)).toBe('ready');
+        const field = document.querySelector('[role=textbox]');
+        document.execCommand = (command, _, value) => {
+            if (command !== 'insertText') return false;
+            setTimeout(() => {
+                field.innerHTML = `<p class="x1ghz6dp" dir="ltr"><span data-lexical-text="true">${value}</span></p>`;
+            }, 80);
+            return true;
+        };
+        expect(await stage('你是谁？')).toBe('staged');
+        expect(field.querySelector('[data-lexical-text]').textContent).toBe('你是谁？');
+        expect(send()).toBe('sent');
+        expect(submitted).toHaveBeenCalledOnce();
+    });
+    it('rejects a draft that still does not match once the write settles', async () => {
+        expect(await prepare(settings)).toBe('ready');
+        document.execCommand = () => true;
+        expect(await stage('sample')).toBe('draft');
+        expect(send()).toBe('changed');
+        expect(submitted).not.toHaveBeenCalled();
+    });
+    it('treats a menu as closed when its rows linger during a stalled exit animation', async () => {
+        const picker = document.querySelector('.input-area-switch');
+        const open = picker.onclick;
+        picker.onclick = () => {
+            open();
+            const menu = document.querySelector('[role=menu]');
+            if (menu) menu.onkeydown = () => picker.setAttribute('aria-expanded', 'false');
+        };
+        expect(await prepare(settings)).toBe('ready');
+        expect(document.querySelector('[role=menu]')).not.toBeNull();
+        expect(await stage('hello')).toBe('staged');
+        expect(send()).toBe('sent');
+    });
+    it('reopens a menu whose closing animation never removes its rows', async () => {
+        const picker = document.querySelector('.input-area-switch');
+        const menu = document.createElement('div');
+        menu.setAttribute('role', 'menu');
+        menu.innerHTML = `<button role="menuitemradio" aria-checked="true">Auto</button>`;
+        document.body.append(menu);
+        picker.setAttribute('aria-expanded', 'false');
+        let opened = 0;
+        picker.onclick = () => {
+            opened += 1;
+            picker.setAttribute(
+                'aria-expanded',
+                picker.getAttribute('aria-expanded') === 'true' ? 'false' : 'true'
+            );
+        };
+        expect(await prepare(settings)).toBe('ready');
+        expect(opened).toBeGreaterThan(0);
+    });
+    it('writes multi-line prompts as paragraphs instead of truncating at the first break', async () => {
+        expect(await prepare(settings)).toBe('ready');
+        document.execCommand = vi.fn(() => true);
+        expect(await stage('first\n\nsecond')).toBe('staged');
+        expect(document.execCommand).not.toHaveBeenCalled();
+        expect(document.querySelectorAll('[role=textbox] p').length).toBe(3);
+        expect(send()).toBe('sent');
+        expect(submitted).toHaveBeenCalledOnce();
     });
 });

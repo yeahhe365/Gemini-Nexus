@@ -85,6 +85,35 @@ describe('StateManager tab ownership', () => {
         window.history.replaceState(null, '', '/sidepanel/index.html');
     });
 
+    it('resets cached appearance when another panel clears it during startup', () => {
+        localStorage.setItem('geminiTheme', 'dark');
+        localStorage.setItem('geminiLanguage', 'en');
+        const listeners = setupChrome();
+        let finishRead;
+        chrome.storage.local.get.mockImplementation((keys, done) => {
+            finishRead = done;
+        });
+        const frame = createFrame();
+        const manager = new StateManager(frame);
+        manager.init();
+        manager.markUiReady();
+        listeners.storageChanged(
+            { geminiTheme: { oldValue: 'dark' }, geminiLanguage: { oldValue: 'en' } },
+            'local'
+        );
+        finishRead({ geminiTheme: 'dark', geminiLanguage: 'en' });
+        expect(frame.postMessage).toHaveBeenCalledWith({
+            action: 'RESTORE_THEME',
+            payload: 'system',
+        });
+        expect(frame.postMessage).toHaveBeenCalledWith({
+            action: 'RESTORE_LANGUAGE',
+            payload: 'system',
+        });
+        expect(localStorage.getItem('geminiTheme')).toBe('system');
+        expect(localStorage.getItem('geminiLanguage')).toBe('system');
+    });
+
     it('parses a positive owner tab id from the side panel URL', () => {
         expect(
             getOwnerTabIdFromLocation({

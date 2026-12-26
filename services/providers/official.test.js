@@ -130,6 +130,44 @@ describe('extractOfficialResponseData', () => {
         });
     });
 
+    it('skips missing history rows and keeps the native parts intact before the current turn', async () => {
+        global.fetch = vi.fn().mockResolvedValue({ ok: true, body: makeSseStream() });
+        const native = {
+            role: 'model',
+            parts: [{ text: 'Stored', thoughtSignature: 'stored-signature' }],
+        };
+        const history = [
+            null,
+            { role: 'user', text: 'Earlier' },
+            undefined,
+            { role: 'ai', officialContent: native },
+            {
+                kind: 'tool-output',
+                officialFunctionResponseBatchId: 'batch',
+                text: 'Already stored',
+            },
+        ];
+        await sendOfficialMessage(
+            'Next',
+            '',
+            history,
+            { apiKey: 'example', configuredModels: ' ,custom,other' },
+            null,
+            [],
+            false,
+            null,
+            vi.fn()
+        );
+        const [url, options] = global.fetch.mock.calls[0];
+        expect(url).toContain('/models/custom:streamGenerateContent');
+        expect(JSON.parse(options.body).contents).toEqual([
+            { role: 'user', parts: [{ text: 'Earlier' }] },
+            native,
+            { role: 'user', parts: [{ text: 'Next' }] },
+        ]);
+        expect(native.parts).toEqual([{ text: 'Stored', thoughtSignature: 'stored-signature' }]);
+    });
+
     const screenshot = {
         base64: 'data:image/png;base64,AABB',
         type: 'image/png',

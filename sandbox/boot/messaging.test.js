@@ -176,6 +176,23 @@ describe('AppMessageBridge settings restore', () => {
         errorSpy.mockRestore();
     });
 
+    it('never retries a stale theme after a newer one was applied during boot', () => {
+        const bridge = new AppMessageBridge();
+        const updateTheme = vi.fn().mockImplementationOnce(() => {
+            throw new Error('not ready');
+        });
+        for (const payload of ['dark', 'light']) {
+            bridge.handleMessage({
+                source: window.parent,
+                data: { action: 'RESTORE_THEME', payload },
+            });
+        }
+        bridge.setApp({});
+        bridge.setUI({ updateTheme });
+        expect(updateTheme).toHaveBeenLastCalledWith('light');
+        expect(bridge.failedActions).toEqual([]);
+    });
+
     it('records persistently failing restores for telemetry', () => {
         const bridge = new AppMessageBridge();
         const ui = {
@@ -236,5 +253,43 @@ describe('AppMessageBridge settings restore', () => {
         });
 
         expect(app.handleIncomingMessage).not.toHaveBeenCalled();
+    });
+});
+
+describe('AppMessageBridge model restoration', () => {
+    it.each([
+        ['first', 'second', 'second'],
+        ['second', 'missing', 'second'],
+        ['missing', 'missing', 'first'],
+    ])(
+        'restores %s → %s, falling back without sending a model change',
+        (previous, requested, expected) => {
+            const bridge = new AppMessageBridge();
+            const modelSelect = document.createElement('select');
+            modelSelect.append(new Option('First', 'first'), new Option('Second', 'second'));
+            modelSelect.value = previous;
+            const onChange = vi.fn();
+            modelSelect.addEventListener('change', onChange);
+            const resize = vi.fn();
+            bridge.setUI({ modelSelect });
+            bridge.setApp({});
+            bridge.setResizeCallback(resize);
+            bridge.dispatch('RESTORE_MODEL', requested);
+            expect(modelSelect.value).toBe(expected);
+            expect(onChange).not.toHaveBeenCalled();
+            expect(resize).toHaveBeenCalledOnce();
+        }
+    );
+
+    it('passes unrelated actions to the app as their original event', () => {
+        const bridge = new AppMessageBridge();
+        const app = { handleIncomingMessage: vi.fn() };
+        bridge.setApp(app);
+        bridge.setUI({});
+        for (const action of ['RESTORE_SESSIONS', 'toString', 'constructor']) {
+            const event = { data: { action }, source: window.parent };
+            bridge.handleMessage(event);
+            expect(app.handleIncomingMessage).toHaveBeenLastCalledWith(event);
+        }
     });
 });

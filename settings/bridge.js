@@ -1,7 +1,7 @@
+import { normalizeSidePanelScopeSetting } from '../shared/settings/side_panel_scope.js';
 import {
     DEFAULT_CONTEXT_MODE,
     DEFAULT_CONTEXT_RECENT_TURNS,
-    DEFAULT_SIDE_PANEL_SCOPE,
     normalizeShortcutDefaults,
 } from '../shared/config/constants.js';
 import { createConnectionSettingsPayload } from '../shared/settings/connection.js';
@@ -64,9 +64,8 @@ export class StandaloneSettingsBridge {
         this.controller.updateTextSelectionBlacklist(
             localStorageData.geminiTextSelectionBlacklist || ''
         );
-        this.controller.updateCustomSelectionTools(
-            localStorageData[CUSTOM_SELECTION_TOOLS_STORAGE_KEY] || []
-        );
+        const tools = localStorageData[CUSTOM_SELECTION_TOOLS_STORAGE_KEY];
+        this.controller.updateCustomSelectionTools(Array.isArray(tools) ? tools : []);
         this.controller.updateImageTools(localStorageData.geminiImageToolsEnabled !== false);
         this.controller.updateImageToolsBlacklist(localStorageData.geminiImageToolsBlacklist || '');
         this.controller.updateGeneratedImageWatermarkRemoval(
@@ -74,7 +73,7 @@ export class StandaloneSettingsBridge {
         );
         this.controller.updateSidebarBehavior(localStorageData.geminiSidebarBehavior || 'auto');
         this.controller.updateSidePanelScope(
-            localStorageData.geminiSidePanelScope || DEFAULT_SIDE_PANEL_SCOPE
+            normalizeSidePanelScopeSetting(localStorageData.geminiSidePanelScope)
         );
         this.controller.updateAccountIndices(localStorageData.geminiAccountIndices || '0');
         this.controller.updateContextSettings({

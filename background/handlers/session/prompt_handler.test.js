@@ -93,6 +93,37 @@ describe('PromptHandler concurrency', () => {
         );
     });
 
+    it('finishes the reply before a follow-up scheduled by the receiver can supersede it', async () => {
+        const session = {
+            handleSendPrompt: vi.fn(async ({ text }) => ({
+                action: 'GEMINI_REPLY',
+                status: 'success',
+                text,
+            })),
+            cancelCurrentRequest: vi.fn(),
+        };
+        const handler = new PromptHandler(session, null, null);
+        const firstDone = vi.fn();
+        const next = deferred();
+        chrome.runtime.sendMessage.mockImplementationOnce(async () => {
+            queueMicrotask(() =>
+                handler.handle({ requestId: 'next', text: 'second' }, next.resolve)
+            );
+        });
+
+        handler.handle({ requestId: 'first', text: 'first' }, firstDone);
+        await next.promise;
+
+        expect(firstDone).toHaveBeenCalledExactlyOnceWith({ status: 'completed' });
+        expect(session.cancelCurrentRequest).not.toHaveBeenCalled();
+        expect(
+            chrome.runtime.sendMessage.mock.calls.map(([reply]) => [reply.requestId, reply.status])
+        ).toEqual([
+            ['first', 'success'],
+            ['next', 'success'],
+        ]);
+    });
+
     it('cancels and notifies a superseded prompt without accepting its late success', async () => {
         const first = deferred();
         const second = deferred();
@@ -537,6 +568,63 @@ describe('browser prompt lifecycle', () => {
             expect.objectContaining({ status: 'cancelled' })
         );
     });
+    it('nudges once, clears previous attachments and sends only the final reply', async () => {
+        vi.useFakeTimers();
+        try {
+            const plan = '我将点击页面右上角的保存按钮。';
+            const reply = { action: 'GEMINI_REPLY', status: 'success', text: plan };
+            session.handleSendPrompt.mockResolvedValue(reply);
+            const original = {
+                ...request,
+                sessionId: 'conversation',
+                requestId: 'run',
+                files: [{ name: 'note.txt' }],
+                officialUserParts: [{ text: 'initial' }],
+                officialFunctionResponseBatchId: 'initial-batch',
+            };
+            const done = new Promise((resolve) => handler.handle(original, resolve));
+            await vi.advanceTimersByTimeAsync(7500);
+            await done;
+            expect(session.handleSendPrompt).toHaveBeenCalledTimes(2);
+            const [first, second] = session.handleSendPrompt.mock.calls.map(([payload]) => payload);
+            expect(first).toMatchObject(original);
+            expect(second).toMatchObject({
+                files: [],
+                historyPromptText: plan,
+                officialUserParts: null,
+                officialFunctionResponseBatchId: null,
+            });
+            expect(
+                chrome.runtime.sendMessage.mock.calls.map(([message]) => message.action)
+            ).toEqual(['AGENT_INTERMEDIATE_MESSAGE', 'GEMINI_REPLY']);
+            expect(appendAiMessage).toHaveBeenCalledExactlyOnceWith('conversation', reply);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('does not broadcast an old reply if control stops during the last history write', async () => {
+        const saving = deferred();
+        appendAiMessage.mockReturnValueOnce(saving.promise);
+        session.handleSendPrompt.mockResolvedValue({ status: 'success', text: 'done' });
+        const completed = vi.fn();
+        handler.handle({ ...request, sessionId: 'chat', requestId: 'pending' }, completed);
+        await vi.waitFor(() => expect(appendAiMessage).toHaveBeenCalledOnce());
+        epoch++;
+        saving.resolve();
+        await vi.waitFor(() =>
+            expect(completed).toHaveBeenCalledExactlyOnceWith({ status: 'completed' })
+        );
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                requestId: 'pending',
+                sessionId: 'chat',
+                status: 'cancelled',
+            })
+        );
+        expect(handler.activeRun).toBeNull();
+    });
+
     it('passes a native screenshot and the latest tree into the next turn without the initial URL', async () => {
         vi.useFakeTimers();
         try {

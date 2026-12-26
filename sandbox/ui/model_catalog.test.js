@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { modelCatalog, filterModelCatalog } from './model_catalog.js';
+import { modelCatalog, createModelSearch } from './model_catalog.js';
 import { HeaderTemplate } from './templates/header.js';
 import { initModelPicker, updateWebModelLocks } from './model_picker.js';
 import { setLanguagePreference } from '../core/i18n.js';
@@ -24,24 +24,20 @@ describe('cross-provider catalog', () => {
             openaiModel: 'custom',
             openaiBaseUrl: 'https://example.invalid',
         });
+        const search = createModelSearch(catalog);
         expect(catalog).toHaveLength(40);
         expect(JSON.stringify(catalog)).not.toMatch(/example-key|example.invalid/);
-        expect(filterModelCatalog(catalog, 'Gemini 4 NEON').map((row) => row.value)).toEqual([
+        expect(search('Gemini 4 NEON').map((row) => row.value)).toEqual([
             'neon',
             'gemini-4-neon',
             'google/gemini-4-neon',
         ]);
-        expect(filterModelCatalog(catalog, '智谱 5.4').map((row) => row.value)).toEqual([
-            'glm-5.4',
-        ]);
-        expect(filterModelCatalog(catalog, 'deepseek v4.1').map((row) => row.provider)).toEqual([
+        expect(search('智谱 5.4').map((row) => row.value)).toEqual(['glm-5.4']);
+        expect(search('deepseek v4.1').map((row) => row.provider)).toEqual([
             'deepseek',
             'openrouter',
         ]);
-        expect(filterModelCatalog(catalog, 'custom').map((row) => row.provider)).toEqual([
-            'official',
-            'openai',
-        ]);
+        expect(search('custom').map((row) => row.provider)).toEqual(['official', 'openai']);
     });
 
     let picker, review, change;
@@ -188,6 +184,97 @@ describe('cross-provider catalog', () => {
         expect(change).toHaveBeenCalledTimes(1);
         expect(review).not.toHaveBeenCalled();
     });
+    it('keeps the active result on a menu resync without moving the selection', () => {
+        type('neon');
+        press('ArrowDown');
+        expect(picker.activeIndex).toBe(1);
+        const row = picker.listbox.children[1];
+        picker.sync();
+        expect(picker.activeIndex).toBe(1);
+        expect(picker.search.getAttribute('aria-activedescendant')).toBe(row.id);
+        expect(picker.rows[1].provider).toBe('official');
+        expect(change).not.toHaveBeenCalled();
+    });
+
+    it('preserves a highlighted model by identity when a catalog update reorders results', () => {
+        type('neon');
+        press('ArrowDown');
+        picker.setCatalog(modelCatalog().reverse(), review);
+        expect(picker.rows[picker.activeIndex]).toMatchObject({
+            provider: 'official',
+            value: 'gemini-4-neon',
+        });
+        press('Enter');
+        expect(review).toHaveBeenCalledWith(expect.objectContaining({ provider: 'official' }));
+        expect(change).not.toHaveBeenCalled();
+    });
+
+    it('does not confirm a model on a repeated Enter or an input method key', () => {
+        type('hydrogen');
+        press('Enter', { repeat: true });
+        press('Enter', { which: 229 });
+        expect(picker.isOpen).toBe(true);
+        expect(change).not.toHaveBeenCalled();
+        press('Enter');
+        expect(change).toHaveBeenCalledOnce();
+    });
+
+    it('keeps Home, End and space for editing while a search term is present', () => {
+        type('neon');
+        press('ArrowDown');
+        for (const key of ['Home', 'End', ' ']) expect(press(key)).toBe(true);
+        expect(picker.activeIndex).toBe(1);
+        press('Home', { metaKey: true });
+        expect(picker.activeIndex).toBe(0);
+    });
+
+    it('reuses search rows until a catalog or locale refresh and drops stale results', () => {
+        picker.setCatalog(modelCatalog({ openaiModel: 'custom-a,custom-b' }), review);
+        type('custom-');
+        expect(picker.rows.map((row) => row.value)).toEqual(['custom-a', 'custom-b']);
+        const first = picker.rows[0];
+        type('ＣＵＳＴＯＭ_a');
+        expect(picker.rows).toEqual([first]);
+        picker.setCatalog(modelCatalog({ openaiModel: 'custom-c' }), review);
+        expect(picker.rows).toEqual([]);
+        type('custom');
+        expect(picker.rows.map((row) => row.value)).toEqual(['custom-c']);
+        type('');
+        expect(picker.rows.map((row) => row.provider)).toEqual(['web', 'web', 'web', 'web']);
+    });
+
+    it('avoids reading every native option on each key and rebuilds after replacement', () => {
+        picker.local.click();
+        const first = picker.select.options[0];
+        const read = vi.spyOn(first, 'text', 'get');
+        try {
+            type('a');
+            type('au');
+            type('auto');
+            expect(read.mock.calls.length).toBeLessThanOrEqual(1);
+            picker.select.replaceChildren(new Option('Automatic', 'replacement'));
+            picker.sync();
+            expect(picker.rows.map((row) => row.value)).toEqual(['replacement']);
+        } finally {
+            read.mockRestore();
+        }
+    });
+
+    it('refreshes localized hints when the language changes within a search', () => {
+        try {
+            setLanguagePreference('en');
+            document.dispatchEvent(new Event('gemini-language-changed'));
+            picker.local.click();
+            type('深入分析');
+            expect(picker.rows).toEqual([]);
+            setLanguagePreference('zh');
+            document.dispatchEvent(new Event('gemini-language-changed'));
+            expect(picker.rows.map((row) => row.value)).toEqual(['neon']);
+        } finally {
+            setLanguagePreference('system');
+        }
+    });
+
     it('bounds DOM size even with a large list and selects the last result across pages', () => {
         picker.setCatalog(
             modelCatalog({

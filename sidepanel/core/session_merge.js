@@ -58,17 +58,6 @@ function mergeNewTurn(current, incoming) {
     };
 }
 
-function getMetadataFields(mutation) {
-    if (!Array.isArray(mutation?.fields) || mutation.fields.length === 0) {
-        return null;
-    }
-
-    const fields = new Set(
-        mutation.fields.filter((field) => field === 'title' || field === 'isPinned')
-    );
-    return fields.size > 0 ? fields : null;
-}
-
 // A panel may have opened before another panel imported or removed a group.
 // Apply only the field the user changed to the latest stored group.
 export function mergeGroupSaveWithCurrent(mutation, data) {
@@ -110,6 +99,62 @@ export function mergeGroupSaveWithCurrent(mutation, data) {
     };
 }
 
+function mergeMetadata(current, incoming, fields) {
+    const allFields = !Array.isArray(fields) || !fields.length;
+    const next = { ...current };
+    if ((allFields || fields.includes('title')) && incoming.title) next.title = incoming.title;
+    if ((allFields || fields.includes('isPinned')) && Object.hasOwn(incoming, 'isPinned')) {
+        next.isPinned = incoming.isPinned === true;
+    }
+    return next;
+}
+
+function mergeTargetSession(incoming, current, mutation) {
+    const { type, sessionId, fields, editBase } = mutation;
+    const update = findSession(incoming, sessionId);
+    if (!update) return current;
+
+    if (type === 'updateSessionGroups') {
+        if (!Object.hasOwn(update, 'groupId')) return current;
+        return current.map((session) =>
+            session?.id === sessionId ? { ...session, groupId: update.groupId || null } : session
+        );
+    }
+    if (type === 'updateSessionMetadata') {
+        return current.map((session) =>
+            session?.id === sessionId ? mergeMetadata(session, update, fields) : session
+        );
+    }
+
+    const stored = findSession(current, sessionId);
+    const selected =
+        type === 'upsertSession'
+            ? mergeNewTurn(stored, update)
+            : mergeSessionEdit(stored, update, editBase);
+    if (!selected || selected === stored) return current;
+    return [selected, ...current.filter((session) => session?.id !== sessionId)];
+}
+
+// A legacy sender may still supply a complete list. Keep newer replies and
+// never drop chats that only exist in a different window.
+function mergeFullList(incoming, current, groupsOnly = false) {
+    if (!current.length && !groupsOnly) return incoming;
+    const byId = new Map();
+    for (const session of incoming) {
+        if (typeof session?.id === 'string') byId.set(session.id, session);
+    }
+    return current.map((stored) => {
+        const update = byId.get(stored?.id);
+        if (!update) return stored;
+        if (groupsOnly) {
+            return Object.hasOwn(update, 'groupId')
+                ? { ...stored, groupId: update.groupId || null }
+                : stored;
+        }
+        return getMessageCount(stored) > getMessageCount(update) ? stored : update;
+    });
+}
+
 export function mergeSessionSaveWithCurrent(
     incomingSessions,
     currentSessions,
@@ -117,99 +162,32 @@ export function mergeSessionSaveWithCurrent(
     deletedSessionIds
 ) {
     if (!Array.isArray(incomingSessions)) return incomingSessions;
-    if (!Array.isArray(currentSessions)) currentSessions = [];
-
-    const cleanIncoming = removeDeletedSessionIds(incomingSessions, deletedSessionIds);
-
-    if (mutation?.type === 'deleteSession' && mutation.sessionId) {
-        return currentSessions.filter((session) => session?.id !== mutation.sessionId);
+    const current = Array.isArray(currentSessions) ? currentSessions : [];
+    const { type, sessionId, deletedGroupId } = mutation || {};
+    // These operations apply to the latest stored snapshot. The sender does
+    // not need to clone any transcripts into the frame message.
+    if (type === 'deleteSession' && sessionId) {
+        return current.filter((session) => session?.id !== sessionId);
     }
-
-    if (
-        (mutation?.type === 'upsertSession' || mutation?.type === 'replaceSession') &&
-        mutation.sessionId
-    ) {
-        const incoming = findSession(cleanIncoming, mutation.sessionId);
-        if (!incoming) return currentSessions;
-        const current = findSession(currentSessions, mutation.sessionId);
-        const selected =
-            mutation.type === 'upsertSession'
-                ? mergeNewTurn(current, incoming)
-                : mergeSessionEdit(current, incoming, mutation.editBase);
-        if (!selected || selected === current) return currentSessions;
-        return [
-            selected,
-            ...currentSessions.filter((session) => session?.id !== mutation.sessionId),
-        ];
+    if (type === 'pruneSessions') {
+        return current.filter((session) => getMessageCount(session) > 0);
     }
-
-    if (mutation?.type === 'pruneSessions') {
-        // The UI only requested removal of empty chats. A window may have saved
-        // new sessions or replies since the list that triggered this cleanup.
-        return currentSessions.filter((session) => getMessageCount(session) > 0);
-    }
-
-    if (mutation?.type === 'updateSessionGroups') {
-        if (mutation.deletedGroupId) {
-            return currentSessions.map((session) =>
-                session?.groupId === mutation.deletedGroupId
-                    ? { ...session, groupId: null }
-                    : session
-            );
-        }
-        if (mutation.sessionId) {
-            const incoming = findSession(cleanIncoming, mutation.sessionId);
-            if (!incoming) return currentSessions;
-            return currentSessions.map((session) =>
-                session?.id === mutation.sessionId
-                    ? { ...session, groupId: incoming.groupId || null }
-                    : session
-            );
-        }
-        const incomingById = new Map(
-            cleanIncoming
-                .filter((session) => session && typeof session.id === 'string')
-                .map((session) => [session.id, session])
+    if (type === 'updateSessionGroups' && deletedGroupId) {
+        return current.map((session) =>
+            session?.groupId === deletedGroupId ? { ...session, groupId: null } : session
         );
-
-        return currentSessions.map((current) => {
-            const incoming = incomingById.get(current?.id);
-            if (!incoming || !Object.prototype.hasOwnProperty.call(incoming, 'groupId')) {
-                return current;
-            }
-            return { ...current, groupId: incoming.groupId || null };
-        });
     }
 
-    if (mutation?.type === 'updateSessionMetadata' && mutation.sessionId) {
-        const incoming = findSession(cleanIncoming, mutation.sessionId);
-        if (!incoming) return currentSessions;
-        const metadataFields = getMetadataFields(mutation);
-
-        return currentSessions.map((current) => {
-            if (current?.id !== mutation.sessionId) return current;
-            const next = { ...current };
-            if (!metadataFields || metadataFields.has('title')) {
-                next.title = incoming.title || current.title;
-            }
-            if (!metadataFields || metadataFields.has('isPinned')) {
-                next.isPinned = incoming.isPinned === true;
-            }
-            return next;
-        });
+    const incoming = removeDeletedSessionIds(incomingSessions, deletedSessionIds);
+    switch (type) {
+        case 'updateSessionGroups':
+            if (!sessionId) return mergeFullList(incoming, current, true);
+            return mergeTargetSession(incoming, current, mutation);
+        case 'upsertSession':
+        case 'replaceSession':
+        case 'updateSessionMetadata':
+            return sessionId ? mergeTargetSession(incoming, current, mutation) : current;
+        default:
+            return mergeFullList(incoming, current);
     }
-
-    if (currentSessions.length === 0) return cleanIncoming;
-
-    const incomingById = new Map(
-        cleanIncoming
-            .filter((session) => session && typeof session.id === 'string')
-            .map((session) => [session.id, session])
-    );
-
-    return currentSessions.map((current) => {
-        const incoming = incomingById.get(current?.id);
-        if (!incoming) return current;
-        return getMessageCount(current) > getMessageCount(incoming) ? current : incoming;
-    });
 }

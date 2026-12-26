@@ -172,7 +172,7 @@ export class SessionFlowController {
         if (this.app.generatingSessionId === sessionId) this.app.prompt.cancel();
         this.drafts.delete(sessionId);
         const switchNeeded = this.sessionManager.deleteSession(sessionId);
-        saveSessionsToStorage(this.sessionManager.getPersistableSessions(), {
+        saveSessionsToStorage([], {
             type: 'deleteSession',
             sessionId,
         });
@@ -191,7 +191,8 @@ export class SessionFlowController {
     }
 
     saveSessionField(sessionId, field) {
-        saveSessionsToStorage(this.sessionManager.getPersistableSessions(), {
+        const session = this.sessionManager.getSessionById(sessionId);
+        saveSessionsToStorage([{ id: sessionId, [field]: session[field] }], {
             type: 'updateSessionMetadata',
             sessionId,
             fields: [field],
@@ -218,7 +219,7 @@ export class SessionFlowController {
         });
         if (!duplicated) return;
 
-        saveSessionsToStorage(this.sessionManager.getPersistableSessions(), {
+        saveSessionsToStorage([duplicated], {
             type: 'upsertSession',
             sessionId: duplicated.id,
         });
@@ -316,7 +317,8 @@ export class SessionFlowController {
     handleMoveSessionToGroup(sessionId, groupId) {
         if (!this.sessionManager.moveSessionToGroup(sessionId, groupId)) return;
 
-        saveSessionsToStorage(this.sessionManager.getPersistableSessions(), {
+        const session = this.sessionManager.getSessionById(sessionId);
+        saveSessionsToStorage([{ id: sessionId, groupId: session.groupId }], {
             type: 'updateSessionGroups',
             sessionId,
         });

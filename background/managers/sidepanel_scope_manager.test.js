@@ -176,3 +176,83 @@ describe('SidePanelScopeManager tab-scoped paths', () => {
         warnSpy.mockRestore();
     });
 });
+
+describe('side panel startup and storage changes', () => {
+    function startLoading() {
+        setupChrome();
+        const local = Promise.withResolvers();
+        const session = Promise.withResolvers();
+        let notify;
+        chrome.storage.local = {
+            get: vi.fn(() => local.promise),
+            set: vi.fn().mockResolvedValue(undefined),
+            remove: vi.fn().mockResolvedValue(undefined),
+        };
+        chrome.storage.session.get = vi.fn(() => session.promise);
+        chrome.storage.onChanged = {
+            addListener(listener) {
+                notify = listener;
+            },
+        };
+        chrome.tabs = {
+            onRemoved: { addListener: vi.fn() },
+            query: vi.fn().mockResolvedValue([{ id: 11 }]),
+        };
+        const manager = new SidePanelScopeManager();
+        const ready = manager.init();
+        const finish = async (localData, sessionData = {}) => {
+            local.resolve(localData);
+            session.resolve(sessionData);
+            await ready;
+            await vi.waitFor(() => expect(chrome.tabs.query).toHaveBeenCalled());
+        };
+        return { manager, notify, finish };
+    }
+
+    it.each([undefined, 'legacy'])(
+        'uses the default for %s without overwriting a newly saved preference',
+        async (value) => {
+            const { manager, finish } = startLoading();
+            await finish({ geminiSidePanelScope: value });
+            expect(manager.scope).toBe('remembered_tabs');
+            expect(chrome.storage.local.set).not.toHaveBeenCalled();
+            expect(chrome.sidePanel.setOptions).toHaveBeenCalledWith({
+                tabId: 11,
+                path: 'sidepanel/index.html?tabId=11',
+                enabled: false,
+            });
+        }
+    );
+
+    it('keeps both live updates when a stale startup snapshot resolves last', async () => {
+        const { manager, notify, finish } = startLoading();
+        notify({ geminiSidePanelScope: { newValue: 'global' } }, 'local');
+        notify({ geminiSidePanelEnabledTabs: { newValue: { 11: true } } }, 'session');
+        await finish(
+            { geminiSidePanelScope: 'remembered_tabs' },
+            { geminiSidePanelEnabledTabs: { 12: true } }
+        );
+        expect(manager.scope).toBe('global');
+        expect(manager.enabledTabs).toEqual({ 11: true });
+        expect(chrome.sidePanel.setOptions).toHaveBeenLastCalledWith({
+            tabId: 11,
+            path: 'sidepanel/index.html?tabId=11',
+            enabled: true,
+        });
+    });
+
+    it('keeps a scope removal while still restoring the independent tab map', async () => {
+        const { manager, notify, finish } = startLoading();
+        notify({ geminiSidePanelScope: { oldValue: 'global' } }, 'local');
+        await finish(
+            { geminiSidePanelScope: 'global', geminiSidePanelEnabledTabs: { 13: true } },
+            { geminiSidePanelEnabledTabs: { 11: true, 12: false } }
+        );
+        expect(manager.scope).toBe('remembered_tabs');
+        expect(manager.enabledTabs).toEqual({ 11: true });
+        expect(chrome.storage.local.set).not.toHaveBeenCalled();
+        expect(chrome.storage.local.remove).toHaveBeenCalledExactlyOnceWith(
+            'geminiSidePanelEnabledTabs'
+        );
+    });
+});

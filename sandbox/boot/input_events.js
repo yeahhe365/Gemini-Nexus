@@ -47,7 +47,7 @@ function clipboardHasFiles(clipboardData) {
 
 function bindModelSelect(app, ui, setResizeRef, inputFn) {
     const modelSelect = document.getElementById('model-select');
-    const modelPicker = initModelPicker(modelSelect);
+    initModelPicker(modelSelect);
     let resizeModelSelectFrame = null;
     const resizeModelSelect = () => {
         if (resizeModelSelectFrame !== null) return;
@@ -67,32 +67,37 @@ function bindModelSelect(app, ui, setResizeRef, inputFn) {
 
     if (setResizeRef) setResizeRef(resizeModelSelect);
 
-    let cleanup = () => {};
-    if (modelSelect) {
-        const handleModelChange = (changeEvent) => {
-            app.handleModelChange(changeEvent.target.value);
-            modelPicker?.sync();
-            resizeModelSelect();
-            focusInputAtEnd(inputFn);
-        };
+    if (!modelSelect) return { modelSelect, cleanup() {} };
 
-        modelSelect.addEventListener('change', handleModelChange);
-        setTimeout(resizeModelSelect, 50);
-        cleanup = () => modelSelect.removeEventListener('change', handleModelChange);
-    }
-
-    return { modelSelect, cleanup };
+    const handleModelChange = () => {
+        app.handleModelChange(modelSelect.value);
+        resizeModelSelect();
+        focusInputAtEnd(inputFn);
+    };
+    modelSelect.addEventListener('change', handleModelChange);
+    const initialResize = setTimeout(resizeModelSelect, 50);
+    return {
+        modelSelect,
+        cleanup() {
+            modelSelect.removeEventListener('change', handleModelChange);
+            clearTimeout(initialResize);
+            if (resizeModelSelectFrame !== null)
+                window.cancelAnimationFrame(resizeModelSelectFrame);
+        },
+    };
 }
 
-function cycleModelSelect(modelSelect, keyEvent) {
-    if (!modelSelect || modelSelect.length === 0) return;
-    const direction = keyEvent.shiftKey ? -1 : 1;
-    const { selectedIndex, length } = modelSelect;
-    for (let step = 1; step < length; step++) {
-        const index = (selectedIndex + step * direction + length) % length;
-        if (modelSelect.options[index].disabled) continue;
-        modelSelect.selectedIndex = index;
-        modelSelect.dispatchEvent(new Event('change', { bubbles: true }));
+function cycleModelSelect(select, backwards) {
+    if (!select?.length) return;
+    const { selectedIndex, length } = select;
+    const direction = backwards ? -1 : 1;
+    // With no selection, start just outside the list so both ends are reachable.
+    const start = selectedIndex < 0 && backwards ? length : selectedIndex;
+    for (let step = 1; step <= length; step++) {
+        const index = (start + step * direction + length) % length;
+        if (index === selectedIndex || select.options[index].disabled) continue;
+        select.selectedIndex = index;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
         return;
     }
 }
@@ -114,6 +119,63 @@ function getShortcutButton(event, key) {
     }
     if (key === 'h') return document.getElementById('history-toggle');
     if (key === 's') return document.getElementById('snip-btn');
+}
+
+function resolveShortcut(event, inputFn, modelSelect) {
+    // Option on macOS can produce a symbol such as † for the physical T key.
+    const key =
+        event.altKey && /^Key[A-Z]$/.test(event.code)
+            ? event.code.slice(3).toLowerCase()
+            : event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        if (key === 'p' && !event.shiftKey) return () => focusInputAtEnd(inputFn);
+        if (key === 'm') return () => cycleModelSelect(modelSelect, event.shiftKey);
+    }
+    const button = getShortcutButton(event, key);
+    if (button) return () => button.click();
+}
+
+function shouldTypeIntoPrompt(event) {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return false;
+    // Keep Space activation on the focused control, including menu items.
+    return (
+        event.key !== ' ' || !event.target?.closest?.('button, [role="button"], summary, a[href]')
+    );
+}
+
+function handleComposerKey(event, { app, inputFn, sendBtn, modelSelect }) {
+    if (event.defaultPrevented || isImeEvent(event) || hasActiveModal()) return;
+    const inPrompt = event.target === inputFn;
+    if (!inPrompt && isEditableTarget(event.target)) return;
+    if (inPrompt && event.key === 'Dead') return;
+
+    if (inPrompt && sendBtn && event.key === 'Enter' && !event.shiftKey) {
+        // Enter while drafting a follow-up must not activate the Stop button.
+        event.preventDefault();
+        if (!app.isGenerating && !event.repeat) sendBtn.click();
+        return;
+    }
+    if (event.key === 'Escape') {
+        if (
+            !app.isGenerating ||
+            event.repeat ||
+            document.querySelector(DISMISSIBLE_OVERLAY_SELECTOR)
+        )
+            return;
+        event.preventDefault();
+        app.handleCancel();
+        return;
+    }
+    const shortcut = resolveShortcut(event, inputFn, modelSelect);
+    if (shortcut) {
+        event.preventDefault();
+        if (!event.repeat) shortcut();
+        return;
+    }
+    if (!inPrompt && shouldTypeIntoPrompt(event)) {
+        event.preventDefault();
+        appendTypedKey(inputFn, event.key);
+    }
 }
 
 export function bindInputEvents(app, ui, setResizeRef) {
@@ -179,74 +241,8 @@ export function bindInputEvents(app, ui, setResizeRef) {
         insertTextAtCursor(inputFn, pastedText);
     };
 
-    const handleGlobalKeyDown = (keyEvent) => {
-        if (keyEvent.defaultPrevented || isImeEvent(keyEvent) || hasActiveModal()) return;
-        const inPrompt = keyEvent.target === inputFn;
-        if (!inPrompt && isEditableTarget(keyEvent.target)) return;
-
-        if (inPrompt && sendBtn && keyEvent.key === 'Enter' && !keyEvent.shiftKey) {
-            // Enter while drafting a follow-up must not activate the Stop button.
-            keyEvent.preventDefault();
-            if (!app.isGenerating && !keyEvent.repeat) sendBtn.click();
-            return;
-        }
-        if (keyEvent.key === 'Escape') {
-            if (
-                app.isGenerating &&
-                !keyEvent.repeat &&
-                !document.querySelector(DISMISSIBLE_OVERLAY_SELECTOR)
-            ) {
-                keyEvent.preventDefault();
-                app.handleCancel();
-            }
-            return;
-        }
-
-        // Option on macOS produces symbols such as † for the physical T key.
-        if (inPrompt && keyEvent.key === 'Dead') return;
-        const key =
-            keyEvent.altKey && /^Key[A-Z]$/.test(keyEvent.code)
-                ? keyEvent.code.slice(3).toLowerCase()
-                : keyEvent.key.toLowerCase();
-        if ((keyEvent.ctrlKey || keyEvent.metaKey) && !keyEvent.altKey) {
-            if (key === 'p' && !keyEvent.shiftKey) {
-                keyEvent.preventDefault();
-                if (!keyEvent.repeat) focusInputAtEnd(inputFn);
-                return;
-            }
-            if (key === 'm') {
-                keyEvent.preventDefault();
-                if (!keyEvent.repeat) cycleModelSelect(modelSelect, keyEvent);
-                return;
-            }
-        }
-        const button = getShortcutButton(keyEvent, key);
-        if (button) {
-            keyEvent.preventDefault();
-            if (!keyEvent.repeat) button.click();
-            return;
-        }
-
-        // A focused button owns its Space activation, including menu items.
-        if (
-            keyEvent.key === ' ' &&
-            keyEvent.target?.closest?.('button, [role="button"], summary, a[href]')
-        )
-            return;
-
-        if (
-            inPrompt ||
-            keyEvent.ctrlKey ||
-            keyEvent.metaKey ||
-            keyEvent.altKey ||
-            keyEvent.key.length !== 1
-        ) {
-            return;
-        }
-
-        keyEvent.preventDefault();
-        appendTypedKey(inputFn, keyEvent.key);
-    };
+    const composer = { app, inputFn, sendBtn, modelSelect };
+    const handleGlobalKeyDown = (event) => handleComposerKey(event, composer);
 
     document.addEventListener('paste', handleGlobalPaste);
     document.addEventListener('keydown', handleGlobalKeyDown);

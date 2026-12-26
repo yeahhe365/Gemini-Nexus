@@ -1,15 +1,16 @@
-import {
-    DEFAULT_OFFICIAL_MODELS,
-    getApiModelLabel,
-    supportsModelList,
-} from '../../../../shared/config/constants.js';
+import { DEFAULT_OFFICIAL_MODELS, supportsModelList } from '../../../../shared/config/constants.js';
 import { getDedicatedApiProviderConfig } from '../../../../shared/settings/dedicated_providers.js';
 import { sendToBackground } from '../../../../shared/messaging/index.js';
 import { createPrefixedId } from '../../../../shared/utils/index.js';
 import { formatT, t } from '../../../core/i18n.js';
-import { modelIcon } from '../../model_icon.js';
+import { getSettingsElement } from '../dom.js';
+import {
+    bindModelNavigation,
+    renderModelOptions,
+    MODEL_PAGE_SIZE,
+} from './provider_model_list_view.js';
 
-const PAGE_SIZE = 60;
+const HISTORY_LIMIT = 30;
 const errorMessages = new Map([
     ['missingKey', () => t('modelListMissingKey')],
     ['invalidUrl', () => t('modelListInvalidUrl')],
@@ -28,7 +29,7 @@ function parseIds(value) {
 
 function editorFields(prefix, input, baseUrl, apiKey) {
     if (!input) return null;
-    const element = (suffix) => document.getElementById(`${prefix}-${suffix}`);
+    const element = (suffix) => getSettingsElement(`${prefix}-${suffix}`);
     return {
         input,
         baseUrl,
@@ -45,24 +46,21 @@ function editorFields(prefix, input, baseUrl, apiKey) {
     };
 }
 
-function modelRow(provider, id, checked, source) {
-    const row = document.createElement('label');
-    row.className = 'model-editor-option';
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.value = id;
-    box.checked = checked;
-    const name = document.createElement('span');
-    name.textContent = getApiModelLabel(provider, id);
-    if (name.textContent !== id) {
-        const code = document.createElement('small');
-        code.textContent = id;
-        name.append(code);
+function modelListStatus(pending, { error, remote }) {
+    if (pending) return t('modelListFetching');
+    if (error) return (errorMessages.get(error.code)?.() || t('modelListFailed')) + error.details;
+    return remote.size ? formatT('modelListUpdated', { count: remote.size }) : '';
+}
+
+function remoteModelIds(models) {
+    const ids = new Set();
+    if (!Array.isArray(models)) return ids;
+    for (const model of models) {
+        if (typeof model !== 'string' || model.includes(',')) continue;
+        const id = model.trim();
+        if (id) ids.add(id);
     }
-    const badge = document.createElement('small');
-    badge.textContent = source;
-    row.append(modelIcon(provider, id), name, badge, box);
-    return row;
+    return ids;
 }
 
 // The comma-separated field remains the form's source of truth. Remote results
@@ -114,12 +112,9 @@ export class ModelListEditor {
             if (form?.presets) form.presets.hidden = true;
         }
         if (!this.form?.list) return;
-        const { input, refresh, search, list } = this.form;
-        this.presets = new Set(
-            parseIds(
-                provider === 'official' ? DEFAULT_OFFICIAL_MODELS : config?.defaultModels || ''
-            )
-        );
+        const { input, refresh, search, selectedOnly } = this.form;
+        const defaults = provider === 'official' ? DEFAULT_OFFICIAL_MODELS : config?.defaultModels;
+        this.presets = new Set(parseIds(defaults || ''));
         this.draft = this.drafts.get(provider) || {
             value: input.value,
             history: [],
@@ -129,20 +124,26 @@ export class ModelListEditor {
         this.drafts.set(provider, this.draft);
         this.draft.typing = false;
         refresh.hidden = !supportsModelList(provider);
-        this.form.selectedOnly.setAttribute('aria-pressed', 'false');
+        selectedOnly.setAttribute('aria-pressed', 'false');
         search.value = '';
-        list.scrollTop = 0;
-        this.limit = PAGE_SIZE;
+        this.resetPage();
         this.render();
     }
 
     bind(form) {
         const { input, search, list, undo, refresh, presets, baseUrl, apiKey, selectedOnly } = form;
+        bindModelNavigation(form);
+        const applyFilter = () => {
+            this.resetPage();
+            this.renderList();
+        };
+        search.addEventListener('input', applyFilter);
         selectedOnly.addEventListener('click', () => {
             selectedOnly.setAttribute('aria-pressed', String(!this.showSelectedOnly()));
-            this.limit = PAGE_SIZE;
-            list.scrollTop = 0;
-            this.renderList();
+            applyFilter();
+        });
+        list.addEventListener('change', ({ target }) => {
+            if (target.type === 'checkbox') this.toggleModel(target);
         });
         input.addEventListener('input', () => {
             if (this.form !== form || !this.draft) return;
@@ -152,55 +153,14 @@ export class ModelListEditor {
                 input.value = input.value.replaceAll('\n', ',');
                 input.setSelectionRange(cursor, cursor);
             }
-            this.edit(input.value, true);
+            this.edit(input.value, { typing: true });
         });
         input.addEventListener('blur', () => {
             if (this.form === form) this.draft.typing = false;
         });
-        search.addEventListener('input', () => {
-            this.limit = PAGE_SIZE;
-            list.scrollTop = 0;
-            this.renderList();
-        });
-        search.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape' && search.value) event.stopPropagation();
-            if (event.key === 'ArrowDown') {
-                event.preventDefault();
-                list.querySelector('input')?.focus();
-            }
-        });
-        list.addEventListener('keydown', (event) => {
-            if (event.target.type !== 'checkbox' || event.altKey || event.ctrlKey || event.metaKey)
-                return;
-            const row = event.target.closest('label');
-            let next;
-            if (event.key === 'ArrowDown') next = row.nextElementSibling;
-            else if (event.key === 'ArrowUp') next = row.previousElementSibling || search;
-            else if (event.key === 'Home') next = list.firstElementChild;
-            else if (event.key === 'End') next = list.lastElementChild;
-            else return;
-            event.preventDefault();
-            (next?.querySelector('input') || next)?.focus();
-        });
-        list.addEventListener('change', ({ target }) => {
-            if (target.type !== 'checkbox') return;
-            const models = parseIds(input.value);
-            const next = target.checked
-                ? [...models, target.value]
-                : models.filter((id) => id !== target.value);
-            if (this.showSelectedOnly()) {
-                const index = [...list.querySelectorAll('input')].indexOf(target);
-                this.edit(next.join(', '));
-                const inputs = list.querySelectorAll('input');
-                (inputs[index] || inputs[index - 1] || selectedOnly).focus();
-                return;
-            }
-            // Keep the row in place for repeated keyboard and pointer selection.
-            this.edit(next.join(', '), false, true);
-        });
         presets?.addEventListener('click', () => {
             const models = parseIds(input.value);
-            this.edit([...models, ...this.missing()].join(', '));
+            this.edit([...models, ...this.missingPresets(new Set(models))].join(', '));
             input.focus();
         });
         undo.addEventListener('click', () => {
@@ -218,107 +178,87 @@ export class ModelListEditor {
         }
     }
 
-    clearRemote() {
-        this.cancelRequest();
-        this.draft.remote.clear();
-        this.draft.error = null;
-        this.render();
+    toggleModel(target) {
+        const { input, list, selectedOnly } = this.form;
+        const models = parseIds(input.value);
+        const next = target.checked
+            ? [...models, target.value]
+            : models.filter((id) => id !== target.value);
+        if (!this.showSelectedOnly()) {
+            // Reusing the row preserves keyboard focus and pointer position.
+            this.edit(next.join(', '), { keepRows: true });
+            return;
+        }
+        // The deselected row disappears from the filtered list.
+        const index = [...list.querySelectorAll('input')].indexOf(target);
+        this.edit(next.join(', '));
+        const inputs = list.querySelectorAll('input');
+        (inputs[index] || inputs[index - 1] || selectedOnly).focus();
     }
 
-    edit(value, typing = false, keepRows = false) {
+    edit(value, { typing = false, keepRows = false } = {}) {
         const draft = this.draft;
         if (value !== draft.value && !(typing && draft.typing)) {
             draft.history.push(draft.value);
-            if (draft.history.length > 30) draft.history.shift();
+            if (draft.history.length > HISTORY_LIMIT) draft.history.shift();
         }
         draft.typing = typing;
         this.form.input.value = draft.value = value;
         this.render(keepRows);
     }
 
-    missing() {
-        const current = new Set(parseIds(this.form.input.value));
-        return [...this.presets].filter((id) => !current.has(id));
+    missingPresets(selected) {
+        return [...this.presets].filter((id) => !selected.has(id));
     }
 
     render(keepRows = false) {
         const { refresh, input, count, undo, presets, defaults, status } = this.form;
-        const { remote, error, history } = this.draft;
+        const { error, history } = this.draft;
         const selected = new Set(parseIds(input.value));
         count.textContent = formatT('modelListCount', { count: selected.size });
         this.form.selectedOnly.title = t('modelListSelectedOnly');
-        if (presets) presets.hidden = !this.missing().length;
+        if (presets) presets.hidden = !this.missingPresets(selected).length;
         undo.hidden = !history.length;
         defaults.hidden = selected.size > 0 || !this.presets.size;
         refresh.disabled = Boolean(this.pending);
         status.classList.toggle('is-error', Boolean(error));
-        status.textContent = this.pending
-            ? t('modelListFetching')
-            : error
-              ? (errorMessages.get(error.code)?.() || t('modelListFailed')) + error.details
-              : remote.size
-                ? formatT('modelListUpdated', { count: remote.size })
-                : '';
+        status.textContent = modelListStatus(this.pending, this.draft);
         status.hidden = !status.textContent;
-        if (!keepRows) this.renderList();
+        if (!keepRows) this.renderList(selected);
     }
 
     showSelectedOnly() {
         return this.form.selectedOnly.getAttribute('aria-pressed') === 'true';
     }
 
-    renderList() {
-        const { input, list, search } = this.form;
-        const { remote, initial } = this.draft;
-        const selected = new Set(parseIds(input.value));
-        const query = search.value.trim().toLowerCase();
-        const ids = this.showSelectedOnly()
-            ? selected
-            : new Set([...selected, ...remote, ...this.presets, ...initial]);
-        const rows = document.createDocumentFragment();
-        let matches = 0;
-        for (const id of ids) {
-            if (
-                query &&
-                !id.toLowerCase().includes(query) &&
-                !getApiModelLabel(this.provider, id).toLowerCase().includes(query)
-            )
-                continue;
-            if (++matches > this.limit) continue;
-            const source = remote.has(id)
-                ? t('modelListApi')
-                : this.presets.has(id)
-                  ? t('modelListPreset')
-                  : t('modelListCustom');
-            rows.append(modelRow(this.provider, id, selected.has(id), source));
-        }
-        if (!matches) {
-            const empty = document.createElement('div');
-            empty.className = 'model-editor-empty';
-            empty.setAttribute('role', 'status');
-            empty.textContent =
-                !ids.size && this.showSelectedOnly()
-                    ? t('modelListNoSelection')
-                    : query
-                      ? t('modelListNoMatch')
-                      : t('modelListStart');
-            rows.append(empty);
-        } else if (matches > this.limit) {
-            const more = document.createElement('button');
-            more.type = 'button';
-            more.className = 'btn-secondary settings-small-button';
-            more.textContent = formatT('modelListMore', {
-                count: Math.min(PAGE_SIZE, matches - this.limit),
-            });
-            more.addEventListener('click', () => {
-                const start = this.limit;
-                this.limit += PAGE_SIZE;
+    resetPage() {
+        this.limit = MODEL_PAGE_SIZE;
+        this.form.list.scrollTop = 0;
+    }
+
+    renderList(selected = new Set(parseIds(this.form.input.value))) {
+        const { provider, presets, form, limit } = this;
+        renderModelOptions(form, {
+            provider,
+            selected,
+            presets,
+            limit,
+            selectedOnly: this.showSelectedOnly(),
+            remote: this.draft.remote,
+            initial: this.draft.initial,
+            onMore: () => {
+                this.limit += MODEL_PAGE_SIZE;
                 this.renderList();
-                list.children[start].querySelector('input').focus();
-            });
-            rows.append(more);
-        }
-        list.replaceChildren(rows);
+                form.list.children[limit].querySelector('input').focus();
+            },
+        });
+    }
+
+    clearRemote() {
+        this.cancelRequest();
+        this.draft.remote.clear();
+        this.draft.error = null;
+        this.render();
     }
 
     cancelRequest() {
@@ -363,16 +303,9 @@ export class ModelListEditor {
             return;
         }
         this.cancelRequest();
-        const ids = new Set(
-            Array.isArray(result.models)
-                ? result.models
-                      .filter((id) => typeof id === 'string' && id.trim() && !id.includes(','))
-                      .map((id) => id.trim())
-                : []
-        );
+        const ids = remoteModelIds(result.models);
         if (result.ok && ids.size) {
-            this.limit = PAGE_SIZE;
-            this.form.list.scrollTop = 0;
+            this.resetPage();
             this.draft.remote = ids;
             this.draft.error = null;
         } else {

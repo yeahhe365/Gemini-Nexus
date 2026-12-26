@@ -1,12 +1,12 @@
 import { saveSidePanelSessionBinding } from './bridge_storage.js';
-import { CONNECTION_STORAGE_KEYS } from '../../shared/settings/connection.js';
-import { WEB_AVAILABILITY_KEYS } from '../../shared/models/web_models.js';
 import { getRuntimeLastErrorMessage } from '../../shared/logging/runtime_error.js';
-import { CUSTOM_SELECTION_TOOLS_STORAGE_KEY } from '../../shared/settings/selection_tools.js';
 import {
+    INITIAL_STORAGE_KEYS,
     createInitialRestoreMessages,
     createLocalStorageRestoreMessages,
 } from './state_messages.js';
+
+const APPEARANCE_KEYS = ['geminiTheme', 'geminiLanguage'];
 
 export function getOwnerTabIdFromLocation(locationLike = window.location) {
     try {
@@ -78,8 +78,7 @@ function safeSetStorage(storageArea, update) {
 }
 
 function applyLocalPreferenceSideEffects(key, value) {
-    if (key === 'geminiTheme') localStorage.setItem('geminiTheme', value);
-    if (key === 'geminiLanguage') localStorage.setItem('geminiLanguage', value);
+    if (APPEARANCE_KEYS.includes(key)) localStorage.setItem(key, value);
     if (key === 'geminiSidebarExpanded') cacheSidebarExpandedPreference(value);
 }
 
@@ -94,60 +93,55 @@ export class StateManager {
         this.ownerTabId = getOwnerTabIdFromLocation();
         this.isStandalonePage = isStandalonePageFromLocation();
         this.hostTabId = null;
+        // undefined means the tab lookup is pending. null means no page is bound.
         this.currentTabId = this.ownerTabId ?? (this.isStandalonePage ? null : undefined);
         this.uiIsReady = false;
         this.hasInitialized = false;
     }
 
     init() {
-        chrome.storage.local.get(
-            [
-                'geminiSessions',
-                'geminiGroups',
-                'geminiShortcuts',
-                'geminiTheme',
-                'geminiLanguage',
-                'geminiSidebarBehavior',
-                'geminiSidebarExpanded',
-                'geminiSidePanelScope',
-                'geminiTextSelectionEnabled',
-                'geminiTextSelectionBlacklist',
-                CUSTOM_SELECTION_TOOLS_STORAGE_KEY,
-                'geminiImageToolsEnabled',
-                'geminiImageToolsBlacklist',
-                'geminiGeneratedImageWatermarkRemovalEnabled',
-                ...WEB_AVAILABILITY_KEYS,
-                ...CONNECTION_STORAGE_KEYS,
-                'geminiContextMode',
-                'geminiContextRecentTurns',
-            ],
-            (result) => {
-                const errorMessage = getRuntimeLastErrorMessage();
-                if (errorMessage) {
-                    console.warn('Failed to load side panel local state:', errorMessage);
-                    this.localReadFailed = true;
-                    this.localStorageData = {};
-                } else {
-                    this.localStorageData = result || {};
-                }
-                // Other views can save settings or sessions during the initial read.
-                this.syncLocalStorageChanges(this.pendingLocalChanges);
-                this.pendingLocalChanges = null;
-                this.trySendInitData();
-            }
-        );
+        this.#loadStoredState();
+        this.#resolveInitialTab();
+        this.#watchStorage();
+        this.#watchTabs();
 
-        chrome.storage.session.get(['geminiSidePanelSessionBindings'], (result) => {
+        setTimeout(() => {
+            if (!this.uiIsReady) {
+                console.warn('UI_READY signal timeout, forcing skeleton removal');
+                this.frame.reveal();
+            }
+        }, 1000);
+    }
+
+    #loadStoredState() {
+        chrome.storage.local.get(INITIAL_STORAGE_KEYS, (result) => {
             const errorMessage = getRuntimeLastErrorMessage();
             if (errorMessage) {
-                console.warn('Failed to load side panel session state:', errorMessage);
-                this.sessionStorageData ??= { geminiSidePanelSessionBindings: {} };
+                console.warn('Failed to load side panel local state:', errorMessage);
+                this.localReadFailed = true;
+                this.localStorageData = {};
             } else {
-                this.sessionStorageData ??= result || { geminiSidePanelSessionBindings: {} };
+                this.localStorageData = result || {};
             }
+            // Other views can save settings or sessions during the initial read.
+            this.syncLocalStorageChanges(this.pendingLocalChanges);
+            this.pendingLocalChanges = null;
             this.trySendInitData();
         });
 
+        chrome.storage.session.get(['geminiSidePanelSessionBindings'], (result) => {
+            const errorMessage = getRuntimeLastErrorMessage();
+            if (errorMessage)
+                console.warn('Failed to load side panel session state:', errorMessage);
+            // A binding change observed during the read is newer than this snapshot.
+            this.sessionStorageData ??= (!errorMessage && result) || {
+                geminiSidePanelSessionBindings: {},
+            };
+            this.trySendInitData();
+        });
+    }
+
+    #resolveInitialTab() {
         if (chrome.tabs && typeof chrome.tabs.getCurrent === 'function') {
             chrome.tabs.getCurrent((tab) => {
                 if (chrome.runtime?.lastError) return;
@@ -162,23 +156,26 @@ export class StateManager {
         } else {
             this.resolveWindowTab();
         }
+    }
 
+    #watchStorage() {
         chrome.storage.onChanged.addListener((changes, areaName) => {
-            if (areaName === 'session' && changes.geminiSidePanelSessionBindings) {
-                const before = this.getSessionBindings()[this.currentTabId];
-                const bindings = changes.geminiSidePanelSessionBindings.newValue || {};
-                this.sessionStorageData = { geminiSidePanelSessionBindings: bindings };
-                if (this.currentTabId && before !== bindings[this.currentTabId]) {
-                    this.postCurrentTabContext();
-                }
-                return;
-            }
-
             if (areaName === 'local') {
                 this.syncLocalStorageChanges(changes);
+                return;
+            }
+            if (areaName !== 'session' || !changes.geminiSidePanelSessionBindings) return;
+
+            const previous = this.getSessionBindings()[this.currentTabId];
+            const bindings = changes.geminiSidePanelSessionBindings.newValue || {};
+            this.sessionStorageData = { geminiSidePanelSessionBindings: bindings };
+            if (this.currentTabId && previous !== bindings[this.currentTabId]) {
+                this.postCurrentTabContext();
             }
         });
+    }
 
+    #watchTabs() {
         chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
             if (this.hasFixedTabContext()) return;
             if (this.isStandalonePage) return;
@@ -212,13 +209,6 @@ export class StateManager {
 
             if (this.currentTabId === tabId) this.resolveWindowTab();
         });
-
-        setTimeout(() => {
-            if (!this.uiIsReady) {
-                console.warn('UI_READY signal timeout, forcing skeleton removal');
-                this.frame.reveal();
-            }
-        }, 1000);
     }
 
     markUiReady() {
@@ -254,9 +244,8 @@ export class StateManager {
             appVersion: `v${chrome.runtime.getManifest().version}`,
         });
         // Refresh the shell cache when settings changed while the panel was closed.
-        for (const key of ['geminiTheme', 'geminiLanguage']) {
-            if (this.localStorageData[key])
-                applyLocalPreferenceSideEffects(key, this.localStorageData[key]);
+        for (const key of APPEARANCE_KEYS) {
+            if (this.localStorageData[key]) localStorage.setItem(key, this.localStorageData[key]);
         }
         cacheSidebarExpandedPreference(this.localStorageData.geminiSidebarExpanded);
 
@@ -296,21 +285,16 @@ export class StateManager {
             else this.localStorageData[key] = newValue;
         }
 
-        if (!this.hasInitialized) return;
-
-        if (Object.prototype.hasOwnProperty.call(changes, 'geminiTheme')) {
-            localStorage.setItem('geminiTheme', this.localStorageData.geminiTheme || 'system');
+        // A removal during startup must also invalidate the shell fallback.
+        for (const key of APPEARANCE_KEYS) {
+            if (Object.hasOwn(changes, key))
+                localStorage.setItem(key, this.localStorageData[key] || 'system');
         }
-        if (Object.prototype.hasOwnProperty.call(changes, 'geminiLanguage')) {
-            localStorage.setItem(
-                'geminiLanguage',
-                this.localStorageData.geminiLanguage || 'system'
-            );
-        }
-        if (Object.prototype.hasOwnProperty.call(changes, 'geminiSidebarExpanded')) {
+        if (Object.hasOwn(changes, 'geminiSidebarExpanded')) {
             cacheSidebarExpandedPreference(this.localStorageData.geminiSidebarExpanded);
         }
 
+        if (!this.hasInitialized) return;
         createLocalStorageRestoreMessages(this.localStorageData, changedKeys).forEach((message) =>
             this.frame.postMessage(message)
         );

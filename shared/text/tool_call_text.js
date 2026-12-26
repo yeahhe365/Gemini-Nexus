@@ -8,15 +8,6 @@ function isPlainObject(value) {
     return value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function parseJsonObject(text) {
-    try {
-        const parsed = JSON.parse(text);
-        return isPlainObject(parsed) ? parsed : null;
-    } catch {
-        return null;
-    }
-}
-
 function isPlaceholderToolName(toolName) {
     const normalized =
         typeof toolName === 'string'
@@ -26,15 +17,6 @@ function isPlaceholderToolName(toolName) {
                   .replace(/[\s-]+/g, '_')
             : '';
     return !normalized || PLACEHOLDER_TOOL_NAMES.has(normalized);
-}
-
-function isCompleteToolCallObject(value) {
-    return (
-        isPlainObject(value) &&
-        typeof value.tool === 'string' &&
-        !isPlaceholderToolName(value.tool) &&
-        isPlainObject(value.args)
-    );
 }
 
 function stripJsonFence(text) {
@@ -48,19 +30,21 @@ function stripJsonFence(text) {
 }
 
 function parseToolCallObject(text) {
-    const parsed = parseJsonObject(stripJsonFence(text));
-    return isCompleteToolCallObject(parsed) ? parsed : null;
+    let parsed;
+    try {
+        parsed = JSON.parse(stripJsonFence(text));
+    } catch {
+        return null;
+    }
+    if (!isPlainObject(parsed) || !isPlainObject(parsed.args)) return null;
+    return isPlaceholderToolName(parsed.tool) ? null : parsed;
 }
 
 function isLikelyPartialToolCall(candidate) {
-    const text = typeof candidate === 'string' ? stripJsonFence(candidate).trim() : '';
-    if (!text || !text.startsWith('{')) return false;
-    if (!/"tool"\s*:/.test(text)) return false;
-
-    const toolMatch = text.match(/"tool"\s*:\s*"([^"]*)/);
-    const hasToolString = Boolean(toolMatch && !isPlaceholderToolName(toolMatch[1]));
-    const hasArgsKey = /"args"\s*:/.test(text);
-    return hasToolString && hasArgsKey && !text.endsWith('}');
+    const text = stripJsonFence(candidate);
+    if (!text.startsWith('{') || text.endsWith('}')) return false;
+    const toolName = text.match(/"tool"\s*:\s*"([^"]*)/)?.[1];
+    return !isPlaceholderToolName(toolName) && /"args"\s*:/.test(text);
 }
 
 function getMaxUncertainPrefixLength(options = {}) {
@@ -70,9 +54,8 @@ function getMaxUncertainPrefixLength(options = {}) {
 }
 
 function isPotentialPartialToolCallPrefix(candidate, options = {}) {
-    const rawText = typeof candidate === 'string' ? candidate : '';
-    const text = stripJsonFence(rawText).trim();
-    const isWithinUncertainBudget = rawText.length <= getMaxUncertainPrefixLength(options);
+    const text = stripJsonFence(candidate);
+    const isWithinUncertainBudget = candidate.length <= getMaxUncertainPrefixLength(options);
 
     if (!text || text === '```' || /^`{3,}[ \t]*(?:json)?$/i.test(text)) {
         return isWithinUncertainBudget;
@@ -104,15 +87,11 @@ function isPotentialPartialToolCallPrefix(candidate, options = {}) {
     return isWithinUncertainBudget && /,\s*(?:"a(?:r(?:g(?:s)?)?)?)?$/.test(afterTool);
 }
 
-function isToolCallCandidate(text, options = {}) {
+export function isToolCallOnlyText(text, options = {}) {
     const trimmed = typeof text === 'string' ? text.trim() : '';
     if (!trimmed) return false;
     if (parseToolCallObject(trimmed)) return true;
     return options.allowPartial === true && isLikelyPartialToolCall(trimmed);
-}
-
-export function isToolCallOnlyText(text, options = {}) {
-    return isToolCallCandidate(text, options);
 }
 
 function skipWhitespace(text, start) {
@@ -123,41 +102,22 @@ function skipWhitespace(text, start) {
     return index;
 }
 
-function skipFenceMarkers(text, start) {
-    let index = start;
-    let changed = true;
-
-    while (changed) {
-        changed = false;
-        index = skipWhitespace(text, index);
-
-        FENCE_LINE_PATTERN.lastIndex = index;
-        const match = FENCE_LINE_PATTERN.exec(text);
-        if (!match) continue;
-
-        const after = FENCE_LINE_PATTERN.lastIndex;
-        const next = text[after];
-        if (
-            next === undefined ||
-            next === '\n' ||
-            next === '\r' ||
-            /\s/.test(next) ||
-            next === '{'
-        ) {
-            index = after;
-            changed = true;
-        }
-    }
-
-    return index;
+function readFenceEnd(text, index) {
+    FENCE_LINE_PATTERN.lastIndex = index;
+    return FENCE_LINE_PATTERN.test(text) ? FENCE_LINE_PATTERN.lastIndex : -1;
 }
 
-function skipClosingFenceMarkers(text, start) {
+function skipFenceMarkers(text, start) {
     let index = skipWhitespace(text, start);
-    FENCE_LINE_PATTERN.lastIndex = index;
-    const match = FENCE_LINE_PATTERN.exec(text);
-    if (!match) return start;
-    return FENCE_LINE_PATTERN.lastIndex;
+    // Adjacent streamed blocks may have several opening and closing markers.
+    while (index < text.length) {
+        const end = readFenceEnd(text, index);
+        if (end < 0) break;
+        const next = text[end];
+        if (next && next !== '{' && !/\s/.test(next)) break;
+        index = skipWhitespace(text, end);
+    }
+    return index;
 }
 
 function findMatchingJsonEnd(text, start) {
@@ -165,26 +125,18 @@ function findMatchingJsonEnd(text, start) {
 
     const closers = [];
     let inString = false;
-    let escaped = false;
 
     for (let index = start; index < text.length; index++) {
         const char = text[index];
-
-        if (inString) {
-            if (escaped) {
-                escaped = false;
-            } else if (char === '\\') {
-                escaped = true;
-            } else if (char === '"') {
-                inString = false;
-            }
+        if (inString && char === '\\') {
+            index++; // An escaped quote cannot end the string.
             continue;
         }
-
         if (char === '"') {
-            inString = true;
+            inString = !inString;
             continue;
         }
+        if (inString) continue;
 
         if (char === '{' || char === '[') {
             closers.push(char === '{' ? '}' : ']');
@@ -200,89 +152,46 @@ function findMatchingJsonEnd(text, start) {
 function readToolCallAt(text, start, options = {}) {
     const objectStart = skipFenceMarkers(text, start);
 
-    if (text[objectStart] !== '{') {
-        return null;
-    }
+    if (text[objectStart] !== '{') return null;
 
     const objectEnd = findMatchingJsonEnd(text, objectStart);
-    if (objectEnd === -1) {
+    if (objectEnd < 0) {
+        // A partial call may be hidden while streaming, but never becomes a command.
+        if (options.allowPartial !== true) return null;
         const suffix = text.slice(objectStart);
         if (
-            options.allowPartial === true &&
-            (isLikelyPartialToolCall(suffix) || isPotentialPartialToolCallPrefix(suffix, options))
+            !isLikelyPartialToolCall(suffix) &&
+            !isPotentialPartialToolCallPrefix(suffix, options)
         ) {
-            return {
-                start,
-                end: text.length,
-                objectStart,
-                objectEnd: text.length,
-                toolCallText: suffix.trim(),
-            };
+            return null;
         }
-        return null;
+        return { start, end: text.length, toolCallText: suffix.trim() };
     }
 
-    const objectText = text.slice(objectStart, objectEnd);
-    const command = parseToolCallObject(objectText);
+    const toolCallText = text.slice(objectStart, objectEnd);
+    const command = parseToolCallObject(toolCallText);
     if (!command) return null;
-
-    return {
-        command,
-        start,
-        end: skipClosingFenceMarkers(text, objectEnd),
-        objectStart,
-        objectEnd,
-        toolCallText: objectText.trim(),
-    };
+    const fenceEnd = readFenceEnd(text, skipWhitespace(text, objectEnd));
+    return { command, start, end: fenceEnd < 0 ? objectEnd : fenceEnd, toolCallText };
 }
 
-function consumeLeadingToolCallSequence(text, options = {}) {
-    let index = 0;
-    let lastCall = null;
-    let count = 0;
-
-    while (index < text.length) {
-        const next = readToolCallAt(text, index, options);
-        if (!next) break;
-        lastCall = next;
-        count++;
-        index = next.end;
+// Hide the whole sequence, but show only its latest call on the tool card.
+function readCallSequence(text, options) {
+    let end = 0;
+    let toolCallText = '';
+    while (end < text.length) {
+        const call = readToolCallAt(text, end, options);
+        if (!call) break;
+        toolCallText = call.toolCallText;
+        end = call.end;
     }
-
-    if (
-        !lastCall &&
-        options.allowPartial === true &&
-        isPotentialPartialToolCallPrefix(text.slice(index), options)
-    ) {
-        return {
-            start: 0,
-            end: text.length,
-            toolCallText: text.trim(),
-            count: 1,
-        };
+    if (options.allowPartial === true && (end === 0 || end < text.length)) {
+        const suffix = text.slice(end);
+        if (isPotentialPartialToolCallPrefix(suffix, options)) {
+            return { end: text.length, toolCallText: suffix.trim() || toolCallText };
+        }
     }
-
-    if (!lastCall) return null;
-
-    if (
-        options.allowPartial === true &&
-        index < text.length &&
-        isPotentialPartialToolCallPrefix(text.slice(index), options)
-    ) {
-        return {
-            start: 0,
-            end: text.length,
-            toolCallText: text.slice(index).trim() || lastCall.toolCallText,
-            count: count + 1,
-        };
-    }
-
-    return {
-        start: 0,
-        end: index,
-        toolCallText: lastCall.toolCallText,
-        count,
-    };
+    return end ? { end, toolCallText } : null;
 }
 
 // Only top-level objects can be tool calls. Skip whole containers, including
@@ -303,64 +212,38 @@ function scanToolBoundaries(text) {
     return { starts, objects };
 }
 
-function findTrailingToolCallSequence(text, starts, options = {}) {
-    let bestMatch = null;
-
-    for (let i = starts.length - 1; i >= 0; i--) {
-        const start = starts[i];
-        const prefix = text.slice(0, start);
-        if (prefix.trim() && !/\n\s*$/.test(prefix)) continue;
-
-        const sequence = consumeLeadingToolCallSequence(text.slice(start), options);
-        if (!sequence) continue;
-        if (text.slice(start + sequence.end).trim()) continue;
-
-        bestMatch = {
-            start,
-            end: text.length,
-            toolCallText: sequence.toolCallText,
-            count: sequence.count,
-        };
-    }
-
-    return bestMatch;
-}
-
-function findTrailingPartialToolCallPrefix(text, starts, options = {}) {
-    if (options.allowPartial !== true) return null;
-
-    let bestMatch = null;
-
-    for (let i = starts.length - 1; i >= 0; i--) {
-        const start = starts[i];
-        const prefix = text.slice(0, start);
-        if (prefix.trim() && !/\n\s*$/.test(prefix)) continue;
-
+function findTrailingCalls(text, starts, options) {
+    let partial = null;
+    // Each start follows a top-level newline. The earliest matching line covers
+    // the longest sequence. A complete sequence wins over an uncertain prefix.
+    for (const start of starts) {
+        if (!start) continue; // Already checked the leading sequence.
         const suffix = text.slice(start);
-        if (!isPotentialPartialToolCallPrefix(suffix, options)) continue;
-
-        bestMatch = {
-            start,
-            end: text.length,
-            toolCallText: stripJsonFence(suffix).trim() || suffix.trim(),
-            count: 1,
-        };
+        const sequence = readCallSequence(suffix, options);
+        if (!sequence) continue;
+        if (!suffix.slice(sequence.end).trim()) {
+            return { start, end: text.length, toolCallText: sequence.toolCallText };
+        }
+        if (
+            !partial &&
+            options.allowPartial === true &&
+            isPotentialPartialToolCallPrefix(suffix, options)
+        ) {
+            partial = {
+                start,
+                end: text.length,
+                toolCallText: stripJsonFence(suffix) || suffix.trim(),
+            };
+        }
     }
-
-    return bestMatch;
+    return partial;
 }
 
 export function splitToolCallFromText(text, options = {}) {
     const value = typeof text === 'string' ? text : '';
-    if (!value.trim()) {
-        return {
-            displayText: value,
-            toolCallText: '',
-            hasToolCall: false,
-        };
-    }
+    if (!value.trim()) return { displayText: value, toolCallText: '', hasToolCall: false };
 
-    const leading = consumeLeadingToolCallSequence(value, options);
+    const leading = readCallSequence(value, options);
     if (leading) {
         return {
             displayText: value.slice(leading.end).trimStart(),
@@ -370,33 +253,16 @@ export function splitToolCallFromText(text, options = {}) {
     }
 
     const boundaries = scanToolBoundaries(value);
-    const trailing =
-        findTrailingToolCallSequence(value, boundaries.starts, options) ||
-        findTrailingPartialToolCallPrefix(value, boundaries.starts, options);
-    if (!trailing) {
-        const call = findCompleteToolCall(value, boundaries);
-        if (call) {
-            return {
-                displayText: [
-                    value.slice(0, call.start).trimEnd(),
-                    value.slice(call.end).trimStart(),
-                ]
-                    .filter(Boolean)
-                    .join(' '),
-                toolCallText: call.toolCallText,
-                hasToolCall: true,
-            };
-        }
-        return {
-            displayText: value,
-            toolCallText: '',
-            hasToolCall: false,
-        };
-    }
+    const call =
+        findTrailingCalls(value, boundaries.starts, options) ||
+        findCompleteToolCall(value, boundaries);
+    if (!call) return { displayText: value, toolCallText: '', hasToolCall: false };
 
+    const before = value.slice(0, call.start).trimEnd();
+    const after = value.slice(call.end).trimStart();
     return {
-        displayText: value.slice(0, trailing.start).trimEnd(),
-        toolCallText: trailing.toolCallText,
+        displayText: [before, after].filter(Boolean).join(' '),
+        toolCallText: call.toolCallText,
         hasToolCall: true,
     };
 }

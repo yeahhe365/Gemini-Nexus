@@ -258,7 +258,7 @@ export class PromptController {
 
         this.sessionManager.addMessage(currentId, 'user', text, displayAttachments);
 
-        saveSessionsToStorage(this.sessionManager.getPersistableSessions(), {
+        saveSessionsToStorage([session], {
             type: 'upsertSession',
             sessionId: currentId,
         });
@@ -369,7 +369,7 @@ export class PromptController {
         );
         if (!editResult) return false;
 
-        saveSessionsToStorage(this.sessionManager.getPersistableSessions(), {
+        saveSessionsToStorage([editResult.session], {
             type: 'replaceSession',
             sessionId: currentId,
             editBase,

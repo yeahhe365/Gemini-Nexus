@@ -293,6 +293,54 @@ export function updateBrowserControlFunctionResponses(toolResult, outputForModel
     };
 }
 
+export function hasOfficialResponses(toolResult) {
+    return (
+        Array.isArray(toolResult.officialResponseParts) &&
+        toolResult.officialResponseParts.length > 0
+    );
+}
+
+function createToolCard(entry, index, total, step, callText) {
+    const files = Array.isArray(entry.files) ? entry.files : [];
+    return {
+        toolName: entry.toolName,
+        text: entry.output,
+        images: files.length ? files.map((file) => file.base64) : null,
+        toolCallText: callText,
+        status: entry.status || 'completed',
+        statusKey: entry.statusKey || null,
+        startedAt: entry.startedAt,
+        completedAt: entry.completedAt,
+        durationMs: entry.durationMs,
+        step,
+        callIndex: Number.isFinite(entry.callIndex) ? entry.callIndex : index + 1,
+        callCount: Number.isFinite(entry.callCount) ? entry.callCount : total,
+    };
+}
+
+function toolHistoryMetadata(card) {
+    return {
+        kind: 'tool-output',
+        toolName: card.toolName,
+        toolStatus: card.status,
+        toolCallText: card.toolCallText,
+        toolStatusKey: card.statusKey,
+        toolStartedAt: card.startedAt,
+        toolCompletedAt: card.completedAt,
+        toolDurationMs: card.durationMs,
+        toolStep: card.step,
+        toolCallIndex: card.callIndex,
+        toolCallCount: card.callCount,
+    };
+}
+
+function nativeHistoryMessages(result, entries, batchId) {
+    const model = createOfficialModelMessage(result);
+    const response = createOfficialFunctionResponseMessage(entries);
+    if (response) response.officialFunctionResponseBatchId = batchId;
+    return [model, response].filter(Boolean);
+}
+
 export async function persistToolOutputMessages({
     request,
     result,
@@ -302,109 +350,46 @@ export async function persistToolOutputMessages({
     sendRuntimeMessage,
     isCancelled,
 }) {
-    if (!request.sessionId) return null;
+    const { sessionId, requestId } = request;
+    if (!sessionId) return null;
 
-    const toolResults = toolResult.results || [toolResult];
-    const toolOutputMessages = [];
-    const toolCallSplit = splitToolCallFromText(result.text || '');
-    const textToolCallText = toolCallSplit.toolCallText || result.text || '';
-
-    for (const [index, toolResultEntry] of toolResults.entries()) {
+    const entries = toolResult.results || [toolResult];
+    const batchId = toolResult.officialResponseBatchId;
+    const native = hasOfficialResponses(toolResult);
+    const textCall = pendingNativeCalls
+        ? ''
+        : splitToolCallFromText(result.text || '').toolCallText || result.text || '';
+    const rows = [];
+    for (const [index, entry] of entries.entries()) {
         if (isCancelled?.()) return null;
-        const entryFiles = Array.isArray(toolResultEntry.files) ? toolResultEntry.files : [];
-        const historyImages = entryFiles.length ? entryFiles.map((file) => file.base64) : null;
-        const entryToolCallText = pendingNativeCalls
-            ? JSON.stringify(
-                  { tool: toolResultEntry.toolName, args: toolResultEntry.args || {} },
-                  null,
-                  2
-              )
-            : textToolCallText;
-        const step = loopCount;
-        const callIndex = Number.isFinite(toolResultEntry.callIndex)
-            ? toolResultEntry.callIndex
-            : index + 1;
-        const callCount = Number.isFinite(toolResultEntry.callCount)
-            ? toolResultEntry.callCount
-            : toolResults.length;
-        const userMessageText = `[Tool Output: ${toolResultEntry.toolName}]\n${toolResultEntry.output}\n\n[Proceeding to step ${step}]`;
-
-        await sendRuntimeMessage({
-            action: 'TOOL_OUTPUT_MESSAGE',
-            requestId: request.requestId,
-            sessionId: request.sessionId,
-            toolName: toolResultEntry.toolName,
-            text: toolResultEntry.output,
-            images: historyImages,
-            toolCallText: entryToolCallText,
-            status: toolResultEntry.status || 'completed',
-            statusKey: toolResultEntry.statusKey || null,
-            startedAt: toolResultEntry.startedAt,
-            completedAt: toolResultEntry.completedAt,
-            durationMs: toolResultEntry.durationMs,
-            step,
-            callIndex,
-            callCount,
-        });
-
+        const callText = pendingNativeCalls
+            ? JSON.stringify({ tool: entry.toolName, args: entry.args || {} }, null, 2)
+            : textCall;
+        const card = createToolCard(entry, index, entries.length, loopCount, callText);
+        await sendRuntimeMessage({ action: 'TOOL_OUTPUT_MESSAGE', requestId, sessionId, ...card });
         if (isCancelled?.()) return null;
-        toolOutputMessages.push({
+
+        const text = `[Tool Output: ${card.toolName}]\n${card.text}\n\n[Proceeding to step ${card.step}]`;
+        const metadata = toolHistoryMetadata(card);
+        // Single text calls use the regular user-message path for attachment normalization.
+        if (!native && entries.length === 1) {
+            await appendUserMessage(sessionId, text, card.images, metadata);
+            return text;
+        }
+        rows.push({
             role: 'user',
-            text: userMessageText,
-            image: historyImages,
-            kind: 'tool-output',
-            toolName: toolResultEntry.toolName,
-            toolStatus: toolResultEntry.status || 'completed',
-            toolCallText: entryToolCallText,
-            toolStatusKey: toolResultEntry.statusKey || null,
-            toolStartedAt: toolResultEntry.startedAt,
-            toolCompletedAt: toolResultEntry.completedAt,
-            toolDurationMs: toolResultEntry.durationMs,
-            toolStep: step,
-            toolCallIndex: callIndex,
-            toolCallCount: callCount,
-            officialFunctionResponseBatchId: toolResult.officialResponseBatchId || null,
+            text,
+            image: card.images,
+            ...metadata,
+            officialFunctionResponseBatchId: batchId || null,
         });
     }
-
-    const hasOfficialFunctionResponses =
-        Array.isArray(toolResult.officialResponseParts) &&
-        toolResult.officialResponseParts.length > 0;
-
-    if (hasOfficialFunctionResponses) {
-        const officialMessages = [];
-        const officialModelMessage = createOfficialModelMessage(result);
-        const officialResponseMessage = createOfficialFunctionResponseMessage(toolResults);
-        if (officialModelMessage) officialMessages.push(officialModelMessage);
-        if (officialResponseMessage) {
-            officialResponseMessage.officialFunctionResponseBatchId =
-                toolResult.officialResponseBatchId;
-            officialMessages.push(officialResponseMessage);
-        }
-        await appendRawMessages(request.sessionId, [...officialMessages, ...toolOutputMessages]);
+    // Keep native function call/response pairs and all visible cards in one write.
+    if (native) {
+        const messages = nativeHistoryMessages(result, entries, batchId);
+        await appendRawMessages(sessionId, [...messages, ...rows]);
         return '';
     }
-
-    // For non-official, persist all tool outputs (not just primary) via appendRawMessages to avoid history loss in multi-tool batch
-    if (toolOutputMessages.length > 1) {
-        await appendRawMessages(request.sessionId, toolOutputMessages);
-        return toolOutputMessages[0]?.text || '';
-    }
-    const primaryMessage = toolOutputMessages[0];
-    if (!primaryMessage) return '';
-
-    await appendUserMessage(request.sessionId, primaryMessage.text, primaryMessage.image, {
-        kind: 'tool-output',
-        toolName: primaryMessage.toolName,
-        toolStatus: primaryMessage.toolStatus,
-        toolCallText: primaryMessage.toolCallText,
-        toolStatusKey: primaryMessage.toolStatusKey,
-        toolStartedAt: primaryMessage.toolStartedAt,
-        toolCompletedAt: primaryMessage.toolCompletedAt,
-        toolDurationMs: primaryMessage.toolDurationMs,
-        toolStep: primaryMessage.toolStep,
-        toolCallIndex: primaryMessage.toolCallIndex,
-        toolCallCount: primaryMessage.toolCallCount,
-    });
-    return primaryMessage.text;
+    if (rows.length) await appendRawMessages(sessionId, rows);
+    return rows[0]?.text || '';
 }

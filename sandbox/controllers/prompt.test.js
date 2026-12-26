@@ -123,6 +123,8 @@ describe('PromptController.send', () => {
     it('includes the original revision in both edit writes without persisting it in chat data', async () => {
         const { app, controller, sessionManager } = createPromptHarness();
         app.rerender = vi.fn();
+        const other = sessionManager.createSession();
+        other.messages = [{ role: 'user', text: 'Unrelated' }];
         const session = sessionManager.createSession();
         session.title = 'before';
         session.messages = [
@@ -132,6 +134,7 @@ describe('PromptController.send', () => {
         const editBase = { timestamp: session.timestamp, messageCount: 2, title: 'before' };
         await controller.resendFromMessage(0, 'after');
         expect(session).not.toHaveProperty('editBase');
+        expect(saveSessionsToStorage.mock.lastCall[0]).toEqual([session]);
         expect(saveSessionsToStorage.mock.lastCall[1]).toMatchObject({
             type: 'replaceSession',
             sessionId: session.id,
@@ -140,6 +143,20 @@ describe('PromptController.send', () => {
         expect(sendToBackground.mock.lastCall[0].sessionSnapshot).toMatchObject({
             id: session.id,
             editBase,
+        });
+        controller.cancel();
+    });
+
+    it('sends only the active conversation when another long chat is stored', async () => {
+        const { controller, sessionManager } = createPromptHarness();
+        const other = sessionManager.createSession();
+        other.messages = [{ role: 'user', text: 'unrelated'.repeat(1000) }];
+        const target = sessionManager.createSession();
+        target.messages = [{ role: 'user', text: 'Previous' }];
+        await controller.send();
+        expect(saveSessionsToStorage).toHaveBeenCalledExactlyOnceWith([target], {
+            type: 'upsertSession',
+            sessionId: target.id,
         });
         controller.cancel();
     });

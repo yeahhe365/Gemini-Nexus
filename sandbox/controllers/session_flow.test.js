@@ -409,6 +409,30 @@ describe('SessionFlowController', () => {
         expect(ui.clearChatHistory).toHaveBeenCalled();
     });
 
+    it('sends only changed fields across the frame for history actions', () => {
+        const { controller, sessionManager } = createSessionFlowHarness();
+        const target = realSession();
+        const other = realSession({
+            id: 'other',
+            messages: [{ role: 'user', text: 'Other thread' }],
+        });
+        sessionManager.setSessions([target, other]);
+        const group = sessionManager.createGroup('Work');
+        controller.handleRenameSession(target.id, 'New title');
+        controller.handleTogglePinSession(target.id);
+        controller.handleMoveSessionToGroup(target.id, group.id);
+        controller.handleMoveSessionToGroup(target.id, null);
+        controller.handleDeleteSession(target.id);
+        expect(saveSessionsToStorage.mock.calls.map(([sessions]) => sessions)).toEqual([
+            [{ id: target.id, title: 'New title' }],
+            [{ id: target.id, isPinned: true }],
+            [{ id: target.id, groupId: group.id }],
+            [{ id: target.id, groupId: null }],
+            [],
+        ]);
+        expect(sessionManager.getSessionById(other.id)).toEqual(other);
+    });
+
     it('renames, pins, and duplicates sessions from sidebar actions', () => {
         const { controller, sessionManager, ui } = createSessionFlowHarness();
         sessionManager.setSessions([
@@ -443,10 +467,10 @@ describe('SessionFlowController', () => {
         );
         expect(duplicate.contextSummary).toBeUndefined();
         expect(duplicate.messages).toEqual(sessionManager.getSessionById('session-1').messages);
-        expect(saveSessionsToStorage).toHaveBeenLastCalledWith(
-            expect.arrayContaining([expect.objectContaining({ id: duplicate.id })]),
-            { type: 'upsertSession', sessionId: duplicate.id }
-        );
+        expect(saveSessionsToStorage).toHaveBeenLastCalledWith([duplicate], {
+            type: 'upsertSession',
+            sessionId: duplicate.id,
+        });
         expect(ui.renderHistoryList).toHaveBeenCalled();
     });
 

@@ -344,6 +344,27 @@ describe('input events', () => {
         expect(inputFn.value).toBe('retry me');
     });
 
+    it.each([false, true])(
+        'can cycle from no selection with Shift=%s even if only the last model is enabled',
+        (shiftKey) => {
+            const { inputFn, modelSelect, app } = bindHarness();
+            modelSelect.selectedIndex = -1;
+            modelSelect.options[0].disabled = true;
+            modelSelect.options[1].disabled = true;
+            inputFn.dispatchEvent(createKeyboardEvent('m', { ctrlKey: true, shiftKey }));
+            expect(modelSelect.value).toBe('c');
+            expect(app.handleModelChange).toHaveBeenCalledExactlyOnceWith('c');
+        }
+    );
+
+    it('cancels pending layout work when input bindings are removed', () => {
+        const { ui } = bindHarness();
+        cleanupInputEvents();
+        cleanupInputEvents = null;
+        vi.runAllTimers();
+        expect(ui.resizeModelSelect).not.toHaveBeenCalled();
+    });
+
     it('skips disabled models in both directions without saving a fallback', () => {
         const { app, inputFn, modelSelect } = bindHarness();
         inputFn.focus();

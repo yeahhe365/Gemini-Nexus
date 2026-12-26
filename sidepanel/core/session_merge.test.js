@@ -100,6 +100,39 @@ describe('concurrent history panels', () => {
         }
     });
 
+    it('never clears an existing pin when a partial metadata update omits its value', () => {
+        const current = [{ ...session('chat'), isPinned: true }];
+        const saved = mergeSessionSaveWithCurrent([{ id: 'chat', title: 'Renamed' }], current, {
+            type: 'updateSessionMetadata',
+            sessionId: 'chat',
+        });
+        expect(saved).toEqual([{ ...current[0], title: 'Renamed' }]);
+    });
+
+    it('does not apply unknown fields or a missing group to an existing chat', () => {
+        const current = [{ ...session('chat'), isPinned: true }];
+        for (const type of ['updateSessionMetadata', 'updateSessionGroups']) {
+            const saved = mergeSessionSaveWithCurrent([{ id: 'chat', title: 'Old' }], current, {
+                type,
+                sessionId: 'chat',
+                fields: ['unknown'],
+            });
+            expect(saved).toEqual(current);
+        }
+    });
+
+    it('merges only the requested field onto the latest stored transcript', () => {
+        const current = [{ ...session('chat'), isPinned: true }];
+        current[0].messages.push({ role: 'ai', text: 'Just arrived' });
+        const saved = mergeSessionSaveWithCurrent([{ id: 'chat', title: 'New' }], current, {
+            type: 'updateSessionMetadata',
+            sessionId: 'chat',
+            fields: ['title'],
+        });
+        expect(saved).toEqual([{ ...current[0], title: 'New' }]);
+        expect(saved[0].messages).toBe(current[0].messages);
+    });
+
     it('preserves a concurrent rename, pin and move on a valid history edit', () => {
         const current = [session('chat')];
         const panel = openPanel(current);

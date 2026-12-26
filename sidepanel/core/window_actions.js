@@ -10,17 +10,7 @@ import {
 import { createSettingsStorageUpdate } from '../../shared/settings/save_normalize.js';
 import { normalizeWebThinkingLevel } from '../../shared/models/web_thinking.js';
 import { publishHostContext } from './host_context.js';
-import {
-    restoreAccountIndices,
-    restoreContextSettings,
-    restoreCustomSelectionTools,
-    restoreGeneratedImageWatermarkRemoval,
-    restoreImageTools,
-    restoreImageToolsBlacklist,
-    restoreTextSelection,
-    restoreTextSelectionBlacklist,
-} from './preferences.js';
-
+import { restoreRequestedPreference } from './preferences.js';
 import { saveSettingsForm } from './bridge_storage.js';
 
 const WINDOW_MESSAGE_HANDLERS = {
@@ -68,30 +58,6 @@ const WINDOW_MESSAGE_HANDLERS = {
     },
     IMPORT_SETTINGS_DATA(payload, bridge) {
         bridge.importSettingsData(payload);
-    },
-    GET_TEXT_SELECTION(payload, bridge) {
-        restoreTextSelection(bridge.frame);
-    },
-    GET_TEXT_SELECTION_BLACKLIST(payload, bridge) {
-        restoreTextSelectionBlacklist(bridge.frame);
-    },
-    GET_CUSTOM_SELECTION_TOOLS(payload, bridge) {
-        restoreCustomSelectionTools(bridge.frame);
-    },
-    GET_IMAGE_TOOLS(payload, bridge) {
-        restoreImageTools(bridge.frame);
-    },
-    GET_IMAGE_TOOLS_BLACKLIST(payload, bridge) {
-        restoreImageToolsBlacklist(bridge.frame);
-    },
-    GET_GENERATED_IMAGE_WATERMARK_REMOVAL(payload, bridge) {
-        restoreGeneratedImageWatermarkRemoval(bridge.frame);
-    },
-    GET_ACCOUNT_INDICES(payload, bridge) {
-        restoreAccountIndices(bridge.frame);
-    },
-    GET_CONTEXT_SETTINGS(payload, bridge) {
-        restoreContextSettings(bridge.frame);
     },
     GET_CONNECTION_SETTINGS(payload, bridge) {
         bridge.restoreConnectionSettings();
@@ -141,6 +107,7 @@ export function handleWindowMessageAction(action, payload, bridge) {
         WINDOW_MESSAGE_HANDLERS[action](payload, bridge);
         return;
     }
+    if (restoreRequestedPreference(action, bridge.frame)) return;
     const update = createSettingsStorageUpdate(action, payload);
     if (!update) return;
     const entries = Object.entries(update);

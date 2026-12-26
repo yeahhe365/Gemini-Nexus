@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { normalizeSidePanelScopeSetting } from './side_panel_scope.js';
 import {
     MAX_BLACKLIST_LENGTH,
     changedRowIds,
@@ -7,7 +8,6 @@ import {
     normalizeBlacklistSetting,
     normalizeLanguageSetting,
     normalizeSidebarBehaviorSetting,
-    normalizeSidePanelScopeSetting,
     normalizeThemeSetting,
     normalizeToggleEnabled,
 } from './save_normalize.js';

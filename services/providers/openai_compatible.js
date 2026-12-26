@@ -7,6 +7,7 @@ import {
     hasImageAttachmentsInRequest,
 } from './openai_payloads.js';
 import {
+    ResponseTextParts,
     extractReasoningSummaryFromCompletedResponse,
     extractReasoningSummaryFromResponseItem,
     extractSourcesFromAnnotation,
@@ -77,9 +78,155 @@ function mergeChatText(previous, delta, message) {
     return typeof message === 'string' && message.startsWith(streamed) ? message : streamed;
 }
 
-/**
- * Sends a message using an OpenAI Compatible API.
- */
+function chatPayload(prompt, systemInstruction, history, files, config) {
+    const payload = {
+        model: config.model,
+        messages: buildChatMessages(prompt, systemInstruction, history, files),
+        stream: true,
+    };
+    if (config.reasoningEffort) payload.reasoning_effort = config.reasoningEffort;
+    if (config.webSearch === true) payload.web_search_options = {};
+    return mergeUserPayload(payload, config.chatPayload, PROTECTED_CHAT_KEYS);
+}
+
+function responsesPayload(prompt, systemInstruction, history, files, config) {
+    const payload = {
+        model: config.model,
+        input: buildResponsesInput(prompt, history, files),
+        stream: true,
+    };
+    if (hasImageAttachmentsInRequest(history, files) && isXAIBaseUrl(config.baseUrl)) {
+        payload.store = false;
+    }
+    if (config.webSearch === true) {
+        payload.tools = [{ type: 'web_search' }];
+        payload.include = ['web_search_call.action.sources'];
+    }
+    if (systemInstruction) payload.instructions = systemInstruction;
+    if (config.reasoningEffort) {
+        payload.reasoning = { effort: config.reasoningEffort, summary: 'detailed' };
+    }
+    return mergeUserPayload(payload, config.responsesPayload, PROTECTED_RESPONSES_KEYS);
+}
+
+function applyChatEvent(state, event) {
+    const choice = event.choices?.[0];
+    if (!choice) return;
+    state.finishReason ||= choice.finish_reason;
+    const { delta, message } = choice;
+    const text = mergeChatText(state.text, delta?.content, message?.content);
+    const thoughts = mergeChatText(
+        state.thoughts,
+        extractReasoningText(delta),
+        extractReasoningText(message)
+    );
+    if (text !== state.text || thoughts !== state.thoughts) {
+        state.text = text;
+        state.thoughts = thoughts;
+        state.update(text, thoughts);
+    }
+    for (const annotations of [delta?.annotations, message?.annotations]) {
+        if (!Array.isArray(annotations)) continue;
+        for (const annotation of annotations) {
+            extractSourcesFromAnnotation(annotation, state.sources, state.seenSourceUrls);
+        }
+    }
+}
+
+function checkResponseStatus({ type, response }) {
+    if (type === 'response.cancelled' || response?.status === 'cancelled') {
+        throw new Error('Response cancelled by the provider.');
+    }
+    if (type === 'response.incomplete' || response?.status === 'incomplete') {
+        const reason = response?.incomplete_details?.reason;
+        throwIfTruncated(reason);
+        throw new Error('Response incomplete' + (reason ? ': ' + reason : '.'));
+    }
+}
+
+function finishOutputItem(state, event) {
+    const { item } = event;
+    extractSourcesFromResponseItem(item, state.sources, state.seenSourceUrls);
+    if (item?.type === 'message' && Array.isArray(item.content)) {
+        item.content.forEach((part, index) => {
+            if (part?.type === 'output_text') {
+                state.parts.finish(
+                    { output_index: event.output_index, content_index: index },
+                    part.text
+                );
+            }
+        });
+    }
+    if (!state.thoughts) {
+        const summary = extractReasoningSummaryFromResponseItem(item);
+        if (summary) {
+            state.thoughts = summary;
+            state.update(state.text, state.thoughts);
+        }
+    }
+}
+
+function completeResponse(state, response) {
+    if (!response) return;
+    if (Array.isArray(response.output)) {
+        for (const item of response.output) {
+            extractSourcesFromResponseItem(item, state.sources, state.seenSourceUrls);
+        }
+    }
+    const summary = extractReasoningSummaryFromCompletedResponse(response);
+    if (summary.length > state.thoughts.length) state.thoughts = summary;
+    // Keep the most complete version without appending the same delta twice.
+    const fullText = extractTextFromCompletedResponse(response);
+    if (fullText.length > state.text.length) state.text = fullText;
+    const recovered = state.parts.completedText();
+    if (recovered.length > state.text.length) state.text = recovered;
+    state.update(state.text, state.thoughts);
+}
+
+function applyResponsesEvent(state, event) {
+    checkResponseStatus(event);
+    switch (event.type) {
+        case 'response.output_text.delta':
+            if (!event.delta) return;
+            state.parts.append(event);
+            state.text += event.delta;
+            break;
+        case 'response.output_text.done':
+            state.parts.finish(event, event.text);
+            return;
+        case 'response.content_part.done':
+            if (event.part?.type === 'output_text') {
+                state.parts.finish(event, event.part.text);
+                extractSourcesFromResponseItem(
+                    { content: [event.part] },
+                    state.sources,
+                    state.seenSourceUrls
+                );
+            }
+            return;
+        case 'response.reasoning_summary_text.delta':
+        case 'response.reasoning_text.delta':
+            if (!event.delta) return;
+            state.thoughts += event.delta;
+            break;
+        case 'response.reasoning_summary_text.done':
+        case 'response.reasoning_text.done':
+            if (!event.text || state.thoughts) return;
+            state.thoughts = event.text;
+            break;
+        case 'response.output_text.annotation.added':
+            extractSourcesFromAnnotation(event.annotation, state.sources, state.seenSourceUrls);
+            return;
+        case 'response.output_item.done':
+            return finishOutputItem(state, event);
+        case 'response.completed':
+            return completeResponse(state, event.response);
+        default:
+            return;
+    }
+    state.update(state.text, state.thoughts);
+}
+
 export async function sendOpenAIMessage(
     prompt,
     systemInstruction,
@@ -89,267 +236,50 @@ export async function sendOpenAIMessage(
     signal,
     onUpdate
 ) {
-    let { baseUrl, apiKey, model } = config;
-
+    const { baseUrl, model, apiKey } = config;
     if (!baseUrl) throw new Error('Base URL is missing.');
     if (!model) throw new Error('Model ID is missing.');
-
-    baseUrl = normalizeBaseUrl(baseUrl);
-    const useResponsesApi = config?.useResponsesApi === true;
-    const webSearch = config?.webSearch === true;
+    const base = normalizeBaseUrl(baseUrl);
     assertCurrentAttachmentsSupported(files);
-    if (useResponsesApi) {
-        return sendOpenAIResponsesMessage(
-            prompt,
-            systemInstruction,
-            history,
-            { ...config, baseUrl, apiKey, model },
-            files,
-            signal,
-            onUpdate
-        );
-    }
 
-    const url = `${baseUrl}/chat/completions`;
-
-    const payload = {
-        model: model,
-        messages: buildChatMessages(prompt, systemInstruction, history, files),
-        stream: true,
-    };
-
-    if (config.reasoningEffort) {
-        payload.reasoning_effort = config.reasoningEffort;
-    }
-
-    if (webSearch) {
-        payload.web_search_options = {};
-    }
-    mergeUserPayload(payload, config.chatPayload, PROTECTED_CHAT_KEYS);
-
-    const headers = {
-        'Content-Type': 'application/json',
-    };
-
-    if (apiKey) {
-        headers['Authorization'] = `Bearer ${apiKey}`;
-    }
+    const responses = config.useResponsesApi === true;
+    const endpoint = responses ? 'responses' : 'chat/completions';
+    const url = base + '/' + endpoint;
+    const payload = responses
+        ? responsesPayload(prompt, systemInstruction, history, files, { ...config, baseUrl: base })
+        : chatPayload(prompt, systemInstruction, history, files, config);
+    const headers = { 'Content-Type': 'application/json' };
+    if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
     mergeUserHeaders(headers, config.headers);
 
-    const webSearchLabel = webSearch ? ' with Chat web search' : '';
-    debugLog(`[OpenAI Compatible] Requesting ${model} at ${url}${webSearchLabel}...`);
-
-    const response = await fetchApiStream(url, {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify(payload),
-        signal,
-    });
-
-    const sources = [];
-    const seenSourceUrls = new Set();
-    let fullText = '';
-    // Reasoning arrives on provider-specific fields (reasoning_content / reasoning /
-    // reasoning_details), not the OpenAI `content` field.
-    let fullThoughts = '';
-    let finishReason = null;
-
-    await readApiStream(
-        response,
-        (streamEvent) => {
-            if (streamEvent.choices && streamEvent.choices.length > 0) {
-                const choice = streamEvent.choices[0];
-                finishReason = finishReason || choice.finish_reason || null;
-                const delta = choice.delta || {};
-
-                const text = mergeChatText(fullText, delta.content, choice.message?.content);
-                const reasoning = mergeChatText(
-                    fullThoughts,
-                    extractReasoningText(delta),
-                    extractReasoningText(choice.message)
-                );
-                if (text !== fullText || reasoning !== fullThoughts) {
-                    fullText = text;
-                    fullThoughts = reasoning;
-                    onUpdate(fullText, fullThoughts);
-                }
-
-                if (Array.isArray(delta.annotations)) {
-                    delta.annotations.forEach((annotation) =>
-                        extractSourcesFromAnnotation(annotation, sources, seenSourceUrls)
-                    );
-                }
-
-                if (Array.isArray(choice.message?.annotations)) {
-                    choice.message.annotations.forEach((annotation) =>
-                        extractSourcesFromAnnotation(annotation, sources, seenSourceUrls)
-                    );
-                }
-            }
-        },
-        signal
+    const provider = responses ? 'OpenAI Responses' : 'OpenAI Compatible';
+    const search = responses ? ' with web search' : ' with Chat web search';
+    debugLog(
+        `[${provider}] Requesting ${model} at ${url}${config.webSearch === true ? search : ''}...`
     );
-
-    throwIfTruncated(finishReason);
-    assertReplyText(fullText);
-
-    return {
-        text: fullText,
-        thoughts: fullThoughts || null,
-        sources,
-        images: [],
-        context: null,
-    };
-}
-
-async function sendOpenAIResponsesMessage(
-    prompt,
-    systemInstruction,
-    history,
-    config,
-    files,
-    signal,
-    onUpdate
-) {
-    const { baseUrl, apiKey, model } = config;
-    const url = `${baseUrl}/responses`;
-    const hasImages = hasImageAttachmentsInRequest(history, files);
-    const payload = {
-        model,
-        input: buildResponsesInput(prompt, history, files),
-        stream: true,
-    };
-
-    if (hasImages && isXAIBaseUrl(baseUrl)) {
-        payload.store = false;
-    }
-
-    if (config.webSearch === true) {
-        payload.tools = [{ type: 'web_search' }];
-        payload.include = ['web_search_call.action.sources'];
-    }
-
-    if (systemInstruction) {
-        payload.instructions = systemInstruction;
-    }
-
-    if (config.reasoningEffort) {
-        payload.reasoning = {
-            effort: config.reasoningEffort,
-            summary: 'detailed',
-        };
-    }
-    mergeUserPayload(payload, config.responsesPayload, PROTECTED_RESPONSES_KEYS);
-
-    const headers = {
-        'Content-Type': 'application/json',
-    };
-
-    if (apiKey) {
-        headers['Authorization'] = `Bearer ${apiKey}`;
-    }
-    mergeUserHeaders(headers, config.headers);
-
-    const webSearchLabel = config.webSearch === true ? ' with web search' : '';
-    debugLog(`[OpenAI Responses] Requesting ${model} at ${url}${webSearchLabel}...`);
-
     const response = await fetchApiStream(url, {
         method: 'POST',
         headers,
         body: JSON.stringify(payload),
         signal,
     });
-
-    const sources = [];
-    const seenSourceUrls = new Set();
-    let fullText = '';
-    let fullThoughts = '';
-
-    await readApiStream(
-        response,
-        (streamEvent) => {
-            if (
-                streamEvent.type === 'response.cancelled' ||
-                streamEvent.response?.status === 'cancelled'
-            ) {
-                throw new Error('Response cancelled by the provider.');
-            }
-            if (
-                streamEvent.type === 'response.incomplete' ||
-                streamEvent.response?.status === 'incomplete'
-            ) {
-                const reason = streamEvent.response?.incomplete_details?.reason;
-                throwIfTruncated(reason);
-                throw new Error(`Response incomplete${reason ? `: ${reason}` : '.'}`);
-            }
-
-            if (streamEvent.type === 'response.output_text.delta' && streamEvent.delta) {
-                fullText += streamEvent.delta;
-                onUpdate(fullText, fullThoughts);
-                return;
-            }
-
-            if (
-                (streamEvent.type === 'response.reasoning_summary_text.delta' ||
-                    streamEvent.type === 'response.reasoning_text.delta') &&
-                streamEvent.delta
-            ) {
-                fullThoughts += streamEvent.delta;
-                onUpdate(fullText, fullThoughts);
-                return;
-            }
-
-            if (
-                (streamEvent.type === 'response.reasoning_summary_text.done' ||
-                    streamEvent.type === 'response.reasoning_text.done') &&
-                streamEvent.text &&
-                !fullThoughts
-            ) {
-                fullThoughts = streamEvent.text;
-                onUpdate(fullText, fullThoughts);
-                return;
-            }
-
-            if (streamEvent.type === 'response.output_text.annotation.added') {
-                extractSourcesFromAnnotation(streamEvent.annotation, sources, seenSourceUrls);
-                return;
-            }
-
-            if (streamEvent.type === 'response.output_item.done') {
-                extractSourcesFromResponseItem(streamEvent.item, sources, seenSourceUrls);
-                if (!fullThoughts) {
-                    const completedThoughts = extractReasoningSummaryFromResponseItem(
-                        streamEvent.item
-                    );
-                    if (completedThoughts) {
-                        fullThoughts = completedThoughts;
-                        onUpdate(fullText, fullThoughts);
-                    }
-                }
-                return;
-            }
-
-            if (streamEvent.type === 'response.completed' && streamEvent.response) {
-                streamEvent.response.output?.forEach((item) =>
-                    extractSourcesFromResponseItem(item, sources, seenSourceUrls)
-                );
-                // A compatible relay may omit an intermediate delta. Restore
-                // the complete snapshot without shortening a longer stream.
-                const summary = extractReasoningSummaryFromCompletedResponse(streamEvent.response);
-                if (summary.length > fullThoughts.length) fullThoughts = summary;
-                const completed = extractTextFromCompletedResponse(streamEvent.response);
-                if (completed.length > fullText.length) fullText = completed;
-                onUpdate(fullText, fullThoughts);
-            }
-        },
-        signal
-    );
-
-    assertReplyText(fullText);
+    const state = {
+        text: '',
+        thoughts: '',
+        sources: [],
+        seenSourceUrls: new Set(),
+        finishReason: null,
+        parts: responses ? new ResponseTextParts() : null,
+        update: onUpdate,
+    };
+    const apply = responses ? applyResponsesEvent : applyChatEvent;
+    await readApiStream(response, (event) => apply(state, event), signal);
+    throwIfTruncated(state.finishReason);
+    assertReplyText(state.text);
     return {
-        text: fullText,
-        thoughts: fullThoughts || null,
-        sources,
+        text: state.text,
+        thoughts: state.thoughts || null,
+        sources: state.sources,
         images: [],
         context: null,
     };

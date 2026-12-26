@@ -13,13 +13,17 @@ export async function prepareWebComposer({
         location.origin === 'https://gemini.google.com' &&
         (location.pathname.replace(/\/$/, '') === `/u/${accountIndex}/app` ||
             (accountIndex === '0' && /^\/app\/?$/.test(location.pathname))) &&
-        !document.querySelector('user-query, model-response');
+        !document.querySelector(
+            'user-query, model-response, [data-test-id="user-query"], [data-test-id="model-response"]'
+        );
+    // Gemini's menu keeps its opening style (opacity 0) until the next animation
+    // frame. A hidden tab never runs one, so an open menu there is judged by
+    // visibility alone instead of being filtered out as invisible.
     const shown = (selector, scope = document) =>
         Array.from(scope.querySelectorAll(selector)).filter(
             (el) =>
                 !el.closest('[inert], [hidden], [aria-hidden="true"]') &&
-                (!el.checkVisibility ||
-                    el.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+                (!el.checkVisibility || el.checkVisibility({ visibilityProperty: true }))
         );
     const unique = (selector) => {
         const controls = shown(selector);
@@ -93,7 +97,7 @@ export async function prepareWebComposer({
     }
     const modelNames = {
         auto: /\bauto\b|自动|自動/i,
-        hydrogen: /\bhydrogen\b/i,
+        hydrogen: /\bhydrogen\b|\bhelium\b/i,
         neon: /\bneon\b/i,
         carbon: /\bcarbon\b/i,
     };
@@ -112,6 +116,11 @@ export async function prepareWebComposer({
         const rows = options().filter((item) => modelFor(item) === model);
         return rows.length === 1 ? rows[0] : null;
     };
+    // Models this account cannot use are listed as locked upsell rows with
+    // role="menuitem" and no aria-checked. They are reported, never clicked.
+    const lockedOptions = (scope = document) => shown('[role="menuitem"]', scope);
+    const lockedForModel = (scope = document) =>
+        lockedOptions(scope).filter((item) => modelFor(item) === model);
     const availability = {};
     const finish = (status) =>
         Object.keys(availability).length ? { status, availability } : status;
@@ -129,16 +138,22 @@ export async function prepareWebComposer({
             if (locked(item)) availability[name] = false;
             else if (!disabled(item)) availability[name] = true;
         }
+        for (const item of lockedOptions(scope)) {
+            const name = modelFor(item);
+            if (name && !rows.has(name)) availability[name] = false;
+        }
     };
     // During the exit animation the old rows can still look checked and clickable.
     const closing = () => picker()?.getAttribute('aria-expanded') === 'false' && current();
     async function openMenu() {
-        // A picker can render before Gemini has attached its click handler.
-        for (let attempt = 0; attempt < 2 && fresh(); attempt++) {
-            if (closing() && !(await wait(() => !closing()))) return null;
+        // A picker can render before Gemini has attached its click handler, and a
+        // hidden tab can paint the menu rows several seconds after the click.
+        for (let attempt = 0; attempt < 3 && fresh(); attempt++) {
+            // A closing menu can keep its rows while the exit animation is
+            // stalled in a hidden tab. Give it a moment, then reopen anyway.
+            if (closing()) await wait(() => !closing(), 600);
             const button = picker();
-            if (button && !current() && button.getAttribute('aria-expanded') !== 'true')
-                button.click();
+            if (button && button.getAttribute('aria-expanded') !== 'true') button.click();
             const row = await wait(() => !closing() && current());
             if (
                 captureAvailability &&
@@ -146,13 +161,15 @@ export async function prepareWebComposer({
                 (row || picker()?.getAttribute('aria-expanded') === 'true')
             )
                 readAvailability(row);
-            if (row || picker()?.getAttribute('aria-expanded') === 'true' || options().length)
-                return row;
+            if (row || options().length || lockedForModel().length) return row;
         }
         return null;
     }
     const row = await openMenu();
-    if (!row) return finish(fresh() ? 'menu' : 'page');
+    if (!row) {
+        if (lockedForModel().length === 1) return finish('locked');
+        return finish(fresh() ? 'menu' : 'page');
+    }
     if (disabled(row)) return finish('locked');
     const changingModel = !selected(row);
     if (changingModel) row.click();
@@ -186,8 +203,11 @@ export async function prepareWebComposer({
         );
         return rows.length === 1 ? rows[0] : null;
     };
+    // The trigger is the source of truth: a base-ui popup can keep its rows
+    // mounted while the exit animation is stalled in a hidden tab.
+    const closed = () => picker()?.getAttribute('aria-expanded') !== 'true';
     const closeMenu = async () => {
-        if (!current() && picker()?.getAttribute('aria-expanded') !== 'true') return true;
+        if (!current() && closed()) return true;
         const target = current() || picker();
         target?.dispatchEvent(
             new KeyboardEvent('keydown', {
@@ -197,10 +217,9 @@ export async function prepareWebComposer({
                 cancelable: true,
             })
         );
-        if (await wait(() => !current() && picker()?.getAttribute('aria-expanded') !== 'true', 360))
-            return true;
-        if (picker()?.getAttribute('aria-expanded') === 'true') picker().click();
-        return wait(() => !current() && picker()?.getAttribute('aria-expanded') !== 'true');
+        if (await wait(closed, 360)) return true;
+        picker()?.click();
+        return wait(closed);
     };
     if (model !== 'auto') {
         if (!level) return finish('thinking');
@@ -291,13 +310,15 @@ export async function prepareWebComposer({
     return finish('ready');
 }
 
-export function stageWebPrompt(prompt) {
+export async function stageWebPrompt(prompt) {
     const state = globalThis.geminiNexusComposer;
     if (!state) return 'changed';
     const { field, error } = state.inspect();
     if (error) return error;
     if (!state.empty(field)) return 'existing';
-    if (prompt) {
+    const normalize = (value) => value.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+    const expected = normalize(prompt);
+    if (expected) {
         field.focus({ preventScroll: true });
         const focused = state.inspect();
         if (focused.error) return focused.error;
@@ -309,7 +330,20 @@ export function stageWebPrompt(prompt) {
         selection.selectAllChildren(field);
         if (!field.contains(selection.anchorNode) || !field.contains(selection.focusNode))
             return 'editor';
-        if (!document.execCommand('insertText', false, prompt)) return 'write';
+        if (expected.includes('\n')) {
+            // Lexical stops insertText at the first line break and drops the
+            // rest. A plain text paste is split into paragraphs, the same way
+            // a manual paste is, so blank lines and trailing breaks survive.
+            const data = new DataTransfer();
+            data.setData('text/plain', expected);
+            field.dispatchEvent(
+                new ClipboardEvent('paste', {
+                    clipboardData: data,
+                    bubbles: true,
+                    cancelable: true,
+                })
+            );
+        } else if (!document.execCommand('insertText', false, expected)) return 'write';
     }
 
     // Quill stores each line in a paragraph, with a single <br> for an empty
@@ -328,13 +362,23 @@ export function stageWebPrompt(prompt) {
         }
         return result;
     }
-    const normalize = (value) => value.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
-    const expected = normalize(prompt);
     const matches = (editor) =>
         expected
             ? state.plain(editor) && normalize(read(editor)) === expected
             : state.blank(editor);
-    if (!matches(field)) return 'draft';
+    // Lexical, the editor Gemini now uses, prevents beforeinput and reconciles
+    // its DOM on its own update cycle. Right after execCommand returns the
+    // field can still look empty, so wait for the draft to settle before
+    // judging it. A genuine mismatch still fails closed.
+    const deadline = Date.now() + 2000;
+    for (;;) {
+        const current = state.inspect();
+        if (current.error) return current.error;
+        if (current.field !== field) return 'changed';
+        if (matches(current.field)) break;
+        if (Date.now() >= deadline) return 'draft';
+        await new Promise((resolve) => setTimeout(resolve, 40));
+    }
     state.matches = matches;
     return 'staged';
 }

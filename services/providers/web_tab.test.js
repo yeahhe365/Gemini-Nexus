@@ -206,28 +206,29 @@ describe('Gemini Web tab lifecycle', () => {
         expect(page.readVisibleGeminiReply).not.toHaveBeenCalled();
     });
 
-    it('never writes to a tab taken over during preparation', async () => {
+    it('keeps going when the user opens the tab during preparation and leaves it open', async () => {
         page.prepareWebComposer.mockImplementation(() => {
             activate({ tabId });
             return 'ready';
         });
-        await expect(sendWebTabMessage('test', {})).rejects.toThrow(/changed or closed/);
-        expect(page.stageWebPrompt).not.toHaveBeenCalled();
-        expect(page.submitWebPrompt).not.toHaveBeenCalled();
+        const request = sendWebTabMessage('test', {});
+        await vi.advanceTimersByTimeAsync(2000);
+        await expect(request).resolves.toMatchObject({ text: 'complete' });
+        expect(page.stageWebPrompt).toHaveBeenCalledOnce();
+        expect(page.submitWebPrompt).toHaveBeenCalledOnce();
         expect(tabs.remove).not.toHaveBeenCalled();
     });
 
-    it('does not forward a reply if the user takes over during a read', async () => {
+    it('forwards the reply when the user opens the tab during a read and leaves it open', async () => {
         const onUpdate = vi.fn();
         page.readVisibleGeminiReply.mockImplementation(() => {
             activate({ tabId });
-            return { text: 'user conversation', done: true };
+            return { text: 'complete', done: true };
         });
-        const stopped = expect(sendWebTabMessage('test', { onUpdate })).rejects.toThrow(
-            /changed or closed/
-        );
-        await Promise.all([stopped, vi.advanceTimersByTimeAsync(1000)]);
-        expect(onUpdate).not.toHaveBeenCalled();
+        const request = sendWebTabMessage('test', { onUpdate });
+        await vi.advanceTimersByTimeAsync(1000);
+        await expect(request).resolves.toMatchObject({ text: 'complete' });
+        expect(onUpdate).toHaveBeenCalledWith('complete', null);
         expect(tabs.remove).not.toHaveBeenCalled();
     });
 
@@ -270,15 +271,15 @@ describe('Gemini Web tab lifecycle', () => {
         expect(tabs.remove).not.toHaveBeenCalled();
     });
 
-    it('still stops a translation if the user visits the tab before Send', async () => {
+    it('still sends a translation if the user visits the tab before Send', async () => {
         page.stageWebPrompt.mockImplementationOnce(() => {
             activate({ tabId });
             return 'staged';
         });
-        await expect(sendWebTabMessage('message', { selectionTranslation: true })).rejects.toThrow(
-            /changed or closed/
-        );
-        expect(page.submitWebPrompt).not.toHaveBeenCalled();
+        const request = sendWebTabMessage('message', { selectionTranslation: true });
+        await vi.advanceTimersByTimeAsync(2000);
+        await expect(request).resolves.toMatchObject({ text: 'complete' });
+        expect(page.submitWebPrompt).toHaveBeenCalledOnce();
         expect(tabs.remove).not.toHaveBeenCalled();
     });
 

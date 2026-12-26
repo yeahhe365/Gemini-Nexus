@@ -13,8 +13,21 @@
     const PLAIN_SECONDS_PATTERN = /^\d+$/;
     const TIME_UNIT_TOKEN_PATTERN = /(\d+)\s*([hms])/g;
     const TRAILING_URL_PUNCTUATION_PATTERN = /^(.+?)([.,!?;:]+)?$/;
-    const INLINE_MARKDOWN_PATTERN =
-        /(`[^`\n]+`)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*|_([^_\n]+)_|\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>)]+)|(\b(?:\d{1,2}:)?[0-5]?\d:[0-5]\d\b)/g;
+    const INLINE_MARKDOWN_PATTERN = new RegExp(
+        [
+            /`(?<code>[^`\n]+)`/,
+            /\*\*(?<boldStars>[^*\n]+)\*\*/,
+            /__(?<boldUnderscores>[^_\n]+)__/,
+            /\*(?<italicStars>[^*\n]+)\*/,
+            /_(?<italicUnderscores>[^_\n]+)_/,
+            /\[(?<label>[^\]\n]{1,160})\]\((?<href>https?:\/\/[^\s)]+)\)/,
+            /(?<url>https?:\/\/[^\s<>)]+)/,
+            /(?<time>\b(?:\d{1,2}:)?[0-5]?\d:[0-5]\d\b)/,
+        ]
+            .map((pattern) => pattern.source)
+            .join('|'),
+        'g'
+    );
     const HEADING_PATTERN = /^(#{1,4})\s+(.+?)\s*#*\s*$/;
     const UNORDERED_LIST_ITEM_PATTERN = /^\s*[-*+]\s+(.+)$/;
     const ORDERED_LIST_ITEM_PATTERN = /^\s*\d+[.)]\s+(.+)$/;
@@ -23,9 +36,7 @@
     const LEADING_TABLE_PIPE_PATTERN = /^\|/;
     const TRAILING_TABLE_PIPE_PATTERN = /\|$/;
     const TABLE_SEPARATOR_CELL_PATTERN = /^:?-{3,}:?$/;
-    const CODE_FENCE_BOUNDARY_PATTERN = /^```/;
-    const CODE_FENCE_START_PATTERN = /^```([\w-]+)?\s*$/;
-    const CODE_FENCE_END_PATTERN = /^```\s*$/;
+    const CODE_FENCE_PATTERN = /^```([^`]*)$/;
 
     function parseTimestampToSeconds(timestamp) {
         const parts = String(timestamp || '')
@@ -129,47 +140,37 @@
         return link;
     }
 
-    function createInlineMarkdownPattern() {
-        return new RegExp(INLINE_MARKDOWN_PATTERN);
-    }
-
     function appendInlineMarkdown(container, text, videoUrl) {
-        const pattern = createInlineMarkdownPattern();
         let cursor = 0;
-        let match;
-
-        while ((match = pattern.exec(text))) {
+        for (const match of text.matchAll(INLINE_MARKDOWN_PATTERN)) {
             if (match.index > cursor) {
                 container.appendChild(document.createTextNode(text.slice(cursor, match.index)));
             }
 
-            if (match[1]) {
+            const { code: inlineCode, label, href, url, time } = match.groups;
+            const bold = match.groups.boldStars || match.groups.boldUnderscores;
+            const italic = match.groups.italicStars || match.groups.italicUnderscores;
+            if (inlineCode) {
                 const code = document.createElement('code');
-                code.textContent = match[1].slice(1, -1);
+                code.textContent = inlineCode;
                 container.appendChild(code);
-            } else if (match[2] || match[3]) {
-                const strong = document.createElement('strong');
-                appendInlineMarkdown(strong, match[2] || match[3], videoUrl);
-                container.appendChild(strong);
-            } else if (match[4] || match[5]) {
-                const emphasis = document.createElement('em');
-                appendInlineMarkdown(emphasis, match[4] || match[5], videoUrl);
-                container.appendChild(emphasis);
-            } else if (match[6] && match[7]) {
-                container.appendChild(createLink(match[6], match[7], videoUrl));
-            } else if (match[8]) {
-                const splitUrl = splitTrailingUrlPunctuation(match[8]);
-                container.appendChild(createLink(splitUrl.url, splitUrl.url, videoUrl));
-                if (splitUrl.trailing) {
-                    container.appendChild(document.createTextNode(splitUrl.trailing));
-                }
-            } else if (match[9]) {
-                const seconds = parseTimestampToSeconds(match[9]);
-                const href = createTimeUrl(videoUrl, seconds);
-                container.appendChild(createLink(match[9], href, videoUrl, seconds));
+            } else if (bold || italic) {
+                const element = document.createElement(bold ? 'strong' : 'em');
+                appendInlineMarkdown(element, bold || italic, videoUrl);
+                container.appendChild(element);
+            } else if (label && href) {
+                container.appendChild(createLink(label, href, videoUrl));
+            } else if (url) {
+                const { url: target, trailing } = splitTrailingUrlPunctuation(url);
+                container.appendChild(createLink(target, target, videoUrl));
+                if (trailing) container.appendChild(document.createTextNode(trailing));
+            } else if (time) {
+                const seconds = parseTimestampToSeconds(time);
+                const timeUrl = createTimeUrl(videoUrl, seconds);
+                container.appendChild(createLink(time, timeUrl, videoUrl, seconds));
             }
 
-            cursor = pattern.lastIndex;
+            cursor = match.index + match[0].length;
         }
 
         if (cursor < text.length) {
@@ -215,19 +216,10 @@
         return HORIZONTAL_RULE_PATTERN.test(String(line || ''));
     }
 
-    function isCodeFenceBoundary(line) {
-        return CODE_FENCE_BOUNDARY_PATTERN.test(String(line || '').trim());
-    }
-
+    // A bare fence opens or closes a block. A language (possibly followed by metadata) only opens it.
     function getCodeFenceLanguage(line) {
-        const match = String(line || '')
-            .trim()
-            .match(CODE_FENCE_START_PATTERN);
-        return match ? match[1] || '' : null;
-    }
-
-    function isCodeFenceEnd(line) {
-        return CODE_FENCE_END_PATTERN.test(String(line || '').trim());
+        const match = line.trim().match(CODE_FENCE_PATTERN);
+        return match ? match[1].trim().split(/\s+/, 1)[0] : null;
     }
 
     function splitTableRow(line) {
@@ -261,37 +253,31 @@
         return wrapper;
     }
 
+    function createTableRow(cells, cellTag, videoUrl) {
+        const row = document.createElement('tr');
+        for (const text of cells) {
+            const cell = document.createElement(cellTag);
+            appendInlineMarkdown(cell, text, videoUrl);
+            row.appendChild(cell);
+        }
+        return row;
+    }
+
     function createTable(headerCells, bodyRows, videoUrl) {
         const table = document.createElement('table');
         const thead = document.createElement('thead');
         const tbody = document.createElement('tbody');
-        const headerRow = document.createElement('tr');
-
-        headerCells.forEach((cell) => {
-            const th = document.createElement('th');
-            appendInlineMarkdown(th, cell, videoUrl);
-            headerRow.appendChild(th);
-        });
-        thead.appendChild(headerRow);
-
-        bodyRows.forEach((rowCells) => {
-            const row = document.createElement('tr');
-            rowCells.forEach((cell) => {
-                const td = document.createElement('td');
-                appendInlineMarkdown(td, cell, videoUrl);
-                row.appendChild(td);
-            });
-            tbody.appendChild(row);
-        });
-
-        table.appendChild(thead);
-        table.appendChild(tbody);
+        thead.appendChild(createTableRow(headerCells, 'th', videoUrl));
+        for (const cells of bodyRows) {
+            tbody.appendChild(createTableRow(cells, 'td', videoUrl));
+        }
+        table.append(thead, tbody);
         return table;
     }
 
     function collectParagraph(lines, startIndex) {
-        const paragraphLines = [];
-        let index = startIndex;
+        // The caller already classified the first line as text. Always consume at least that line.
+        let index = startIndex + 1;
 
         while (index < lines.length) {
             const line = lines[index];
@@ -301,20 +287,15 @@
                 getListItem(line) ||
                 isBlockquoteLine(line) ||
                 isHorizontalRule(line) ||
-                isCodeFenceBoundary(line)
+                getCodeFenceLanguage(line) !== null ||
+                getTableHeaderCells(lines, index)
             ) {
                 break;
             }
-
-            if (getTableHeaderCells(lines, index)) {
-                break;
-            }
-
-            paragraphLines.push(line);
             index += 1;
         }
 
-        return { lines: paragraphLines, nextIndex: index };
+        return { lines: lines.slice(startIndex, index), nextIndex: index };
     }
 
     function renderSummaryText(text, videoUrl) {
@@ -324,18 +305,16 @@
 
         while (index < lines.length) {
             const line = lines[index];
-            const trimmed = line.trim();
-
-            if (!trimmed) {
+            if (isBlankLine(line)) {
                 index += 1;
                 continue;
             }
 
-            const codeFenceLanguage = getCodeFenceLanguage(trimmed);
+            const codeFenceLanguage = getCodeFenceLanguage(line);
             if (codeFenceLanguage !== null) {
                 const codeLines = [];
                 index += 1;
-                while (index < lines.length && !isCodeFenceEnd(lines[index])) {
+                while (index < lines.length && getCodeFenceLanguage(lines[index]) !== '') {
                     codeLines.push(lines[index]);
                     index += 1;
                 }

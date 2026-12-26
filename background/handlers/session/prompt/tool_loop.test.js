@@ -227,6 +227,72 @@ describe('browser-control tool loop handling', () => {
         expect(output).toBe('done');
     });
 
+    it('keeps a text tool result consistent across the live card and saved row', async () => {
+        const sendRuntimeMessage = vi.fn(async () => {});
+        const toolCallText = '{"tool":"lookup","args":{}}';
+        const text = await persistToolOutputMessages({
+            request: { sessionId: 'chat', requestId: 'run' },
+            result: { text: toolCallText },
+            toolResult: {
+                toolName: 'lookup',
+                output: 'result',
+                files: [{ base64: 'image' }],
+                durationMs: 35,
+            },
+            loopCount: 2,
+            pendingNativeCalls: false,
+            sendRuntimeMessage,
+        });
+        expect(sendRuntimeMessage).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                toolName: 'lookup',
+                text: 'result',
+                images: ['image'],
+                toolCallText,
+                step: 2,
+                callIndex: 1,
+                callCount: 1,
+                durationMs: 35,
+                status: 'completed',
+            })
+        );
+        expect(text).toBe('[Tool Output: lookup]\nresult\n\n[Proceeding to step 2]');
+        expect(appendUserMessage).toHaveBeenCalledExactlyOnceWith('chat', text, ['image'], {
+            kind: 'tool-output',
+            toolName: 'lookup',
+            toolStatus: 'completed',
+            toolCallText,
+            toolStatusKey: null,
+            toolStartedAt: undefined,
+            toolCompletedAt: undefined,
+            toolDurationMs: 35,
+            toolStep: 2,
+            toolCallIndex: 1,
+            toolCallCount: 1,
+        });
+        expect(appendRawMessages).not.toHaveBeenCalled();
+    });
+
+    it('does not save an incomplete batch if cancelled while showing the first result', async () => {
+        let cancelled = false;
+        const sendRuntimeMessage = vi.fn(async () => {
+            cancelled = true;
+        });
+        const result = await persistToolOutputMessages({
+            request: { sessionId: 'chat' },
+            result: { text: '' },
+            toolResult: { results: [{ toolName: 'first' }, { toolName: 'second' }] },
+            loopCount: 1,
+            pendingNativeCalls: true,
+            sendRuntimeMessage,
+            isCancelled: () => cancelled,
+        });
+        expect(result).toBeNull();
+        expect(sendRuntimeMessage).toHaveBeenCalledOnce();
+        expect(appendRawMessages).not.toHaveBeenCalled();
+        expect(appendUserMessage).not.toHaveBeenCalled();
+    });
+
     it('persists native function responses and UI tool output with the same batch id', async () => {
         const sendRuntimeMessage = vi.fn(async () => {});
         const toolResult = {

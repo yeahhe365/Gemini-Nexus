@@ -189,6 +189,188 @@ describe('API stream completion', () => {
         });
     });
 
+    it.each([
+        { type: 'response.output_text.done', text: 'partial reply' },
+        {
+            type: 'response.content_part.done',
+            part: { type: 'output_text', text: 'partial reply' },
+        },
+        {
+            type: 'response.output_item.done',
+            item: { type: 'message', content: [{ type: 'output_text', text: 'partial reply' }] },
+        },
+    ])('recovers a missing suffix from $type when the completion omits output', async (done) => {
+        const update = vi.fn();
+        const completed = { type: 'response.completed', response: { status: 'completed' } };
+        await expect(
+            send('Responses', [responses, done, completed], update)
+        ).resolves.toMatchObject({ text: 'partial reply' });
+        expect(update).toHaveBeenLastCalledWith('partial reply', '');
+    });
+
+    it('combines Responses text by output and content index without duplicating snapshots', async () => {
+        const events = [
+            { ...responses, output_index: 0, content_index: 0, delta: 'one ' },
+            { ...responses, output_index: 0, content_index: 1, delta: 't' },
+            { type: 'response.output_text.done', output_index: 0, content_index: 1, text: 'two ' },
+            {
+                type: 'response.output_item.done',
+                output_index: 0,
+                item: {
+                    type: 'message',
+                    content: [
+                        { type: 'output_text', text: 'one ' },
+                        { type: 'output_text', text: 'two ' },
+                    ],
+                },
+            },
+            {
+                type: 'response.content_part.done',
+                output_index: 2,
+                content_index: 0,
+                part: { type: 'output_text', text: 'three' },
+            },
+            { type: 'response.completed', response: { status: 'completed' } },
+        ];
+        await expect(send('Responses', events, vi.fn())).resolves.toMatchObject({
+            text: 'one two three',
+        });
+    });
+
+    it('does not treat a finished part as a completed response after an interrupted stream', async () => {
+        const events = [
+            { type: 'response.created' },
+            responses,
+            { type: 'response.output_text.done', text: 'partial reply' },
+        ];
+        await expect(send('Responses', events, vi.fn())).rejects.toMatchObject({
+            message: expect.stringMatching(/incomplete/i),
+            retryable: false,
+        });
+    });
+
+    it('keeps longer Responses deltas when an intermediate snapshot is stale', async () => {
+        const events = [
+            responses,
+            { type: 'response.output_text.done', text: 'par' },
+            { type: 'response.completed', response: { status: 'completed', output: [] } },
+        ];
+        await expect(send('Responses', events, vi.fn())).resolves.toMatchObject({
+            text: 'partial',
+        });
+    });
+
+    it('keeps Gemini source order and native parts while deduplicating tool call IDs across events', async () => {
+        const functionCall = { id: 'call-1', name: 'get_time', args: {} };
+        const source = { web: { uri: 'https://example.test/s' } };
+        const first = {
+            candidates: [
+                {
+                    content: { parts: [{ text: 'ok' }, { functionCall }] },
+                    groundingMetadata: { groundingChunks: [source] },
+                },
+            ],
+        };
+        const last = {
+            candidates: [
+                {
+                    content: { parts: [{ functionCall }, { thoughtSignature: 'sig' }] },
+                    groundingMetadata: {
+                        groundingChunks: [
+                            source,
+                            { web: { uri: 'https://other.test', title: 'Other' } },
+                        ],
+                    },
+                    finishReason: 'STOP',
+                },
+            ],
+        };
+        const reply = await send('Gemini', [first, last], vi.fn());
+        expect(reply.functionCalls).toEqual([{ ...functionCall, partIndex: 1 }]);
+        expect(reply.officialContent.parts).toHaveLength(4);
+        expect(reply.thoughtSignature).toBe('sig');
+        expect(reply.sources).toEqual([
+            { url: 'https://example.test/s', title: 'example.test' },
+            { url: 'https://other.test', title: 'Other' },
+        ]);
+    });
+
+    it('keeps each Chat source only once across deltas and the final message', async () => {
+        const first = { type: 'url_citation', url: 'https://first.test', title: 'First' };
+        const last = {
+            type: 'url_citation',
+            url_citation: { url: 'https://last.test', title: 'Last' },
+        };
+        const events = [
+            { choices: [{ delta: { content: 'reply', annotations: [first] } }] },
+            {
+                choices: [
+                    {
+                        message: { content: 'reply', annotations: [first, last] },
+                        finish_reason: 'stop',
+                    },
+                ],
+            },
+        ];
+        const reply = await send('Chat', events, vi.fn());
+        expect(reply.sources).toEqual([
+            { title: 'First', url: 'https://first.test' },
+            { title: 'Last', url: 'https://last.test' },
+        ]);
+    });
+
+    it.each([
+        [
+            { ...responses, output_index: 2, content_index: 0 },
+            { type: 'response.output_text.done', text: 'partial reply' },
+        ],
+        [
+            responses,
+            {
+                type: 'response.output_text.done',
+                output_index: 2,
+                content_index: 0,
+                text: 'partial reply',
+            },
+        ],
+    ])(
+        'does not concatenate indexed and unindexed versions of the same text (%#)',
+        async (delta, snapshot) => {
+            const complete = { type: 'response.completed', response: { status: 'completed' } };
+            await expect(
+                send('Responses', [delta, snapshot, complete], vi.fn())
+            ).resolves.toMatchObject({ text: 'partial reply' });
+        }
+    );
+
+    it('retains citations delivered only with a completed content part', async () => {
+        const citation = { type: 'url_citation', url: 'https://example.test/part', title: 'Part' };
+        const end = {
+            type: 'response.content_part.done',
+            part: { type: 'output_text', text: 'partial', annotations: [citation] },
+        };
+        const complete = { type: 'response.completed', response: { status: 'completed' } };
+        const reply = await send('Responses', [responses, end, complete], vi.fn());
+        expect(reply.sources).toEqual([{ url: citation.url, title: citation.title }]);
+    });
+
+    it('rejects an interrupted indexed stream after a text part finishes', async () => {
+        const events = [
+            { ...responses, item_id: 'msg_1', output_index: 0, content_index: 0 },
+            {
+                type: 'response.output_text.done',
+                item_id: 'msg_1',
+                output_index: 0,
+                content_index: 0,
+                text: 'partial',
+            },
+        ];
+        await expect(send('Responses', events, vi.fn())).rejects.toMatchObject({
+            message: expect.stringMatching(/incomplete/i),
+            retryable: false,
+        });
+    });
+
     it('reports a truncated Anthropic context window', async () => {
         const end = {
             type: 'message_delta',

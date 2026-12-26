@@ -33,6 +33,31 @@
         return `${REQUEST_SOURCE}-${random}`;
     }
 
+    function createSummaryMessage(requestId, videoUrl, config) {
+        const message = {
+            action: RUNTIME_ACTIONS.quickAsk,
+            source: REQUEST_SOURCE,
+            requestId,
+            text: createSummaryPrompt(videoUrl),
+        };
+        if (config?.provider) message.provider = config.provider;
+        if (config?.model) message.model = config.model;
+        return message;
+    }
+
+    function throwIfResponseError(response) {
+        if (response?.status === 'error') {
+            throw new Error(response.error || getStrings().failed);
+        }
+    }
+
+    function mountElement(element, container, before = null) {
+        const parent = container || document.body;
+        element.classList.toggle(CLASS_NAMES.floating, !container);
+        // Moving an already mounted element triggers our page observer again.
+        if (element.parentElement !== parent) parent.insertBefore(element, before);
+    }
+
     function nextFrame(callback) {
         if (typeof window.requestAnimationFrame === 'function') {
             window.requestAnimationFrame(callback);
@@ -173,68 +198,43 @@
 
         updateButton(button, videoUrl) {
             const strings = getStrings();
-            const loading = this.activeRequest && !this.activeRequest.closed;
-            const canView = this.activeRequest || this.getCachedSummary(videoUrl);
+            const loading = Boolean(this.activeRequest && !this.activeRequest.closed);
+            let label = strings.label;
+            if (loading) label = strings.loading;
+            else if (this.activeRequest || this.getCachedSummary(videoUrl))
+                label = strings.viewSummary;
+
             button.dataset[DATA_KEYS.videoUrl] = videoUrl;
             button.title = strings.title;
             button.setAttribute('aria-label', strings.title);
-            view.setButtonLabel(
-                button,
-                loading ? strings.loading : canView ? strings.viewSummary : strings.label
-            );
+            view.setButtonLabel(button, label);
             button.hidden = false;
-            button.disabled = Boolean(loading);
+            button.disabled = loading;
         }
 
         mountButton(button) {
             const container = view.findActionsContainer();
-            if (container) {
-                button.classList.remove(CLASS_NAMES.floating);
-                if (button.parentElement !== container) {
-                    container.insertBefore(button, container.firstChild || null);
-                }
-                return;
-            }
-
-            button.classList.add(CLASS_NAMES.floating);
-            if (button.parentElement !== document.body) {
-                document.body.appendChild(button);
-            }
+            mountElement(button, container, container?.firstChild);
         }
 
         mountPanel(panel) {
-            const container = view.findPanelContainer();
-            if (container) {
-                panel.classList.remove(CLASS_NAMES.floating);
-                if (panel.parentElement !== container) {
-                    container.appendChild(panel);
-                }
-                return;
-            }
-
-            panel.classList.add(CLASS_NAMES.floating);
-            if (panel.parentElement !== document.body) {
-                document.body.appendChild(panel);
-            }
+            mountElement(panel, view.findPanelContainer());
         }
 
         updatePanelActions(panel, { isStreaming = false, isError = false, sessionId = null } = {}) {
-            const strings = getStrings();
             const regenerateButton = this.getPanelElement(panel, CLASS_NAMES.regenerateButton);
+            if (regenerateButton) regenerateButton.disabled = Boolean(this.activeRequest);
+
             const continueButton = this.getPanelElement(panel, CLASS_NAMES.continueButton);
+            if (!continueButton) return;
 
-            if (regenerateButton) {
-                regenerateButton.disabled = Boolean(this.activeRequest);
-            }
-
-            if (continueButton) {
-                const canContinue = !isStreaming && !isError && Boolean(sessionId);
-                continueButton.disabled = !canContinue;
-                continueButton.dataset[DATA_KEYS.sessionId] = canContinue ? sessionId : '';
-                continueButton.title = canContinue
-                    ? strings.continueChat
-                    : strings.continueChatUnavailable;
-            }
+            const strings = getStrings();
+            const canContinue = !isStreaming && !isError && Boolean(sessionId);
+            continueButton.disabled = !canContinue;
+            continueButton.dataset[DATA_KEYS.sessionId] = canContinue ? sessionId : '';
+            continueButton.title = canContinue
+                ? strings.continueChat
+                : strings.continueChatUnavailable;
         }
 
         showPanel(text, { isStreaming = false, isError = false, sessionId = null } = {}) {
@@ -298,20 +298,16 @@
             if (!button || !videoUrl) return;
 
             if (this.activeRequest) {
+                // Closing the panel leaves the request running. Reopen its latest text.
                 this.activeRequest.closed = false;
                 this.showPanel(this.activeRequest.text, { isStreaming: true });
-                this.updateButton(button, videoUrl);
-                return;
-            }
-            const cached = this.getCachedSummary(videoUrl);
-            if (cached) {
+            } else {
+                const cached = this.getCachedSummary(videoUrl);
+                if (!cached) return this.startSummary(videoUrl);
                 this.activeVideoUrl = videoUrl;
                 this.showPanel(cached.text, { sessionId: cached.sessionId });
-                this.updateButton(button, videoUrl);
-                return;
             }
-
-            await this.startSummary(videoUrl);
+            this.updateButton(button, videoUrl);
         }
 
         async startSummary(videoUrl) {
@@ -326,19 +322,11 @@
             try {
                 const summaryConfig = await getStoredSummaryConfig();
                 if (!this.isCurrent(requestId)) return;
-                const message = {
-                    action: RUNTIME_ACTIONS.quickAsk,
-                    source: REQUEST_SOURCE,
-                    requestId,
-                    text: createSummaryPrompt(videoUrl),
-                };
-                if (summaryConfig?.provider) message.provider = summaryConfig.provider;
-                if (summaryConfig?.model) message.model = summaryConfig.model;
-
+                const message = createSummaryMessage(requestId, videoUrl, summaryConfig);
                 const response = await chrome.runtime.sendMessage(message);
                 if (!this.isCurrent(requestId)) return;
-                if (response?.status === 'error')
-                    throw new Error(response.error || getStrings().failed);
+                throwIfResponseError(response);
+
                 // The background sends the result separately. Its acknowledgement can arrive first.
                 this.activeRequest.timer = window.setTimeout(() => {
                     if (this.isCurrent(requestId)) this.finishSummary();
@@ -390,9 +378,7 @@
                     action: RUNTIME_ACTIONS.openSidePanel,
                     sessionId,
                 });
-                if (response?.status === 'error') {
-                    throw new Error(response.error || getStrings().failed);
-                }
+                throwIfResponseError(response);
             } catch (error) {
                 const panel = this.getPanel();
                 if (
@@ -400,8 +386,9 @@
                     !panel ||
                     panel.hidden ||
                     this.activeVideoUrl !== this.getCurrentVideoUrl()
-                )
+                ) {
                     return;
+                }
                 console.warn('Failed to continue YouTube summary chat:', error);
                 this.showPanel(error?.message || getStrings().failed, { isError: true });
             }

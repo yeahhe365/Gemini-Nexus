@@ -60,17 +60,22 @@ function normalize(text) {
         .replace(/[\s_\-./]+/g, '');
 }
 
-export function filterModelCatalog(rows, query) {
-    const terms = query.trim().split(/\s+/).map(normalize).filter(Boolean);
-    if (!terms.length) return rows;
-    return rows.filter(({ provider, value, label }) => {
-        const details =
-            provider === 'web'
-                ? `${webModelHint(value)} ${value === 'auto' ? '自动选择' : ''}`
-                : value;
-        const text = normalize(
-            `${aliases[provider] || ''} ${modelProviderName(provider)} ${label} ${details}`
+function searchableText({ provider, value, label }) {
+    const details =
+        provider === 'web' ? webModelHint(value) + (value === 'auto' ? ' 自动选择' : '') : value;
+    return normalize([aliases[provider], modelProviderName(provider), label, details].join(' '));
+}
+
+// Each open menu owns its index. Delay normalization until the first query
+// and rebuild when the provider, language or catalog changes.
+export function createModelSearch(rows) {
+    let index;
+    return (query) => {
+        const terms = query.trim().split(/\s+/).map(normalize).filter(Boolean);
+        if (!terms.length) return rows;
+        index ??= rows.map(searchableText);
+        return rows.filter((row, position) =>
+            terms.every((term) => index[position].includes(term))
         );
-        return terms.every((term) => text.includes(term));
-    });
+    };
 }

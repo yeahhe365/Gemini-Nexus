@@ -3,7 +3,7 @@ import { SidebarController } from './sidebar.js';
 import { SettingsController } from './settings/index.js';
 import { ViewerController } from './viewer.js';
 import { TabSelectorController } from './tab_selector.js';
-import { createModelOptions, getPreferredModel } from './model_options.js';
+import { createModelOptions, getPreferredModel, getModelProvider } from './model_options.js';
 import { resizeSelectToSelectedOption } from './model_select_width.js';
 import { initModelPicker, syncModelPicker, updateWebModelLocks } from './model_picker.js';
 import { modelCatalog } from './model_catalog.js';
@@ -109,7 +109,7 @@ export class UIController {
         const preferred = getPreferredModel(settings, this.modelSelect.value);
         this.modelSelect.innerHTML = '';
         const options = createModelOptions(settings);
-        const provider = settings.provider || (settings.useOfficialApi ? 'official' : 'web');
+        const provider = getModelProvider(settings);
         const providerLabel = document.getElementById('model-picker-provider');
         const providerOption = Array.from(
             document.getElementById('provider-select')?.options || []
@@ -139,10 +139,11 @@ export class UIController {
             this.modelSelect.dispatchEvent(new Event('change'));
         }
 
-        initModelPicker(this.modelSelect)?.setCatalog(modelCatalog(settings), (target) =>
-            this.settings.open(target)
-        );
-        this.resizeModelSelect();
+        initModelPicker(this.modelSelect, {
+            catalog: modelCatalog(settings),
+            onReview: (target) => this.settings.open(target),
+        });
+        resizeSelectToSelectedOption(this.modelSelect);
         this.updateWebThinkingToggle(settings);
     }
 

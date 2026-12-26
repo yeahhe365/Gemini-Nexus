@@ -276,4 +276,57 @@ describe('visible generated images', () => {
         document.body.innerHTML = `<model-response><div class="generated-image-container">${sources.map(thumb).join('')}</div>${copy}</model-response>`;
         expect(read()).toEqual([base + 'normal']);
     });
+    it('reads the section-based turn markup used by the current Gemini UI', () => {
+        document.body.innerHTML = `
+            <section data-test-id="user-query"><div data-testid="user-prompt-content"><p>你好</p></div></section>
+            <section data-test-id="model-response" data-turn-status="settled">
+                <div data-inline-copy-host=""><div><p>第一段</p></div><div><p>第二段</p></div></div>
+                <div role="toolbar" data-testid="chat-response-action-bar" style="opacity:0">
+                    <button aria-label="答得好"></button><button aria-label="复制回答"></button>
+                </div>
+            </section>`;
+        expect(readVisibleGeminiReply()).toEqual({
+            ...empty,
+            text: '第一段\n\n第二段',
+            done: true,
+        });
+        document.querySelector('[data-turn-status]').removeAttribute('data-turn-status');
+        expect(readVisibleGeminiReply()).toEqual({
+            ...empty,
+            text: '第一段\n\n第二段',
+            done: true,
+        });
+    });
+    it('keeps reading the current turn while data-turn-status is not settled', () => {
+        document.body.innerHTML = `
+            <section data-test-id="user-query"><div data-testid="user-prompt-content"><p>你好</p></div></section>
+            <section data-test-id="model-response" data-turn-status="streaming">
+                <div data-inline-copy-host=""><p>部分</p></div>
+            </section>`;
+        expect(readVisibleGeminiReply()).toEqual({ ...empty, text: '部分' });
+    });
+    it('verifies the displayed prompt paragraphs of the current Gemini UI', () => {
+        const expected = {
+            accountIndex: '2',
+            path: '/u/2/app/current',
+            prompt: 'first\n- item\n\nlast line',
+        };
+        document.body.innerHTML = `
+            <section data-test-id="user-query"><div data-testid="user-prompt-content">
+                <p>first</p><p>\u200b- item</p><p>&nbsp;</p><p>last&nbsp;line</p>
+            </div></section>
+            <section data-test-id="model-response" data-turn-status="settled">
+                <div data-inline-copy-host=""><p>answer</p></div>
+                <div role="toolbar" data-testid="chat-response-action-bar"><button aria-label="复制回答"></button></div>
+            </section>`;
+        expect(readVisibleGeminiReply(expected)).toEqual({
+            ...empty,
+            path: expected.path,
+            text: 'answer',
+            done: true,
+        });
+        expect(
+            readVisibleGeminiReply({ ...expected, prompt: 'first\n- item\nlast line' })
+        ).toBeNull();
+    });
 });

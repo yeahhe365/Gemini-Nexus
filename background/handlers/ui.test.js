@@ -26,6 +26,42 @@ describe('UIMessageHandler browser control tab ownership', () => {
         handler = new UIMessageHandler(imageHandler, controlManager, null, null);
     });
 
+    it.each(['toString', 'constructor', 'NO_SUCH_ACTION'])(
+        'leaves unhandled action %s for other listeners',
+        (action) => {
+            const reply = vi.fn();
+            expect(handler.handle({ action }, {}, reply)).toBe(false);
+            expect(reply).not.toHaveBeenCalled();
+        }
+    );
+
+    it('keeps the response channel open until an MCP disconnect finishes', async () => {
+        const manager = { disconnect: vi.fn().mockResolvedValue(undefined) };
+        const ui = new UIMessageHandler(imageHandler, controlManager, manager);
+        const reply = vi.fn();
+        const request = { action: 'MCP_DISCONNECT', serverId: 'local' };
+        expect(ui.handle(request, {}, reply)).toBe(true);
+        await vi.waitFor(() =>
+            expect(reply).toHaveBeenCalledWith({
+                action: 'MCP_DISCONNECT_RESULT',
+                ok: true,
+                serverIds: ['local'],
+            })
+        );
+        expect(manager.disconnect).toHaveBeenCalledExactlyOnceWith('local');
+    });
+
+    it('acknowledges closing a different panel exactly once, without cancelling a run', () => {
+        controlManager.ownerSidePanelTabId = 23;
+        const session = { cancelSidePanelRun: vi.fn() };
+        const ui = new UIMessageHandler(imageHandler, controlManager, null, null, session);
+        const reply = vi.fn();
+        expect(ui.handle({ action: 'SIDE_PANEL_CLOSED', tabId: 24 }, {}, reply)).toBe(false);
+        expect(reply).toHaveBeenCalledExactlyOnceWith({ status: 'processed' });
+        expect(session.cancelSidePanelRun).not.toHaveBeenCalled();
+        expect(controlManager.disableControl).not.toHaveBeenCalled();
+    });
+
     it('scopes browser control toggle broadcasts to the requesting side panel tab', () => {
         const sendResponse = vi.fn();
 

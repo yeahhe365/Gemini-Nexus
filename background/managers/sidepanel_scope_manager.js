@@ -1,4 +1,5 @@
 import { DEFAULT_SIDE_PANEL_SCOPE } from '../../shared/config/constants.js';
+import { normalizeSidePanelScopeSetting } from '../../shared/settings/side_panel_scope.js';
 
 const DEFAULT_PANEL_PATH = 'sidepanel/index.html';
 
@@ -19,66 +20,24 @@ export class SidePanelScopeManager {
     }
 
     init() {
-        (async () => {
-            const [localState, sessionState] = await Promise.all([
-                chrome.storage.local.get(['geminiSidePanelScope', 'geminiSidePanelEnabledTabs']),
-                chrome.storage.session.get(['geminiSidePanelEnabledTabs']),
-            ]);
-
-            const normalizedScope = this.normalizeScope(localState.geminiSidePanelScope);
-            this.scope = normalizedScope;
-            this.enabledTabs = this.normalizeEnabledTabs(sessionState.geminiSidePanelEnabledTabs);
-
-            if (localState.geminiSidePanelScope !== normalizedScope) {
-                await chrome.storage.local.set({ geminiSidePanelScope: normalizedScope });
-            }
-
-            if (localState.geminiSidePanelEnabledTabs) {
-                await chrome.storage.local.remove('geminiSidePanelEnabledTabs');
-            }
-
-            await this.refreshDefaultOptions();
-            await this.refreshAllTabs();
-        })().catch((error) => {
-            console.warn('[SidePanelScopeManager] Failed to initialize scope state:', error);
-        });
-
+        // Listen first. A settings page or another panel may write either area
+        // while the worker's initial storage reads are still pending.
+        let scopeChanged = false;
+        let tabsChanged = false;
         chrome.storage.onChanged.addListener((changes, areaName) => {
-            let needsRefresh = false;
-
             if (areaName === 'local' && changes.geminiSidePanelScope) {
-                const normalizedScope = this.normalizeScope(changes.geminiSidePanelScope.newValue);
-                if (changes.geminiSidePanelScope.newValue !== normalizedScope) {
-                    chrome.storage.local
-                        .set({ geminiSidePanelScope: normalizedScope })
-                        .catch((error) => {
-                            console.warn(
-                                '[SidePanelScopeManager] Failed to migrate legacy scope:',
-                                error
-                            );
-                        });
-                }
-                this.scope = normalizedScope;
-                needsRefresh = true;
-            }
-
-            if (areaName === 'session' && changes.geminiSidePanelEnabledTabs) {
+                scopeChanged = true;
+                this.scope = normalizeSidePanelScopeSetting(changes.geminiSidePanelScope.newValue);
+            } else if (areaName === 'session' && changes.geminiSidePanelEnabledTabs) {
+                tabsChanged = true;
                 this.enabledTabs = this.normalizeEnabledTabs(
                     changes.geminiSidePanelEnabledTabs.newValue
                 );
-                needsRefresh = true;
-            }
+            } else return;
 
-            if (needsRefresh) {
-                this.refreshDefaultOptions()
-                    .then(() => this.refreshAllTabs())
-                    .catch((error) =>
-                        console.warn(
-                            '[SidePanelScopeManager] Failed to refresh scope state:',
-                            error
-                        )
-                    );
-            }
+            this.#refreshOptions().catch((error) => {
+                console.warn('[SidePanelScopeManager] Failed to refresh scope state:', error);
+            });
         });
 
         chrome.tabs.onRemoved.addListener((tabId) => {
@@ -94,13 +53,33 @@ export class SidePanelScopeManager {
                 });
             }
         });
+
+        return Promise.all([
+            chrome.storage.local.get(['geminiSidePanelScope', 'geminiSidePanelEnabledTabs']),
+            chrome.storage.session.get(['geminiSidePanelEnabledTabs']),
+        ])
+            .then(async ([local, session]) => {
+                // Resolve missing and legacy values in memory. Writing a default
+                // here could overwrite a newer preference saved by another view.
+                if (!scopeChanged)
+                    this.scope = normalizeSidePanelScopeSetting(local.geminiSidePanelScope);
+                if (!tabsChanged)
+                    this.enabledTabs = this.normalizeEnabledTabs(
+                        session.geminiSidePanelEnabledTabs
+                    );
+                if (local.geminiSidePanelEnabledTabs) {
+                    await chrome.storage.local.remove('geminiSidePanelEnabledTabs');
+                }
+                await this.#refreshOptions();
+            })
+            .catch((error) => {
+                console.warn('[SidePanelScopeManager] Failed to initialize scope state:', error);
+            });
     }
 
-    normalizeScope(scope) {
-        if (scope === 'global' || scope === DEFAULT_SIDE_PANEL_SCOPE) {
-            return scope;
-        }
-        return DEFAULT_SIDE_PANEL_SCOPE;
+    async #refreshOptions() {
+        await this.refreshDefaultOptions();
+        await this.refreshAllTabs();
     }
 
     normalizeEnabledTabs(value) {
