@@ -63,6 +63,9 @@ export class BrowserControlManager {
         readControlState((state) => this._restoreControlState(state));
 
         this.connection.onDetach((tabId, requested) => {
+            // chrome.debugger.detach() does not fire chrome.debugger.onDetach,
+            // so the overlay must be hidden from the detach callback as well.
+            if (Number.isInteger(tabId)) cursorController.hideCursor(tabId).catch(() => {});
             // Switching to B detaches A. A's callback must never release B.
             if (!requested && tabId === this.lockedTabId && tabId !== this.closingTabId) {
                 this.setTargetTab(null);
@@ -121,6 +124,9 @@ export class BrowserControlManager {
         if (previousTabId !== tabId) {
             this.snapshotManager.reset?.();
             this.connection.clearDialog?.();
+            // The old target's overlay belongs to the session that just ended.
+            if (Number.isInteger(previousTabId))
+                cursorController.hideCursor(previousTabId).catch(() => {});
         }
         debugLog(`[ControlManager] Target tab locked to: ${tabId}`);
 
@@ -734,6 +740,9 @@ export class BrowserControlManager {
                 this.lockedTabId ||
                 null;
             if (!tabId) return;
+
+            // Best-effort: the worker may stop before the tab answers.
+            cursorController.hideCursor(tabId).catch(() => {});
 
             // Prefer the non-awaited Chrome callback path so detach starts
             // before MV3 kills the worker. The Promise-based connection.detach

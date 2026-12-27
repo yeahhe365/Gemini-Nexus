@@ -535,6 +535,43 @@ describe('BrowserControlManager native tab group indicator', () => {
         expect(cursorController.showThinking).not.toHaveBeenCalled();
     });
 
+    it('hides the cursor on the previous tab when the controlled target changes', async () => {
+        const manager = new BrowserControlManager();
+        cursorController.hideCursor.mockClear();
+
+        manager.setTargetTab(42);
+        manager.setTargetTab(null);
+        await Promise.resolve();
+
+        expect(cursorController.hideCursor).toHaveBeenCalledWith(42);
+    });
+
+    it('hides the cursor when control stops and the debugger detaches on request', async () => {
+        const manager = new BrowserControlManager();
+        manager.connection.attached = true;
+        manager.connection.currentTabId = 42;
+        manager.connection.targetTabId = 42;
+        manager.lockedTabId = 42;
+        cursorController.hideCursor.mockClear();
+
+        await manager.disableControl();
+
+        expect(cursorController.hideCursor).toHaveBeenCalledWith(42);
+    });
+
+    it('suspendCleanup hides the cursor before detaching', () => {
+        const manager = new BrowserControlManager();
+        manager.connection.attached = true;
+        manager.connection.currentTabId = 42;
+        manager.connection.targetTabId = 42;
+        manager.lockedTabId = 42;
+        cursorController.hideCursor.mockClear();
+
+        manager.suspendCleanup();
+
+        expect(cursorController.hideCursor).toHaveBeenCalledWith(42);
+    });
+
     it('suspendCleanup detaches the controlled tab without awaiting a promise', () => {
         const manager = new BrowserControlManager();
         manager.connection.attached = true;

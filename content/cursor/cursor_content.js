@@ -79,6 +79,11 @@ class CursorMotion {
         const state = this.state;
         state.lastTime = now;
         state.visibilitySpring.target = visible ? 1 : 0;
+        // requestAnimationFrame is paused in background tabs, so a fade that
+        // only advances on rAF would leave the hidden cursor at full opacity.
+        if (!visible && input.instantHide) {
+            resetSpring(state.visibilitySpring, 0);
+        }
 
         const isThinkAppear = visible && !hasCursor;
         if (isThinkAppear && state.thinkTurnKey !== turnKey) {
@@ -268,11 +273,13 @@ class CursorOverlay {
     render() {
         const cursorElement = this.cursorElement;
         if (!cursorElement) return;
+        const visible = this.state?.isVisible === true && this.state?.sessionId != null;
 
         this.applyFrame(
             this.motion.setState({
                 cursor: this.state?.cursor ?? null,
-                isVisible: this.state?.isVisible === true && this.state?.sessionId != null,
+                isVisible: visible,
+                instantHide: typeof document !== 'undefined' && document.hidden === true,
                 turnKey:
                     this.state?.sessionId == null
                         ? null
