@@ -5,6 +5,7 @@ import {
     applyTranslations,
     formatT,
     getLanguagePreference,
+    localizeError,
     setLanguagePreference,
     t,
 } from './i18n.js';
@@ -95,5 +96,14 @@ describe('i18n translations', () => {
         expect(newChat.getAttribute('aria-label')).toBe('新对话 (Alt+N)');
         expect(close.title).toBe('关闭');
         expect(close.getAttribute('aria-label')).toBe('关闭');
+    });
+
+    it('localizes common provider errors for the active UI language', () => {
+        setLanguagePreference('zh');
+        expect(localizeError('API Key is missing.')).toBe('未填写 API Key。');
+        expect(localizeError('', '数据导入失败')).toBe('数据导入失败');
+
+        setLanguagePreference('en');
+        expect(localizeError('API Key is missing.')).toBe('API Key is missing.');
     });
 });

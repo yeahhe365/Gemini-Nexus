@@ -1,0 +1,23 @@
+{
+    "extName": {
+        "message": "Gemini Nexus"
+    },
+    "extDescription": {
+        "message": "把 Gemini 放进浏览器侧边栏：与网页、图片和 YouTube 视频对话，支持 OCR、翻译和浏览器控制。"
+    },
+    "actionTitle": {
+        "message": "打开 Gemini 对话"
+    },
+    "commandSidebar": {
+        "message": "打开 Gemini Nexus 侧边栏"
+    },
+    "commandQuickAsk": {
+        "message": "打开 Gemini Nexus 快速提问"
+    },
+    "commandAreaOcr": {
+        "message": "开始 Gemini Nexus 区域 OCR"
+    },
+    "commandBrowserControl": {
+        "message": "切换 Gemini Nexus 浏览器控制"
+    }
+}

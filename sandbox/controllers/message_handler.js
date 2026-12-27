@@ -1,5 +1,5 @@
 import { appendContextCompressionNotice } from '../render/context_compression.js';
-import { t } from '../core/i18n.js';
+import { localizeError, t } from '../core/i18n.js';
 import {
     handleCropScreenshotResult,
     handleGeneratedImageFetchResult,
@@ -108,7 +108,7 @@ export class MessageHandler {
         delete draft.capture;
         if (draft !== this.imageManager.draft) return;
         if (request.cancelled) return this.ui.updateStatus('');
-        this.ui.updateStatus(request.error || t('screenCaptureFailed'));
+        this.ui.updateStatus(localizeError(request.error) || t('screenCaptureFailed'));
         setTimeout(() => this.ui.updateStatus(''), 3000);
     }
 

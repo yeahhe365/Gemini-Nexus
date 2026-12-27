@@ -5,6 +5,8 @@ import {
     providerErrorDetails,
 } from '../../managers/session/error_classifier.js';
 import { IMAGE_EDIT_MODES } from '../../../shared/config/image_edit_modes.js';
+import { getUiLanguage } from '../../../shared/i18n/ui_language.js';
+import { localizeErrorMessage } from '../../../shared/i18n/errors.js';
 
 function appendSystemInstruction(request, instruction) {
     const existing = String(request.systemInstruction || '').trim();
@@ -17,11 +19,11 @@ function quickAskKey(tabId, source = 'toolbar') {
     return source === 'toolbar' ? key : `${key}:${source}`;
 }
 
-function createErrorResult(error) {
+function createErrorResult(error, uiLanguage = 'en') {
     const message = error?.message || String(error);
     return {
         status: 'error',
-        text: message,
+        text: localizeErrorMessage(message, uiLanguage),
         ...providerErrorDetails(error, message),
     };
 }
@@ -135,7 +137,8 @@ export class QuickAskHandler {
             this._sendStreamDone(tabId, result, savedSession, request);
         } catch (error) {
             console.error('[Gemini Nexus] Quick ask failed:', error);
-            this._sendStreamDone(tabId, createErrorResult(error), undefined, request);
+            const uiLanguage = await getUiLanguage();
+            this._sendStreamDone(tabId, createErrorResult(error, uiLanguage), undefined, request);
         } finally {
             if (this._isCurrent(key, request)) this.activeRequests.delete(key);
         }
@@ -151,11 +154,12 @@ export class QuickAskHandler {
             if (fetchedImage.error) {
                 const imageErrorMessage = 'Failed to load image: ' + fetchedImage.error;
                 const { kind: errorKind, retryable } = classifyProviderError(imageErrorMessage);
+                const uiLanguage = await getUiLanguage();
                 this._sendStreamDone(
                     tabId,
                     {
                         status: 'error',
-                        text: imageErrorMessage,
+                        text: localizeErrorMessage(imageErrorMessage, uiLanguage),
                         errorKind,
                         retryable,
                     },
@@ -189,7 +193,8 @@ export class QuickAskHandler {
             this._sendStreamDone(tabId, normalizedResult, savedSession, request);
         } catch (error) {
             console.error('[Gemini Nexus] Image quick ask failed:', error);
-            this._sendStreamDone(tabId, createErrorResult(error), undefined, request);
+            const uiLanguage = await getUiLanguage();
+            this._sendStreamDone(tabId, createErrorResult(error, uiLanguage), undefined, request);
         } finally {
             if (this._isCurrent(key, request)) this.activeRequests.delete(key);
         }

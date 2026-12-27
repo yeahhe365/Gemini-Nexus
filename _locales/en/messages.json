@@ -1,0 +1,23 @@
+{
+    "extName": {
+        "message": "Gemini Nexus"
+    },
+    "extDescription": {
+        "message": "Bring Gemini into your browser sidebar: chat with pages, images, and YouTube videos, with OCR, translation, and browser control."
+    },
+    "actionTitle": {
+        "message": "Open Gemini Chat"
+    },
+    "commandSidebar": {
+        "message": "Open Gemini Nexus Sidebar"
+    },
+    "commandQuickAsk": {
+        "message": "Open Gemini Nexus Quick Ask"
+    },
+    "commandAreaOcr": {
+        "message": "Start Gemini Nexus Area OCR"
+    },
+    "commandBrowserControl": {
+        "message": "Toggle Gemini Nexus Browser Control"
+    }
+}

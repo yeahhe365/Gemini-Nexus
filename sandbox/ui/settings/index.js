@@ -16,7 +16,13 @@ import {
     importSettingsData,
     sendToBackground,
 } from '../../../shared/messaging/index.js';
-import { formatT, setLanguagePreference, getLanguagePreference, t } from '../../core/i18n.js';
+import {
+    formatT,
+    setLanguagePreference,
+    getLanguagePreference,
+    localizeError,
+    t,
+} from '../../core/i18n.js';
 import { SettingsView } from './view.js';
 import { ModelReview } from './model_review.js';
 import { compareVersionStrings, fetchGithubMetadata } from './github_metadata.js';
@@ -254,7 +260,7 @@ export class SettingsController {
 
     handleDataImportResult(result) {
         if (!result || result.ok !== true) {
-            const error = result?.error || t('dataImportFailed');
+            const error = localizeError(result?.error) || t('dataImportFailed');
             alert(formatT('dataImportError', { error }));
             return;
         }
@@ -416,7 +422,7 @@ export class SettingsController {
         if (!connection.matchesMcpRequest(result)) return false;
         if (result.ok === true) return true;
         connection.setMcpTestStatus(
-            formatT('mcpFailed', { error: result.error || fallbackError }),
+            formatT('mcpFailed', { error: localizeError(result.error) || fallbackError }),
             true
         );
         return false;

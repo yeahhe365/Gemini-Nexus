@@ -1,17 +1,9 @@
 import { translations } from './translations.js';
-
-function languagePreference(value) {
-    const language = typeof value === 'string' && value.trim().toLowerCase().split(/[-_]/, 1)[0];
-    return language === 'zh' || language === 'en' ? language : 'system';
-}
-
-function resolveLanguage(pref) {
-    if (pref !== 'system') return pref;
-    return languagePreference(navigator.language) === 'zh' ? 'zh' : 'en';
-}
+import { normalizeLanguagePreference, resolveUiLanguage } from '../../shared/i18n/language.js';
+import { localizeErrorMessage } from '../../shared/i18n/errors.js';
 
 let savedPreference = 'system';
-let currentLang = resolveLanguage(savedPreference);
+let currentLang = resolveUiLanguage(savedPreference, navigator.language);
 
 // Apply initial lang attribute for CSS/DOM consistency
 try {
@@ -21,13 +13,17 @@ try {
 }
 
 export function setLanguagePreference(pref) {
-    savedPreference = languagePreference(pref);
-    currentLang = resolveLanguage(savedPreference);
+    savedPreference = normalizeLanguagePreference(pref);
+    currentLang = resolveUiLanguage(savedPreference, navigator.language);
     document.documentElement.lang = currentLang;
 }
 
 export function getLanguagePreference() {
     return savedPreference;
+}
+
+export function localizeError(message, fallback = '') {
+    return localizeErrorMessage(message || fallback, currentLang);
 }
 
 export function t(key) {

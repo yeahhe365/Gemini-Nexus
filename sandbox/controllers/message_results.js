@@ -1,5 +1,5 @@
 import { WatermarkRemover } from '../../shared/media/watermark_remover.js';
-import { t } from '../core/i18n.js';
+import { localizeError, t } from '../core/i18n.js';
 
 export function handleImageFetchResult(request, { ui, imageManager, app }) {
     const { requestId, base64, type, name } = request;
@@ -93,6 +93,6 @@ export function handleSelectionTextResult(request, { ui, app, imageManager }) {
     }
 
     if (!active) return;
-    ui.updateStatus(request.error || t('noTextSelected'));
+    ui.updateStatus(localizeError(request.error) || t('noTextSelected'));
     setTimeout(() => ui.updateStatus(''), 2000);
 }

@@ -466,6 +466,24 @@
         return panel;
     }
 
+    function updatePanelStrings(panel, strings) {
+        if (!panel || !strings) return;
+        const title = panel.querySelector(`.${CLASS_NAMES.title}`);
+        if (title) title.textContent = strings.panelTitle;
+
+        const closeButton = panel.querySelector(`.${CLASS_NAMES.close}`);
+        if (closeButton) {
+            closeButton.title = strings.close;
+            closeButton.setAttribute('aria-label', strings.close);
+        }
+
+        const regenerateButton = panel.querySelector(`.${CLASS_NAMES.regenerateButton}`);
+        if (regenerateButton) regenerateButton.textContent = strings.regenerate;
+
+        const continueButton = panel.querySelector(`.${CLASS_NAMES.continueButton}`);
+        if (continueButton) continueButton.textContent = strings.continueChat;
+    }
+
     window.GeminiYouTubeSummaryView = {
         BUTTON_ID,
         CLASS_NAMES,
@@ -479,5 +497,6 @@
         createButton,
         setButtonLabel,
         createPanel,
+        updatePanelStrings,
     };
 })();

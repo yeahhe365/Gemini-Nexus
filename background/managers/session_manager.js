@@ -3,8 +3,8 @@ import { getConnectionSettings } from './session/settings_store.js';
 import { RequestDispatcher } from './session/request_dispatcher.js';
 import { providerErrorDetails, isUnavailableWebAuthError } from './session/error_classifier.js';
 import { keepAliveManager } from './keep_alive.js';
-
-const REQUEST_CANCELLED_TEXT = 'Request cancelled.';
+import { getUiLanguage } from '../../shared/i18n/ui_language.js';
+import { formatErrorText } from '../../shared/i18n/errors.js';
 
 function createGeminiAuthLink(accountIndex) {
     const href = `https://gemini.google.com/u/${accountIndex}/`;
@@ -110,11 +110,12 @@ export class GeminiSessionManager {
             }
             return result;
         } catch (error) {
+            const isZh = (await getUiLanguage()) === 'zh';
             if ((signal.aborted || error.name === 'AbortError') && error.webSent !== true) {
                 return {
                     action: 'GEMINI_REPLY',
                     sessionId: request.sessionId || null,
-                    text: REQUEST_CANCELLED_TEXT,
+                    text: isZh ? '已取消' : 'Request cancelled.',
                     status: 'cancelled',
                 };
             }
@@ -122,7 +123,6 @@ export class GeminiSessionManager {
             console.error('Gemini Error:', error);
 
             let errorMessage = error.message || 'Unknown error';
-            const isZh = chrome.i18n.getUILanguage().startsWith('zh');
 
             const details = providerErrorDetails(error, errorMessage);
             if (
@@ -156,7 +156,7 @@ export class GeminiSessionManager {
             return {
                 action: 'GEMINI_REPLY',
                 sessionId: request.sessionId || null,
-                text: 'Error: ' + errorMessage,
+                text: formatErrorText(errorMessage, isZh ? 'zh' : 'en'),
                 status: 'error',
                 ...details,
             };

@@ -1,5 +1,5 @@
 import { renderLayout } from '../ui/layout.js';
-import { applyTranslations } from '../core/i18n.js';
+import { applyTranslations, t } from '../core/i18n.js';
 import { sendToBackground } from '../../shared/messaging/index.js';
 import { loadLibs, MARKDOWN_READY_EVENT } from './loader.js';
 import { AppMessageBridge } from './messaging.js';
@@ -11,6 +11,7 @@ export function initAppMode() {
 
     // Apply translations before signaling readiness.
     applyTranslations();
+    document.title = t('appPageTitle');
 
     // Chrome extension sandbox 环境限制:postMessage 必须使用 '*'
     // sandbox page 的 origin 为 'null',对非 sandbox window 使用精确 origin 无效
@@ -20,6 +21,7 @@ export function initAppMode() {
 
     document.addEventListener('gemini-language-changed', () => {
         applyTranslations();
+        document.title = t('appPageTitle');
     });
 
     (async () => {
@@ -96,9 +98,7 @@ export function initAppMode() {
             console.error('[Gemini Nexus] Failed to boot sandbox app:', error);
             const status = document.getElementById('status');
             if (status) {
-                status.textContent =
-                    'UI failed to load. Reload the side panel. ' +
-                    (error?.message || String(error));
+                status.textContent = `${t('uiLoadFailed')} ${error?.message || String(error)}`;
                 status.style.color = 'var(--error, #c5221f)';
             }
         }

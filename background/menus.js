@@ -1,4 +1,5 @@
 import { injectContentScriptsIntoTab } from './content_injection.js';
+import { getUiLanguage } from '../shared/i18n/ui_language.js';
 
 const WEB_PAGE_PATTERNS = ['http://*/*', 'https://*/*'];
 
@@ -41,11 +42,16 @@ function showContextMenuFailureNotice(message) {
 
 async function notifyContextMenuFailure(tabId) {
     if (!Number.isInteger(tabId)) return;
+    const language = await getUiLanguage();
+    const message =
+        language === 'zh'
+            ? 'Gemini Nexus 未能在当前页面启动，请刷新页面后重试。'
+            : 'Gemini Nexus could not start on this page. Refresh the page and try again.';
     await chrome.scripting
         .executeScript({
             target: { tabId },
             func: showContextMenuFailureNotice,
-            args: ['Gemini Nexus 无法在当前页面启动，请刷新页面后重试。'],
+            args: [message],
         })
         .catch(() => {});
 }
@@ -72,8 +78,8 @@ async function dispatchContextMenuAction(info, tab) {
     }
 }
 
-function buildContextMenuItems() {
-    const isZh = chrome.i18n.getUILanguage().startsWith('zh');
+function buildContextMenuItems(language = 'en') {
+    const isZh = language === 'zh';
 
     const titles = {
         main: 'Gemini Nexus',
@@ -173,7 +179,7 @@ function createContextMenu(item) {
 }
 
 async function createContextMenus() {
-    const { parentMenu, childMenus } = buildContextMenuItems();
+    const { parentMenu, childMenus } = buildContextMenuItems(await getUiLanguage());
 
     await removeAllContextMenus();
     await createContextMenu(parentMenu);
@@ -196,6 +202,9 @@ function queueContextMenuSetup() {
 export function setupContextMenus() {
     const setup = queueContextMenuSetup();
     chrome.runtime.onInstalled?.addListener?.(queueContextMenuSetup);
+    chrome.storage?.onChanged?.addListener?.((changes, area) => {
+        if (area === 'local' && changes.geminiLanguage) queueContextMenuSetup();
+    });
 
     chrome.contextMenus.onClicked.addListener(dispatchContextMenuAction);
     return setup;

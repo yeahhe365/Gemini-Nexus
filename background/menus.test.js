@@ -107,6 +107,33 @@ describe('context menu actions', () => {
         });
     });
 
+    it('follows the extension language setting for menu titles and rebuilds on change', async () => {
+        let storageListener = null;
+        chrome.storage = {
+            local: { get: vi.fn(async () => ({ geminiLanguage: 'zh' })) },
+            onChanged: {
+                addListener: vi.fn((listener) => {
+                    storageListener = listener;
+                }),
+            },
+        };
+
+        await setupContextMenus();
+        const firstTitles = chrome.contextMenus.create.mock.calls.map(([item]) => item.title);
+        expect(firstTitles).toContain('快速提问');
+        expect(firstTitles).toContain('与当前网页对话');
+
+        chrome.contextMenus.create.mockClear();
+        chrome.storage.local.get.mockResolvedValue({ geminiLanguage: 'en' });
+        storageListener({ geminiLanguage: { oldValue: 'zh', newValue: 'en' } }, 'local');
+
+        await vi.waitFor(() =>
+            expect(chrome.contextMenus.create.mock.calls.map(([item]) => item.title)).toContain(
+                'Quick Ask'
+            )
+        );
+    });
+
     it('serializes startup and install context menu rebuilds', async () => {
         const pending = [];
         let parentExists = false;
@@ -157,7 +184,10 @@ describe('context menu actions', () => {
 
         await flushNextMenuBuild();
         await startupSetup;
-        await Promise.resolve();
+        // The queued install rebuild reads the UI language before clearing menus.
+        for (let index = 0; index < 5 && pending.length === 0; index += 1) {
+            await Promise.resolve();
+        }
 
         expect(pending.map((task) => task.type)).toEqual(['removeAll']);
 

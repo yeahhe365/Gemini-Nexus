@@ -1,5 +1,6 @@
 import { DOM_IDS } from '../constants.js';
 import { getSettingsElement } from '../dom.js';
+import { formatT } from '../../../core/i18n.js';
 
 export class AboutSection {
     constructor() {
@@ -78,10 +79,10 @@ export class AboutSection {
             link.href = 'https://github.com/yeahhe365/Gemini-Nexus/releases';
             link.target = '_blank';
             link.className = 'app-update-link';
-            link.textContent = `Update available: ${latest}`;
+            link.textContent = formatT('updateAvailable', { version: latest });
             updateStatusEl.appendChild(link);
         } else {
-            updateStatusEl.textContent = `(Latest: ${latest})`;
+            updateStatusEl.textContent = formatT('latestVersion', { version: latest });
             updateStatusEl.classList.add('is-muted');
         }
     }

@@ -31,7 +31,7 @@ import { modelIcon } from '../../model_icon.js';
 import { ModelListEditor } from './provider_model_list.js';
 import { queryConnectionElements } from './connection_elements.js';
 import { renderMcpToolsUI } from './mcp_tools_view.js';
-import { t } from '../../../core/i18n.js';
+import { localizeError, t } from '../../../core/i18n.js';
 import { createPrefixedId } from '../../../../shared/utils/index.js';
 import { getSettingsElement } from '../dom.js';
 
@@ -229,7 +229,10 @@ export class ConnectionSection {
                 }
             } catch (error) {
                 mcpHeaders.setAttribute('aria-invalid', 'true');
-                this.setMcpTestStatus(error.message || t('mcpConnectionFailed'), true);
+                this.setMcpTestStatus(
+                    localizeError(error.message) || t('mcpConnectionFailed'),
+                    true
+                );
                 return false;
             }
         }

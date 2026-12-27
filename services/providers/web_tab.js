@@ -12,9 +12,10 @@ import {
 import { readVisibleGeminiReply } from './shared/web_visible_reply.js';
 import { attachVisibleGeminiImages } from './shared/web_visible_media.js';
 import { createWebTabScope } from './shared/web_tab_scope.js';
+import { getUiLanguage } from '../../shared/i18n/ui_language.js';
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-function problem(reason, label, chatUrl) {
+function problem(reason, label, chatUrl, uiLanguage = 'en') {
     const messages = {
         locked: [
             `当前账号无法使用 ${label}，请在 Gemini 官网确认套餐和额度，或选择 Auto。`,
@@ -85,11 +86,7 @@ function problem(reason, label, chatUrl) {
             'The Gemini request window changed or closed. Check Gemini before sending again.',
         ],
     };
-    return new Error(
-        (messages[reason] || messages.changed)[
-            chrome.i18n?.getUILanguage?.().startsWith('zh') ? 0 : 1
-        ]
-    );
+    return new Error((messages[reason] || messages.changed)[uiLanguage === 'zh' ? 0 : 1]);
 }
 
 const ORIGIN = 'https://gemini.google.com';
@@ -223,14 +220,15 @@ export async function sendWebTabMessage(
         onProgress,
     }
 ) {
+    const uiLanguage = await getUiLanguage();
     const value = normalizeWebModel(model);
     const entry = createWebModelOptions().find((item) => item.value === value);
-    if (!entry) throw problem('model', value);
-    if (!/^\d+$/.test(String(accountIndex))) throw problem('page');
+    if (!entry) throw problem('model', value, '', uiLanguage);
+    if (!/^\d+$/.test(String(accountIndex))) throw problem('page', '', '', uiLanguage);
     const index = String(accountIndex);
-    const language = chrome.i18n?.getUILanguage?.().startsWith('zh') ? 'zh-CN' : 'en';
+    const language = uiLanguage === 'zh' ? 'zh-CN' : 'en';
     const url = `${ORIGIN}/u/${index}/app?hl=${language}`;
-    const fail = (reason) => problem(reason, entry.label, url);
+    const fail = (reason) => problem(reason, entry.label, url, uiLanguage);
     const textOnly = !files.length && Boolean(prompt?.trim());
     const translation = selectionTranslation && textOnly;
     let page;

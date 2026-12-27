@@ -1,7 +1,7 @@
 import { MessageHandler } from './message_handler.js';
 import { SessionFlowController } from './session_flow.js';
 import { PromptController } from './prompt.js';
-import { t, formatT } from '../core/i18n.js';
+import { t, formatT, localizeError } from '../core/i18n.js';
 import { createPrefixedId } from '../../shared/utils/index.js';
 import { saveSessionsToStorage, sendToBackground } from '../../shared/messaging/index.js';
 import {
@@ -468,7 +468,7 @@ export class AppController {
 
         // Only a failure of the in-flight prompt can end generation.
         if (requestAction === 'CANCEL_PROMPT' && this.isGenerating) return;
-        const status = error || 'Background request failed.';
+        const status = localizeError(error) || t('backgroundRequestFailed');
         if (requestAction !== 'SEND_PROMPT') {
             this.showTemporaryStatus(status);
             return;
@@ -482,7 +482,7 @@ export class AppController {
         this.browserControlEnablePending = false;
         if (payload.status !== 'error') return;
         this.setBrowserControlActiveState(!payload.enabled);
-        this.showTemporaryStatus(payload.error || 'Browser control could not be updated.');
+        this.showTemporaryStatus(localizeError(payload.error) || t('browserControlUpdateFailed'));
     }
 
     handleTabLock(payload) {
@@ -550,7 +550,7 @@ export class AppController {
                 return;
             case 'OPEN_TABS_RESULT':
                 if (payload.error) {
-                    this.showTemporaryStatus(payload.error);
+                    this.showTemporaryStatus(localizeError(payload.error));
                     return;
                 }
                 if (!this.browserControlActive) return;

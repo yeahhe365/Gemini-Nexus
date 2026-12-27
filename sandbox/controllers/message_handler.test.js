@@ -22,6 +22,7 @@ vi.mock('../render/context_compression.js', () => ({
 
 vi.mock('../core/i18n.js', () => ({
     t: (key) => key,
+    localizeError: (message) => message || '',
 }));
 
 function createMessageHandlerHarness() {

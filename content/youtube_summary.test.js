@@ -77,6 +77,7 @@ function installScript(
     storageData = {}
 ) {
     let runtimeListener = null;
+    let storageListener = null;
     dom.window.chrome = {
         runtime: {
             getURL: vi.fn((resourcePath) => `${TEST_EXTENSION_BASE_URL}${resourcePath}`),
@@ -94,6 +95,11 @@ function installScript(
             local: {
                 get: vi.fn(() => Promise.resolve(storageData)),
             },
+            onChanged: {
+                addListener: vi.fn((listener) => {
+                    storageListener = listener;
+                }),
+            },
         },
     };
     sources.forEach((source) => dom.window.eval(source));
@@ -101,6 +107,9 @@ function installScript(
         sendMessage,
         dispatchRuntimeMessage(request) {
             return runtimeListener?.(request, {}, vi.fn());
+        },
+        emitStorageChange(changes, area = 'local') {
+            storageListener?.(changes, area);
         },
     };
 }
@@ -848,5 +857,45 @@ describe('YouTube summary content script', () => {
         await expect(
             dom.window.GeminiYouTubeSummaryModel.getStoredSummaryConfig()
         ).resolves.toEqual({ provider: 'deepseek', model: 'deepseek-flash' });
+    });
+
+    it('uses the configured extension language for YouTube summaries', async () => {
+        const dom = createPage(TEST_WATCH_URL, createWatchMetadataHtml());
+
+        installScript(dom, vi.fn(), { geminiLanguage: 'zh-CN' });
+
+        await vi.waitFor(() =>
+            expect(
+                getSummaryButtonPart(dom, getSummaryView(dom).CLASS_NAMES.label).textContent
+            ).toBe('总结视频')
+        );
+        expect(dom.window.GeminiYouTubeSummaryI18n.getLocale()).toBe('zh');
+        expect(dom.window.GeminiYouTubeSummary.createSummaryPrompt(TEST_WATCH_URL)).toContain(
+            '请总结这个 YouTube 视频'
+        );
+    });
+
+    it('updates the button and open panel when the extension language changes', async () => {
+        const dom = createPage(TEST_WATCH_URL, createWatchMetadataHtml());
+        const { emitStorageChange } = installScript(dom, vi.fn(), { geminiLanguage: 'en' });
+        const view = getSummaryView(dom);
+
+        dom.window.GeminiYouTubeSummary.controller.showPanel('Summary body', {
+            sessionId: SUMMARY_SESSION_ID,
+        });
+        expect(getSummaryPanel(dom).textContent).toContain('Video Summary');
+
+        emitStorageChange({ geminiLanguage: { oldValue: 'en', newValue: 'zh' } });
+
+        expect(getSummaryPanel(dom).textContent).toContain('视频总结');
+        expect(getRegenerateButton(dom).textContent).toBe('重新生成');
+        expect(getContinueButton(dom).textContent).toBe('继续聊');
+        expect(getContinueButton(dom).title).toBe('继续聊');
+        expect(getSummaryButtonPart(dom, view.CLASS_NAMES.label).textContent).toBe('总结视频');
+
+        emitStorageChange({ geminiLanguage: { oldValue: 'zh', newValue: 'en' } });
+
+        expect(getSummaryPanel(dom).textContent).toContain('Video Summary');
+        expect(getSummaryButtonPart(dom, view.CLASS_NAMES.label).textContent).toBe('Summarize');
     });
 });

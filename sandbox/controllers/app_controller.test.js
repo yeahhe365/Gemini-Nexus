@@ -25,6 +25,7 @@ vi.mock('../../shared/messaging/index.js', () => ({
 vi.mock('../core/i18n.js', () => ({
     t: (key) => key,
     formatT: (key, { usedPercent }) => key + usedPercent,
+    localizeError: (message) => message || '',
 }));
 
 function createUi() {

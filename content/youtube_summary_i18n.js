@@ -33,12 +33,37 @@
         }),
     });
 
-    function isZh() {
-        return (navigator.language || '').toLowerCase().startsWith('zh');
+    const LANGUAGE_CHANGE_EVENT = 'gemini-nexus-youtube-language-changed';
+
+    function normalizeLanguage(value) {
+        if (typeof value !== 'string') return 'system';
+        const language = value.trim().toLowerCase().split(/[-_]/, 1)[0];
+        return language === 'zh' || language === 'en' ? language : 'system';
+    }
+
+    function resolveLocale(preference) {
+        const normalized = normalizeLanguage(preference);
+        if (normalized !== 'system') return normalized;
+        return normalizeLanguage(navigator.language) === 'zh' ? 'zh' : 'en';
+    }
+
+    let locale = resolveLocale('system');
+    let preferenceResolved = false;
+
+    function applyPreference(nextPreference) {
+        preferenceResolved = true;
+        const nextLocale = resolveLocale(normalizeLanguage(nextPreference));
+        if (nextLocale === locale) return;
+        locale = nextLocale;
+        try {
+            window.dispatchEvent(new window.Event(LANGUAGE_CHANGE_EVENT));
+        } catch {
+            // 静默降级:事件不可用时下次渲染仍会读取最新语言
+        }
     }
 
     function getLocale() {
-        return isZh() ? 'zh' : 'en';
+        return locale;
     }
 
     function createSummaryPrompt(videoUrl) {
@@ -49,8 +74,35 @@
         return { ...STRINGS[getLocale()] };
     }
 
+    const storage = globalThis.chrome && chrome.storage && chrome.storage.local;
+    if (storage && typeof storage.get === 'function') {
+        try {
+            const maybePromise = storage.get(['geminiLanguage'], (result) => {
+                if (!preferenceResolved) applyPreference(result && result.geminiLanguage);
+            });
+            if (maybePromise && typeof maybePromise.then === 'function') {
+                maybePromise
+                    .then((result) => {
+                        if (!preferenceResolved) applyPreference(result && result.geminiLanguage);
+                    })
+                    .catch(() => {});
+            }
+        } catch {
+            // 静默降级:无法读取设置时沿用浏览器语言
+        }
+    }
+
+    if (globalThis.chrome && chrome.storage && chrome.storage.onChanged) {
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area !== 'local' || !changes.geminiLanguage) return;
+            applyPreference(changes.geminiLanguage.newValue);
+        });
+    }
+
     window.GeminiYouTubeSummaryI18n = {
+        LANGUAGE_CHANGE_EVENT,
         createSummaryPrompt,
+        getLocale,
         getStrings,
     };
 })();

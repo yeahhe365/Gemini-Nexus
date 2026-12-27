@@ -19,6 +19,7 @@ vi.mock('../../shared/media/watermark_remover.js', () => ({
 
 vi.mock('../core/i18n.js', () => ({
     t: (key) => key,
+    localizeError: (message) => message || '',
 }));
 
 function createUiHarness() {

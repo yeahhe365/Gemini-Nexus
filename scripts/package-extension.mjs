@@ -309,6 +309,7 @@ async function main() {
         ...unbundled,
         ...CONTENT_SCRIPT_ORDER,
         ...YOUTUBE_SCRIPT_ORDER,
+        '_locales',
     ];
     await Promise.all(inputs.map(ensureExists));
 
@@ -324,6 +325,7 @@ async function main() {
         ...staticAssets.map(({ source, target }) => copyIntoPackage(source, target)),
         ...workerModules.map((file) => copyIntoPackage(file)),
         ...unbundled.map((file) => copyIntoPackage(file)),
+        copyIntoPackage('_locales'),
         writeContentBundle(CONTENT_SCRIPT_ORDER, 'content/index.js'),
         writeContentBundle(YOUTUBE_SCRIPT_ORDER, 'content/youtube_summary_bundle.js'),
     ]);

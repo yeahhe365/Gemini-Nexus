@@ -58,7 +58,10 @@
             const closeButton = document.createElement('button');
             closeButton.type = 'button';
             closeButton.className = 'gemini-image-preview-close';
-            closeButton.setAttribute('aria-label', 'Close image preview');
+            closeButton.setAttribute(
+                'aria-label',
+                window.GeminiToolbarStrings?.closeImagePreview || 'Close image preview'
+            );
             closeButton.innerHTML = ICONS.CLOSE || 'x';
 
             preview.appendChild(image);

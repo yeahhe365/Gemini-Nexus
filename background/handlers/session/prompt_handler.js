@@ -20,10 +20,11 @@ import {
     updateBrowserControlFunctionResponses,
 } from './prompt/tool_loop.js';
 import { providerErrorDetails } from '../../managers/session/error_classifier.js';
+import { getUiLanguage } from '../../../shared/i18n/ui_language.js';
+import { formatErrorText } from '../../../shared/i18n/errors.js';
 
 const MAX_PROMPT_STEPS = 30;
 const OWNERSHIP_ERROR = 'Browser control is already active in another panel.';
-const REQUEST_CANCELLED_TEXT = 'Request cancelled.';
 
 function cancellableDelay(ms, isCancelled) {
     return new Promise((resolve) => {
@@ -136,12 +137,13 @@ export class PromptHandler {
         return this.cancelActiveRun();
     }
 
-    createCancellationReply(request) {
+    async createCancellationReply(request) {
+        const isZh = (await getUiLanguage()) === 'zh';
         return {
             action: 'GEMINI_REPLY',
             requestId: request.requestId,
             sessionId: request?.sessionId || null,
-            text: REQUEST_CANCELLED_TEXT,
+            text: isZh ? '已取消' : 'Request cancelled.',
             status: 'cancelled',
         };
     }
@@ -158,7 +160,9 @@ export class PromptHandler {
             } catch {}
         }
         if (notify) {
-            sendRuntimeMessage(this.createCancellationReply(run.request));
+            void this.createCancellationReply(run.request).then((reply) =>
+                sendRuntimeMessage(reply)
+            );
         }
         return true;
     }
@@ -183,14 +187,16 @@ export class PromptHandler {
             request.enableBrowserControl &&
             this.controlManager?.isOwnedByAnotherPanel?.(ownerTabId) === true
         ) {
-            void sendRuntimeMessage({
-                action: 'GEMINI_REPLY',
-                requestId,
-                sessionId: request.sessionId || null,
-                status: 'error',
-                text: 'Error: ' + OWNERSHIP_ERROR,
-                retryable: false,
-            });
+            void getUiLanguage().then((uiLanguage) =>
+                sendRuntimeMessage({
+                    action: 'GEMINI_REPLY',
+                    requestId,
+                    sessionId: request.sessionId || null,
+                    status: 'error',
+                    text: formatErrorText(OWNERSHIP_ERROR, uiLanguage),
+                    retryable: false,
+                })
+            );
             sendResponse({ status: 'completed' });
             return false;
         }
@@ -234,11 +240,12 @@ export class PromptHandler {
         if (isCancelled()) return false;
         if (!saved) {
             // A newer edit may own the stored history. Report this error to the UI only.
+            const isZh = (await getUiLanguage()) === 'zh';
             void sendRuntimeMessage({
                 action: 'GEMINI_REPLY',
                 requestId: request.requestId,
                 sessionId: request.sessionId || null,
-                text: chrome.i18n?.getUILanguage?.()?.startsWith('zh')
+                text: isZh
                     ? '编辑未保存，消息未发送。请重新打开对话，查看最新记录后再编辑。'
                     : 'Your edit could not be saved. No message was sent. Reopen the conversation to review the latest messages before editing again.',
                 status: 'error',
@@ -360,11 +367,12 @@ export class PromptHandler {
         } catch (error) {
             console.error('Prompt loop error:', error);
             if (isCancelled()) return;
+            const uiLanguage = await getUiLanguage();
             const errorResult = {
                 action: 'GEMINI_REPLY',
                 requestId,
                 sessionId: request.sessionId || null,
-                text: 'Error: ' + error.message,
+                text: formatErrorText(error.message, uiLanguage),
                 status: 'error',
                 ...providerErrorDetails(error),
             };
@@ -381,7 +389,9 @@ export class PromptHandler {
         if (this.activeRun === run) {
             // Explicit cancellation and supersession already notify the UI.
             if (!run.cancelled && this.isRunCancelled(run)) {
-                void sendRuntimeMessage(this.createCancellationReply(run.request));
+                void this.createCancellationReply(run.request).then((reply) =>
+                    sendRuntimeMessage(reply)
+                );
             }
             this.activeRun = null;
         }

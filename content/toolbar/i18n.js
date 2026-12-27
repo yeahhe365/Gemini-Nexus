@@ -17,8 +17,10 @@
     const TARGETS_BY_VALUE = new Map(TRANSLATION_TARGETS.map((target) => [target.value, target]));
 
     function resolveLanguagePreference(pref) {
-        if (pref === 'zh' || pref === 'en') return pref;
-        return navigator.language.startsWith('zh') ? 'zh' : 'en';
+        const language =
+            typeof pref === 'string' ? pref.trim().toLowerCase().split(/[-_]/, 1)[0] : '';
+        if (language === 'zh' || language === 'en') return language;
+        return (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
     }
 
     function normalizeTranslationTargets(targets) {
@@ -246,6 +248,7 @@
         zh: {
             customSelectionMore: '更多自定义工具',
             close: '关闭',
+            closeImagePreview: '关闭图片预览',
             askPlaceholder: '询问 Gemini...',
             toolbarProviderLabel: '弹窗模型来源',
             webModelUnavailable: '当前账号不可用',
@@ -267,6 +270,7 @@
         en: {
             customSelectionMore: 'More custom tools',
             close: 'Close',
+            closeImagePreview: 'Close image preview',
             askPlaceholder: 'Ask Gemini...',
             toolbarProviderLabel: 'Popup provider',
             webModelUnavailable: 'Unavailable for this account',

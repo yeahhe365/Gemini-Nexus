@@ -563,7 +563,7 @@ describe('browser prompt lifecycle', () => {
         await done;
         expect(manager.setOwnerSidePanelTabId).not.toHaveBeenCalled();
         expect(manager.execute).not.toHaveBeenCalled();
-        expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
+        await vi.waitFor(() => expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1));
         expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
             expect.objectContaining({ status: 'cancelled' })
         );

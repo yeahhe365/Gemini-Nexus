@@ -35,6 +35,26 @@ const classicContentSupportFiles = [
 ];
 
 describe('manifest content scripts', () => {
+    it('resolves every manifest placeholder from the bundled locale files', async () => {
+        const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
+        const placeholders = [
+            ...new Set(
+                [...JSON.stringify(manifest).matchAll(/__MSG_([A-Za-z0-9_]+)__/g)].map(
+                    (match) => match[1]
+                )
+            ),
+        ];
+
+        expect(manifest.default_locale).toBe('en');
+        expect(placeholders.length).toBeGreaterThan(0);
+        for (const locale of ['en', 'zh_CN']) {
+            const messages = JSON.parse(await readFile(`_locales/${locale}/messages.json`, 'utf8'));
+            for (const name of placeholders) {
+                expect(messages[name]?.message, `${locale}.${name}`).toBeTruthy();
+            }
+        }
+    });
+
     it('declares the native tab group permission used by browser control', async () => {
         const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
 

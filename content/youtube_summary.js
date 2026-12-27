@@ -15,7 +15,8 @@
         openSidePanel: 'OPEN_SIDE_PANEL',
     });
     const youtube = globalThis.GeminiNexusYouTube;
-    const { createSummaryPrompt, getStrings } = window.GeminiYouTubeSummaryI18n;
+    const { LANGUAGE_CHANGE_EVENT, createSummaryPrompt, getStrings } =
+        window.GeminiYouTubeSummaryI18n;
     const { getStoredSummaryConfig } = window.GeminiYouTubeSummaryModel;
     const { SEEK_SECONDS_DATA_KEY, renderSummaryText, seekCurrentVideo, parseTimestampToSeconds } =
         window.GeminiYouTubeSummaryRender;
@@ -77,6 +78,7 @@
             this.handleRuntimeMessage = this.handleRuntimeMessage.bind(this);
             this.handleClick = this.handleClick.bind(this);
             this.handlePanelClick = this.handlePanelClick.bind(this);
+            this.handleLanguageChange = this.handleLanguageChange.bind(this);
             this.scheduleSync = this.scheduleSync.bind(this);
         }
 
@@ -87,6 +89,7 @@
             PAGE_EVENTS.forEach((eventName) => {
                 window.addEventListener(eventName, this.scheduleSync);
             });
+            window.addEventListener(LANGUAGE_CHANGE_EVENT, this.handleLanguageChange);
         }
 
         stop() {
@@ -98,6 +101,7 @@
             PAGE_EVENTS.forEach((eventName) => {
                 window.removeEventListener(eventName, this.scheduleSync);
             });
+            window.removeEventListener(LANGUAGE_CHANGE_EVENT, this.handleLanguageChange);
             this.getButton()?.remove();
             this.getPanel()?.remove();
             this.syncScheduled = false;
@@ -235,6 +239,31 @@
             continueButton.title = canContinue
                 ? strings.continueChat
                 : strings.continueChatUnavailable;
+        }
+
+        handleLanguageChange() {
+            const videoUrl = this.getCurrentVideoUrl();
+            const button = this.getButton();
+            if (button && videoUrl) this.updateButton(button, videoUrl);
+
+            const panel = this.getPanel();
+            if (!panel) return;
+
+            const strings = getStrings();
+            view.updatePanelStrings(panel, strings);
+            const continueButton = this.getPanelElement(panel, CLASS_NAMES.continueButton);
+            this.updatePanelActions(panel, {
+                isStreaming: panel.classList.contains(CLASS_NAMES.streaming),
+                isError: panel.classList.contains(CLASS_NAMES.error),
+                sessionId: continueButton?.dataset?.[DATA_KEYS.sessionId] || null,
+            });
+            if (
+                panel.classList.contains(CLASS_NAMES.streaming) &&
+                !this.activeRequest?.text?.trim()
+            ) {
+                const body = this.getPanelElement(panel, CLASS_NAMES.body);
+                if (body) body.replaceChildren(renderSummaryText(strings.panelEmpty, videoUrl));
+            }
         }
 
         showPanel(text, { isStreaming = false, isError = false, sessionId = null } = {}) {
