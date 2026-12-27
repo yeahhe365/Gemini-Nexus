@@ -437,6 +437,7 @@ describe('ShortcutManager', () => {
     it('does not attach shortcut listeners when the page guard disables the content script', async () => {
         vi.resetModules();
         window.GeminiNexusPageGuard = { isDisabled: true, reason: 'mhtml' };
+        window.GeminiShortcuts?.destroy?.();
         delete window.GeminiShortcuts;
         const addEventListenerSpy = vi.spyOn(document, 'addEventListener');
         chrome.storage.local.get.mockClear();

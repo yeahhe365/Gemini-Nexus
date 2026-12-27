@@ -38,6 +38,7 @@ describe('SelectionOverlay capture lifecycle', () => {
     afterEach(() => {
         vi.runOnlyPendingTimers();
         vi.useRealTimers();
+        document.getElementById('gemini-nexus-overlay')?.remove();
     });
 
     it('notifies cancellation when Escape closes an active selection overlay', async () => {

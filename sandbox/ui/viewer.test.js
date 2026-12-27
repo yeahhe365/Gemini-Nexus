@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ViewerController } from './viewer.js';
 
@@ -20,14 +20,25 @@ function renderViewer() {
 }
 
 describe('ViewerController', () => {
+    const controllers = [];
+    const createController = () => {
+        const controller = new ViewerController();
+        controllers.push(controller);
+        return controller;
+    };
+
     beforeEach(() => {
         vi.useRealTimers();
         renderViewer();
     });
 
+    afterEach(() => {
+        while (controllers.length) controllers.pop().destroy();
+    });
+
     it('keeps a newly opened image and its zoom when the old fade-out ends', () => {
         vi.useFakeTimers();
-        const controller = new ViewerController();
+        const controller = createController();
         controller.open('data:image/png;base64,AAAA');
         controller.container.dispatchEvent(new MouseEvent('mousedown', { button: 0 }));
         controller.close();
@@ -46,7 +57,7 @@ describe('ViewerController', () => {
     });
 
     it('leaves IME Escape alone and consumes the Escape used to close the viewer', () => {
-        const controller = new ViewerController();
+        const controller = createController();
         controller.open('data:image/png;base64,BBBB');
         const escape = (isComposing) =>
             document.dispatchEvent(
@@ -59,7 +70,7 @@ describe('ViewerController', () => {
     });
 
     it('zooms and pans the active image viewer', () => {
-        const controller = new ViewerController();
+        const controller = createController();
 
         document.dispatchEvent(
             new CustomEvent('gemini-view-image', {
@@ -104,7 +115,7 @@ describe('ViewerController', () => {
 
     it('posts a download request to the parent window', () => {
         const postMessage = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
-        const controller = new ViewerController();
+        const controller = createController();
 
         controller.open('data:image/png;base64,BBBB');
         document.getElementById('viewer-download').click();
@@ -122,7 +133,7 @@ describe('ViewerController', () => {
     });
 
     it('closes from the nested close icon without starting image panning', () => {
-        const controller = new ViewerController();
+        const controller = createController();
         controller.open('data:image/png;base64,CCCC');
 
         const viewer = document.getElementById('image-viewer');

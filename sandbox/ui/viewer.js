@@ -3,6 +3,7 @@ import { isImeEvent } from '../core/input_helpers.js';
 export class ViewerController {
     constructor() {
         this.state = this.createInitialState();
+        this.handlers = null;
 
         this.queryElements();
         this.initListeners();
@@ -37,48 +38,79 @@ export class ViewerController {
     initListeners() {
         if (!this.viewer) return;
 
-        this.container.addEventListener('mousedown', (event) => this.startPan(event));
-        document.addEventListener('mousemove', (event) => this.pan(event));
-        document.addEventListener('mouseup', () => this.endPan());
-        this.container.addEventListener('wheel', (event) => this.handleWheel(event), {
-            passive: false,
-        });
-        this.container.addEventListener('dblclick', (event) => {
-            if (event.target === this.fullImage || event.target === this.container) {
-                this.resetTransform();
-            }
-        });
-
-        this.zoomInButton.addEventListener('click', () => this.zoomIn());
-        this.zoomOutButton.addEventListener('click', () => this.zoomOut());
-        this.resetButton.addEventListener('click', () => this.resetTransform());
-        this.closeButton.addEventListener('mousedown', (event) => event.stopPropagation());
-        this.closeButton.addEventListener('click', (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            this.close();
-        });
-        this.downloadButton.addEventListener('click', () => this.downloadImage());
-
-        this.viewer.addEventListener('click', (event) => {
-            if (event.target === this.viewer) this.close();
-        });
-
-        document.addEventListener('gemini-view-image', (event) => {
-            this.open(event.detail);
-        });
-
-        document.addEventListener('keydown', (event) => {
-            if (
-                event.key === 'Escape' &&
-                this.viewer.classList.contains('visible') &&
-                !isImeEvent(event) &&
-                !event.defaultPrevented
-            ) {
+        const handlers = (this.handlers = {
+            mousedown: (event) => this.startPan(event),
+            mousemove: (event) => this.pan(event),
+            mouseup: () => this.endPan(),
+            wheel: (event) => this.handleWheel(event),
+            dblclick: (event) => {
+                if (event.target === this.fullImage || event.target === this.container) {
+                    this.resetTransform();
+                }
+            },
+            zoomIn: () => this.zoomIn(),
+            zoomOut: () => this.zoomOut(),
+            reset: () => this.resetTransform(),
+            closeMousedown: (event) => event.stopPropagation(),
+            closeClick: (event) => {
                 event.preventDefault();
+                event.stopPropagation();
                 this.close();
-            }
+            },
+            download: () => this.downloadImage(),
+            viewerClick: (event) => {
+                if (event.target === this.viewer) this.close();
+            },
+            viewImage: (event) => this.open(event.detail),
+            keydown: (event) => {
+                if (
+                    event.key === 'Escape' &&
+                    this.viewer.classList.contains('visible') &&
+                    !isImeEvent(event) &&
+                    !event.defaultPrevented
+                ) {
+                    event.preventDefault();
+                    this.close();
+                }
+            },
         });
+
+        this.container.addEventListener('mousedown', handlers.mousedown);
+        document.addEventListener('mousemove', handlers.mousemove);
+        document.addEventListener('mouseup', handlers.mouseup);
+        this.container.addEventListener('wheel', handlers.wheel, { passive: false });
+        this.container.addEventListener('dblclick', handlers.dblclick);
+        this.zoomInButton.addEventListener('click', handlers.zoomIn);
+        this.zoomOutButton.addEventListener('click', handlers.zoomOut);
+        this.resetButton.addEventListener('click', handlers.reset);
+        this.closeButton.addEventListener('mousedown', handlers.closeMousedown);
+        this.closeButton.addEventListener('click', handlers.closeClick);
+        this.downloadButton.addEventListener('click', handlers.download);
+        this.viewer.addEventListener('click', handlers.viewerClick);
+        document.addEventListener('gemini-view-image', handlers.viewImage);
+        document.addEventListener('keydown', handlers.keydown);
+    }
+
+    destroy() {
+        const handlers = this.handlers;
+        this.handlers = null;
+        clearTimeout(this.closeTimer);
+        if (!handlers) return;
+
+        this.container?.removeEventListener('mousedown', handlers.mousedown);
+        document.removeEventListener('mousemove', handlers.mousemove);
+        document.removeEventListener('mouseup', handlers.mouseup);
+        this.container?.removeEventListener('wheel', handlers.wheel);
+        this.container?.removeEventListener('dblclick', handlers.dblclick);
+        this.zoomInButton?.removeEventListener('click', handlers.zoomIn);
+        this.zoomOutButton?.removeEventListener('click', handlers.zoomOut);
+        this.resetButton?.removeEventListener('click', handlers.reset);
+        this.closeButton?.removeEventListener('mousedown', handlers.closeMousedown);
+        this.closeButton?.removeEventListener('click', handlers.closeClick);
+        this.downloadButton?.removeEventListener('click', handlers.download);
+        this.viewer?.removeEventListener('click', handlers.viewerClick);
+        document.removeEventListener('gemini-view-image', handlers.viewImage);
+        document.removeEventListener('keydown', handlers.keydown);
     }
 
     open(src) {

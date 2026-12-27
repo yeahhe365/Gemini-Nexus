@@ -1,7 +1,7 @@
 {
     "name": "gemini-nexus",
     "private": true,
-    "version": "5.8.24",
+    "version": "5.8.25",
     "type": "module",
     "scripts": {
         "dev": "vite",

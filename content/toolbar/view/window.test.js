@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 function createElements() {
     const resultText = document.createElement('div');
@@ -47,6 +47,10 @@ describe('WindowView', () => {
         vi.restoreAllMocks();
         delete globalThis.chrome;
         window.GeminiViewLayout.positionElement.mockClear();
+    });
+
+    afterEach(() => {
+        document.body.replaceChildren();
     });
 
     it('shows the running extension version on errors even if the folder name differs', () => {
