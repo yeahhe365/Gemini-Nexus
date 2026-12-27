@@ -693,6 +693,9 @@ export class BrowserControlManager {
         Object.assign(this, state);
         if (this.lockedTabId) {
             this.connection.targetTabId = this.lockedTabId;
+            // The previous worker may have left its cursor visible; the
+            // programmatic detach below does not fire chrome.debugger.onDetach.
+            cursorController.hideCursor(this.lockedTabId).catch(() => {});
             // A worker restart can outlive Chrome's previous attachment.
             this._detachDebuggerBestEffort(this.lockedTabId);
         }

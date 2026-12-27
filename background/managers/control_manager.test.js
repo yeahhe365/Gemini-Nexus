@@ -865,6 +865,21 @@ describe('BrowserControlManager target and task lifetime', () => {
         expect(restored.ownerSidePanelTabId).toBe(42);
     });
 
+    it('hides a stale cursor when restoring control state after a worker restart', () => {
+        chrome.storage = {
+            session: {
+                get: (_, read) => read({ geminiControlState: { lockedTabId: 42 } }),
+                set: vi.fn(async () => {}),
+            },
+        };
+        cursorController.hideCursor.mockClear();
+
+        const restored = new BrowserControlManager();
+
+        expect(restored.getTargetTabId()).toBe(42);
+        expect(cursorController.hideCursor).toHaveBeenCalledWith(42);
+    });
+
     it('ignores delayed startup storage after a newer stop and persists an empty lock', async () => {
         let restore;
         chrome.storage = {
