@@ -81,8 +81,8 @@ function problem(reason, label, chatUrl) {
             'Send was clicked, but the current chat could not be matched to this translation. Check Gemini before sending again.',
         ],
         changed: [
-            'Gemini 标签页已关闭或更改。请先检查官网对话，避免重复发送。',
-            'The Gemini tab changed or closed. Check Gemini before sending again.',
+            'Gemini 请求窗口已关闭或更改。请先检查官网对话，避免重复发送。',
+            'The Gemini request window changed or closed. Check Gemini before sending again.',
         ],
     };
     return new Error(
@@ -239,9 +239,9 @@ export async function sendWebTabMessage(
     const chatUrl = (route = path) => `${ORIGIN}${route}?hl=${language}`;
     const changed = () =>
         fail(sendState === 'sent' && translation ? 'translationChanged' : 'changed');
-    // The user may open the background tab to watch the request. Every write is
-    // still verified against the draft and model before it happens, and a viewed
-    // tab is left open instead of being closed afterwards.
+    // The user may restore the minimized window to watch the request. Every write
+    // is still verified against the draft and model before it happens, and a
+    // restored window is left open instead of being closed afterwards.
     const check = () => {
         signal?.throwIfAborted();
     };

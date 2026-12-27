@@ -2,17 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sendWebTabMessage } from './web_tab.js';
 
 const tabId = 27;
+const windowId = 70;
 const documentId = 'initial-document';
-let tab, tabs, activate, page, executeScript;
+let tab, win, tabs, windowsApi, activate, focus, view, page, executeScript;
 
 beforeEach(() => {
     vi.useFakeTimers();
-    tab = { id: tabId, status: 'complete', active: false };
+    tab = { id: tabId, windowId, status: 'complete', active: true };
+    win = { id: windowId, state: 'minimized', focused: false };
     tabs = {
-        create: vi.fn(async ({ url }) => {
-            tab.url ??= url;
-            return tab;
-        }),
         get: vi.fn(async () => tab),
         remove: vi.fn(async () => {
             tab = null;
@@ -23,6 +21,27 @@ beforeEach(() => {
             }),
             removeListener: vi.fn(),
         },
+    };
+    windowsApi = {
+        WINDOW_ID_NONE: -1,
+        create: vi.fn(async ({ url }) => {
+            tab.url ??= url;
+            return { ...win, tabs: [tab] };
+        }),
+        get: vi.fn(async (id) => (id === windowId ? win : null)),
+        remove: vi.fn(async () => {}),
+        onFocusChanged: {
+            addListener: vi.fn((listener) => {
+                focus = listener;
+            }),
+            removeListener: vi.fn(),
+        },
+    };
+    view = (id = tabId) => {
+        win.state = 'normal';
+        win.focused = true;
+        activate?.({ tabId: id, windowId });
+        focus?.(windowId);
     };
     page = {
         prepareWebComposer: vi.fn(() => 'ready'),
@@ -36,6 +55,7 @@ beforeEach(() => {
     ]);
     vi.stubGlobal('chrome', {
         tabs,
+        windows: windowsApi,
         scripting: { executeScript },
         i18n: { getUILanguage: () => 'en-US' },
     });
@@ -64,9 +84,11 @@ describe('Gemini Web tab lifecycle', () => {
             images: [],
             hasGeneratedImagePlaceholder: false,
         });
-        expect(tabs.create).toHaveBeenCalledWith({
+        expect(windowsApi.create).toHaveBeenCalledWith({
             url: 'https://gemini.google.com/u/0/app?hl=en',
-            active: false,
+            state: 'minimized',
+            focused: false,
+            type: 'normal',
         });
         expect(page.prepareWebComposer).toHaveBeenCalledWith({
             captureAvailability: true,
@@ -104,9 +126,11 @@ describe('Gemini Web tab lifecycle', () => {
             });
             await vi.advanceTimersByTimeAsync(1000);
             await request;
-            expect(tabs.create).toHaveBeenCalledExactlyOnceWith({
+            expect(windowsApi.create).toHaveBeenCalledExactlyOnceWith({
                 url: 'https://gemini.google.com/u/2/app?hl=en',
-                active: false,
+                state: 'minimized',
+                focused: false,
+                type: 'normal',
             });
             expect(page.prepareWebComposer).toHaveBeenCalledExactlyOnceWith({
                 captureAvailability: true,
@@ -128,7 +152,7 @@ describe('Gemini Web tab lifecycle', () => {
         await expect(
             sendWebTabMessage('test', { model: 'neon', temporaryChat: true })
         ).rejects.toThrow(error);
-        expect(tabs.create).toHaveBeenCalledTimes(1);
+        expect(windowsApi.create).toHaveBeenCalledTimes(1);
         expect(executeScript).toHaveBeenCalledTimes(1);
         expect(tabs.remove).toHaveBeenCalledExactlyOnceWith(tabId);
     });
@@ -174,7 +198,7 @@ describe('Gemini Web tab lifecycle', () => {
             /Model unavailable/
         );
         await Promise.all([failed, vi.advanceTimersByTimeAsync(1000)]);
-        expect(tabs.create).toHaveBeenCalledTimes(1);
+        expect(windowsApi.create).toHaveBeenCalledTimes(1);
         expect(page.submitWebPrompt).toHaveBeenCalledTimes(1);
     });
 
@@ -184,14 +208,14 @@ describe('Gemini Web tab lifecycle', () => {
             /open a new chat/
         );
         expect(executeScript).not.toHaveBeenCalled();
-        expect(tabs.create).toHaveBeenCalledTimes(1);
+        expect(windowsApi.create).toHaveBeenCalledTimes(1);
     });
 
-    it('leaves a tab alone if it has navigated to another site', async () => {
+    it('closes its minimized window if the page has navigated to another site', async () => {
         tab.url = 'https://example.org/';
         await expect(sendWebTabMessage('test', {})).rejects.toThrow();
         expect(executeScript).not.toHaveBeenCalled();
-        expect(tabs.remove).not.toHaveBeenCalled();
+        expect(tabs.remove).toHaveBeenCalledExactlyOnceWith(tabId);
     });
 
     it('does not retry an unconfirmed submission after a document change', async () => {
@@ -206,9 +230,9 @@ describe('Gemini Web tab lifecycle', () => {
         expect(page.readVisibleGeminiReply).not.toHaveBeenCalled();
     });
 
-    it('keeps going when the user opens the tab during preparation and leaves it open', async () => {
+    it('keeps going when the user restores the window during preparation and leaves it open', async () => {
         page.prepareWebComposer.mockImplementation(() => {
-            activate({ tabId });
+            view(tabId);
             return 'ready';
         });
         const request = sendWebTabMessage('test', {});
@@ -222,7 +246,7 @@ describe('Gemini Web tab lifecycle', () => {
     it('forwards the reply when the user opens the tab during a read and leaves it open', async () => {
         const onUpdate = vi.fn();
         page.readVisibleGeminiReply.mockImplementation(() => {
-            activate({ tabId });
+            view(tabId);
             return { text: 'complete', done: true };
         });
         const request = sendWebTabMessage('test', { onUpdate });
@@ -237,7 +261,7 @@ describe('Gemini Web tab lifecycle', () => {
         const path = '/u/2/app/current';
         page.readVisibleGeminiReply
             .mockImplementationOnce(() => {
-                activate({ tabId });
+                view(tabId);
                 return { text: 'unverified', done: true, path };
             })
             .mockReturnValue({ text: 'translation', done: true, path });
@@ -263,7 +287,7 @@ describe('Gemini Web tab lifecycle', () => {
         page.readVisibleGeminiReply.mockReturnValue(null);
         const request = sendWebTabMessage('source', { onUpdate, selectionTranslation: true });
         await vi.advanceTimersByTimeAsync(50);
-        activate({ tabId });
+        view(tabId);
         const failure = expect(request).rejects.toThrow(/could not be matched/);
         await Promise.all([failure, vi.advanceTimersByTimeAsync(1100)]);
         expect(page.submitWebPrompt).toHaveBeenCalledOnce();
@@ -273,7 +297,7 @@ describe('Gemini Web tab lifecycle', () => {
 
     it('still sends a translation if the user visits the tab before Send', async () => {
         page.stageWebPrompt.mockImplementationOnce(() => {
-            activate({ tabId });
+            view(tabId);
             return 'staged';
         });
         const request = sendWebTabMessage('message', { selectionTranslation: true });
@@ -287,17 +311,18 @@ describe('Gemini Web tab lifecycle', () => {
         await expect(
             sendWebTabMessage('test', { signal: AbortSignal.abort() })
         ).rejects.toMatchObject({ name: 'AbortError' });
-        expect(tabs.create).not.toHaveBeenCalled();
+        expect(windowsApi.create).not.toHaveBeenCalled();
     });
 
     it.each([true, false])(
-        'limits abort cleanup to the owned background tab (taken over = %s)',
+        'limits abort cleanup to the owned minimized window (taken over = %s)',
         async (takenOver) => {
             const controller = new AbortController();
             const request = sendWebTabMessage('test', { signal: controller.signal });
             await vi.advanceTimersByTimeAsync(20);
             expect(page.submitWebPrompt).toHaveBeenCalledTimes(1);
-            activate({ tabId: takenOver ? tabId : tabId + 1 });
+            if (takenOver) view(tabId);
+            else activate({ tabId: tabId + 1, windowId: windowId + 1 });
             const aborted = expect(request).rejects.toMatchObject({ name: 'AbortError' });
             controller.abort();
             await Promise.all([aborted, vi.advanceTimersByTimeAsync(1000)]);
@@ -412,19 +437,44 @@ describe('Gemini Web request progress and post-send protection', () => {
     const path = '/u/0/app/test-429';
     const savedUrl = `https://gemini.google.com${path}?hl=en`;
     const copyId = tabId + 1;
-    let copy, readCopy, onUpdate, onProgress;
+    const copyWindowId = windowId + 1;
+    let copy, copyWin, readCopy, onUpdate, onProgress;
+    const view = (id = tabId) => {
+        const target = id === copyId ? copyWin : win;
+        target.state = 'normal';
+        target.focused = true;
+        activate?.({ tabId: id, windowId: target.id });
+        focus?.(target.id);
+    };
     beforeEach(() => {
-        copy = { id: copyId, active: false, status: 'complete', url: savedUrl };
+        copy = {
+            id: copyId,
+            windowId: copyWindowId,
+            active: true,
+            status: 'complete',
+            url: savedUrl,
+        };
+        copyWin = { id: copyWindowId, state: 'minimized', focused: false };
         onUpdate = vi.fn();
         onProgress = vi.fn();
         readCopy = vi.fn(() => ({ path, done: true, text: 'recovered' }));
-        tabs.create.mockImplementation(async ({ url }) => {
-            if (url === savedUrl) return copy;
+        windowsApi.create.mockImplementation(async ({ url }) => {
+            if (url === savedUrl) return { ...copyWin, tabs: [copy] };
             tab.url = url;
-            return tab;
+            return { ...win, tabs: [tab] };
         });
-        tabs.get.mockImplementation(async (id) => (id === tabId ? tab : copy));
-        tabs.remove.mockImplementation(async () => {});
+        windowsApi.get.mockImplementation(async (id) => {
+            if (id === windowId) return win;
+            if (id === copyWindowId) return copyWin;
+            return null;
+        });
+        tabs.get.mockImplementation(async (id) =>
+            id === tabId ? tab : id === copyId ? copy : null
+        );
+        tabs.remove.mockImplementation(async (id) => {
+            if (id === tabId) tab = null;
+            if (id === copyId) copy = null;
+        });
         page.readVisibleGeminiReply.mockImplementation(() => {
             tab.url = savedUrl;
             return { path, done: false, text: '' };
@@ -443,7 +493,7 @@ describe('Gemini Web request progress and post-send protection', () => {
         page.readVisibleGeminiReply.mockReturnValue(new Promise(() => {}));
         const request = start();
         await vi.advanceTimersByTimeAsync(12500);
-        expect(tabs.create).toHaveBeenCalledOnce();
+        expect(windowsApi.create).toHaveBeenCalledOnce();
         tab.url = savedUrl;
         await vi.advanceTimersByTimeAsync(2500);
         expect(readCopy).toHaveBeenCalledExactlyOnceWith({
@@ -460,23 +510,24 @@ describe('Gemini Web request progress and post-send protection', () => {
     });
 
     it.each([
-        { url: 'https://example.org/u/0/app/elsewhere' },
-        { url: 'https://gemini.google.com/u/1/app/wrong' },
-        { url: savedUrl, pendingUrl: 'https://example.org/' },
-        { url: savedUrl, active: true },
-        { url: savedUrl + '&authuser=1' },
-    ])('skips a frozen tab without a stable matching URL %o', async (changes) => {
+        { changes: { url: 'https://example.org/u/0/app/elsewhere' }, viewed: false },
+        { changes: { url: 'https://gemini.google.com/u/1/app/wrong' }, viewed: false },
+        { changes: { url: savedUrl, pendingUrl: 'https://example.org/' }, viewed: false },
+        { changes: { url: savedUrl + '&authuser=1' }, viewed: false },
+        { changes: {}, viewed: true },
+    ])('skips a frozen tab without a stable matching URL %o', async ({ changes, viewed }) => {
         page.readVisibleGeminiReply.mockReturnValue(new Promise(() => {}));
         const controller = new AbortController();
         const request = start({ signal: controller.signal }).catch((e) => e);
         await vi.advanceTimersByTimeAsync(1000);
+        if (viewed) view(tabId);
         Object.assign(tab, changes);
         await vi.advanceTimersByTimeAsync(15000);
         controller.abort();
         await vi.advanceTimersByTimeAsync(1000);
         expect((await request).message).toBeTruthy();
-        expect(tabs.create).toHaveBeenCalledOnce();
-        expect(tabs.remove).not.toHaveBeenCalled();
+        expect(windowsApi.create).toHaveBeenCalledOnce();
+        expect(tabs.remove).toHaveBeenCalledTimes(viewed ? 0 : 1);
         expect(onUpdate).not.toHaveBeenCalled();
     });
 
@@ -492,7 +543,7 @@ describe('Gemini Web request progress and post-send protection', () => {
         expect(error.webSent).toBe(true);
         expect(error.message).not.toContain(savedUrl);
         expect(onUpdate).not.toHaveBeenCalled();
-        expect(tabs.remove).toHaveBeenCalledExactlyOnceWith(copyId);
+        expect(tabs.remove.mock.calls.flat().sort()).toEqual([tabId, copyId]);
     });
 
     it('recovers when the original document stops responding after the path is known', async () => {
@@ -564,7 +615,7 @@ describe('Gemini Web request progress and post-send protection', () => {
         await vi.advanceTimersByTimeAsync(1000);
         slow.resolve({ path, text: 'stale', done: true });
         await vi.advanceTimersByTimeAsync(10);
-        activate({ tabId });
+        view(tabId);
         await vi.advanceTimersByTimeAsync(2000);
         await expect(request).resolves.toMatchObject({ text: 'verified' });
         expect(onUpdate).toHaveBeenCalledExactlyOnceWith('verified', null);
@@ -585,7 +636,7 @@ describe('Gemini Web request progress and post-send protection', () => {
         const request = start();
         await vi.advanceTimersByTimeAsync(16000);
         await expect(request).resolves.toMatchObject({ text: 'caption', images: [image] });
-        expect(tabs.create).toHaveBeenCalledOnce();
+        expect(windowsApi.create).toHaveBeenCalledOnce();
         expect(page.submitWebPrompt).toHaveBeenCalledOnce();
     });
 
@@ -595,7 +646,7 @@ describe('Gemini Web request progress and post-send protection', () => {
             readCopy.mockReturnValueOnce({ path, done: false, text: 'partial' });
             const request = start({ selectionTranslation });
             await vi.advanceTimersByTimeAsync(11999);
-            expect(tabs.create).toHaveBeenCalledOnce();
+            expect(windowsApi.create).toHaveBeenCalledOnce();
             expect(stages()).toEqual(['loading', 'preparing', 'sending', 'generating']);
             await vi.advanceTimersByTimeAsync(2500);
             await expect(request).resolves.toMatchObject({ text: 'recovered' });
@@ -607,8 +658,13 @@ describe('Gemini Web request progress and post-send protection', () => {
                 'recovering',
                 'reading',
             ]);
-            expect(tabs.create).toHaveBeenCalledTimes(2);
-            expect(tabs.create).toHaveBeenLastCalledWith({ url: savedUrl, active: false });
+            expect(windowsApi.create).toHaveBeenCalledTimes(2);
+            expect(windowsApi.create).toHaveBeenLastCalledWith({
+                url: savedUrl,
+                state: 'minimized',
+                focused: false,
+                type: 'normal',
+            });
             const calls = executeScript.mock.calls
                 .map(([options]) => options)
                 .filter(({ target }) => target.tabId === copyId);
@@ -685,7 +741,7 @@ describe('Gemini Web request progress and post-send protection', () => {
         expect(error.webSent).toBe(true);
         expect(error.message).not.toContain(badPath);
         expect(onUpdate).not.toHaveBeenCalled();
-        expect(tabs.create).toHaveBeenCalledOnce();
+        expect(windowsApi.create).toHaveBeenCalledOnce();
     });
     it.each([
         { temporaryChat: true },
@@ -695,12 +751,12 @@ describe('Gemini Web request progress and post-send protection', () => {
         const controller = new AbortController();
         const request = start({ ...options, signal: controller.signal }).catch((e) => e);
         await vi.advanceTimersByTimeAsync(1000);
-        if (options.selectionTranslation) activate({ tabId });
+        if (options.selectionTranslation) view(tabId);
         await vi.advanceTimersByTimeAsync(15000);
         controller.abort();
         await vi.advanceTimersByTimeAsync(500);
         expect((await request).name).toBe('AbortError');
-        expect(tabs.create).toHaveBeenCalledOnce();
+        expect(windowsApi.create).toHaveBeenCalledOnce();
         expect(page.submitWebPrompt).toHaveBeenCalledOnce();
         expect(stages()).not.toContain('recovering');
     });
@@ -717,7 +773,7 @@ describe('Gemini Web request progress and post-send protection', () => {
         });
         const request = start();
         await vi.advanceTimersByTimeAsync(20000);
-        expect(tabs.create).toHaveBeenCalledOnce();
+        expect(windowsApi.create).toHaveBeenCalledOnce();
         await vi.advanceTimersByTimeAsync(6000);
         await expect(request).resolves.toMatchObject({ text: 'final' });
         expect(readCopy).toHaveBeenCalledOnce();
@@ -743,7 +799,7 @@ describe('Gemini Web request progress and post-send protection', () => {
         await expect(request).resolves.toMatchObject({
             text: expect.stringMatching(/^x+$/),
         });
-        expect(tabs.create).toHaveBeenCalledOnce();
+        expect(windowsApi.create).toHaveBeenCalledOnce();
         expect(onUpdate).toHaveBeenCalled();
         expect(vi.getTimerCount()).toBe(0);
     });
@@ -757,7 +813,7 @@ describe('Gemini Web request progress and post-send protection', () => {
         expect(error.message).toContain('timed out');
         expect(error.message).toContain(`href="${savedUrl}"`);
         expect(error.webSent).toBe(true);
-        expect(tabs.create).toHaveBeenCalledTimes(2);
+        expect(windowsApi.create).toHaveBeenCalledTimes(2);
         expect(page.submitWebPrompt).toHaveBeenCalledOnce();
         expect(readCopy).not.toHaveBeenCalled();
         expect(stages().filter((s) => s === 'generating').length).toBeGreaterThan(4);
@@ -774,7 +830,7 @@ describe('Gemini Web request progress and post-send protection', () => {
         const error = await request;
         expect(error.webSent).toBe(true);
         expect(error.message).not.toContain(savedUrl);
-        expect(tabs.create).toHaveBeenCalledOnce();
+        expect(windowsApi.create).toHaveBeenCalledOnce();
         expect(stages()).not.toContain('recovering');
     });
     it('marks a lost click result as uncertain without trying the button again', async () => {
@@ -789,9 +845,9 @@ describe('Gemini Web request progress and post-send protection', () => {
         const controller = new AbortController();
         const request = start({ signal: controller.signal }).catch((e) => e);
         await vi.advanceTimersByTimeAsync(11000);
-        tabs.create.mockImplementationOnce(async () => {
+        windowsApi.create.mockImplementationOnce(async () => {
             controller.abort();
-            return copy;
+            return { ...copyWin, tabs: [copy] };
         });
         await vi.advanceTimersByTimeAsync(2000);
         expect((await request).name).toBe('AbortError');
@@ -799,22 +855,22 @@ describe('Gemini Web request progress and post-send protection', () => {
         expect(readCopy).not.toHaveBeenCalled();
         expect(page.submitWebPrompt).toHaveBeenCalledOnce();
     });
-    it.each(['active', 'redirected'])(
-        'leaves a %s recovery page alone and takes the original result',
-        async (mode) => {
-            if (mode === 'redirected') copy.url = 'https://gemini.google.com/u/0/app/other';
-            else
-                readCopy.mockImplementation(() => {
-                    activate({ tabId: copyId });
-                    return { path, done: true, text: 'unverified' };
-                });
-            const request = start();
-            await vi.advanceTimersByTimeAsync(14000);
-            page.readVisibleGeminiReply.mockReturnValue({ path, done: true, text: 'original' });
-            await vi.advanceTimersByTimeAsync(1000);
-            await expect(request).resolves.toMatchObject({ text: 'original' });
-            expect(tabs.remove).toHaveBeenCalledExactlyOnceWith(tabId);
-            expect(onUpdate).toHaveBeenCalledExactlyOnceWith('original', null);
-        }
-    );
+    it.each([
+        ['active', [tabId]],
+        ['redirected', [tabId, copyId]],
+    ])('handles a %s recovery page and takes the original result', async (mode, removed) => {
+        if (mode === 'redirected') copy.url = 'https://gemini.google.com/u/0/app/other';
+        else
+            readCopy.mockImplementation(() => {
+                view(copyId);
+                return { path, done: true, text: 'unverified' };
+            });
+        const request = start();
+        await vi.advanceTimersByTimeAsync(14000);
+        page.readVisibleGeminiReply.mockReturnValue({ path, done: true, text: 'original' });
+        await vi.advanceTimersByTimeAsync(1000);
+        await expect(request).resolves.toMatchObject({ text: 'original' });
+        expect(tabs.remove.mock.calls.flat().sort()).toEqual(removed.sort());
+        expect(onUpdate).toHaveBeenCalledExactlyOnceWith('original', null);
+    });
 });

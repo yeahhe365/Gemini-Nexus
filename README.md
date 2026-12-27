@@ -15,7 +15,7 @@
   </p>
 </div>
 
-> **v5.8.27** Restarting the service worker during browser control no longer leaves a stale cursor on the page.
+> **v5.8.28** Gemini Web requests now use minimized windows, so they no longer appear in your tab strip.
 
 ![Gemini Nexus in Chrome, with the model picker, message composer and three quick actions](docs/images/nexus-en.webp)
 
@@ -29,9 +29,9 @@ On a wide screen, use the keyboard icon for shortcuts and the adjacent buttons f
 
 ### Data flow and risks
 
-**Gemini Web** chat requires no API key. Each time you send a message, the extension opens [Gemini](https://gemini.google.com/app) in a new background tab. It uses the visible controls to select a model, sends your message and the local context of the current conversation to Google, and reads the displayed answer. It closes background tabs when finished and leaves tabs you’ve visited open. Closing a tab does not delete chats from your Google account.
+**Gemini Web** chat requires no API key. Each time you send a message, the extension opens [Gemini](https://gemini.google.com/app) in its own minimized Chrome window, so the request never adds a tab to your tab strip. It uses the visible controls to select a model, sends your message and the local context of the current conversation to Google, and reads the displayed answer. It closes the request window when finished and leaves a window open if you’ve restored it. Closing a window does not delete chats from your Google account.
 
-After about 12 seconds without new text, the extension may open the saved chat once in a second background tab. It only reads the chat and accepts a complete reply if the account, chat address and original prompt all match. It skips this check for temporary chats, messages with attachments and tabs you’ve visited. If an error occurs after submission, the extension disables **Retry** for that message. Check Gemini before sending it again.
+After about 12 seconds without new text, the extension may open the saved chat once in a second minimized window. It only reads the chat and accepts a complete reply if the account, chat address and original prompt all match. It skips this check for temporary chats, messages with attachments and windows you’ve restored. If an error occurs after submission, the extension disables **Retry** for that message. Check Gemini before sending it again.
 
 Features such as **Gemini Web read-aloud** may still send selected text to Google through undocumented interfaces and store and use Google session credentials locally. Using these interfaces may violate Google’s terms of service. Regular Web chat no longer uses the old reverse-engineered requests.
 
@@ -158,7 +158,7 @@ Changes to the Gemini website can affect model selection and how the extension r
 
 #### Install from a ZIP file
 
-1. Extract `gemini-nexus-v5.8.27.zip` to a folder you plan to keep. If you already have the unpacked folder, skip this step. Published builds are listed under **Assets** on [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases).
+1. Extract `gemini-nexus-v5.8.28.zip` to a folder you plan to keep. If you already have the unpacked folder, skip this step. Published builds are listed under **Assets** on [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases).
 2. Open `chrome://extensions/` and enable **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder that contains `manifest.json`.
 4. Open Gemini Nexus and choose a provider in **Settings → API**. Check what data the provider receives before sending your first message.

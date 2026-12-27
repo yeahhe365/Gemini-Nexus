@@ -1,30 +1,70 @@
-// Track the tabs belonging to one request, including activation during tabs.create().
-// The composer and the optional read-only copy must never share a document ID.
+// Track the minimized windows belonging to one request. Chrome has no hidden-tab
+// API, so a request gets its own minimized window instead of a tab in the user's
+// tab strip. The composer and the optional read-only copy must never share a
+// document ID.
 export function createWebTabScope(signal) {
     const opened = new Set();
-    const activated = new Set();
-    const watch = ({ tabId }) => activated.add(tabId);
-    chrome.tabs.onActivated.addListener(watch);
+    const viewed = new Set();
+    const pagesByTab = new Map();
+    const pagesByWindow = new Map();
+    const remember = (page) => {
+        pagesByTab.set(page.tabId, page);
+        let pages = pagesByWindow.get(page.windowId);
+        if (!pages) pagesByWindow.set(page.windowId, (pages = new Set()));
+        pages.add(page);
+    };
+    const refreshViewed = async (page, windowId = page.windowId) => {
+        if (viewed.has(page)) return;
+        const win = await chrome.windows.get(windowId).catch(() => null);
+        if (win && win.state !== 'minimized') viewed.add(page);
+    };
+    const watchActivation = ({ tabId, windowId }) => {
+        const page = pagesByTab.get(tabId);
+        if (page) void refreshViewed(page, windowId);
+    };
+    const watchFocus = (windowId) => {
+        if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+        for (const page of pagesByWindow.get(windowId) || []) viewed.add(page);
+    };
+    chrome.tabs.onActivated.addListener(watchActivation);
+    chrome.windows.onFocusChanged.addListener(watchFocus);
     const closeAll = () => Promise.all([...opened].map((page) => page.close()));
     signal?.addEventListener('abort', closeAll, { once: true });
 
     async function open(url) {
         signal?.throwIfAborted();
-        const { id: tabId, active } = await chrome.tabs.create({ url, active: false });
-        if (active) activated.add(tabId);
+        const created = await chrome.windows.create({
+            url,
+            state: 'minimized',
+            focused: false,
+            type: 'normal',
+        });
+        let tab = created?.tabs?.find((item) => item.active) ?? created?.tabs?.[0];
+        if (!tab && created?.id) {
+            [tab] = await chrome.tabs.query({ windowId: created.id }).catch(() => []);
+        }
+        if (!created?.id || !tab?.id) {
+            if (created?.id) await chrome.windows.remove(created.id).catch(() => {});
+            throw new Error('Gemini window did not open');
+        }
+        const windowId = created.id;
+        const tabId = tab.id;
         let documentId, closing;
         const initial = new URL(url);
         const page = {
+            tabId,
+            windowId,
             path: initial.pathname,
             get viewed() {
-                return activated.has(tabId);
+                return viewed.has(page);
             },
             async inspect() {
                 const tab = await chrome.tabs.get(tabId).catch(() => null);
-                if (tab?.active) activated.add(tabId);
+                if (tab) await refreshViewed(page, tab.windowId ?? windowId);
                 return tab;
             },
             async run(func, ...args) {
+                await refreshViewed(page);
                 signal?.throwIfAborted();
                 const target = documentId
                     ? { tabId, documentIds: [documentId] }
@@ -44,19 +84,11 @@ export function createWebTabScope(signal) {
         async function closeOwnedTab() {
             if (page.viewed) return;
             const tab = await page.inspect();
-            if (!tab || page.viewed || (tab.pendingUrl && tab.pendingUrl !== url)) return;
-            if (tab.url && tab.url !== 'about:blank') {
-                if (!URL.canParse(tab.url)) return;
-                const current = new URL(tab.url);
-                if (
-                    current.origin !== initial.origin ||
-                    current.pathname.replace(/\/$/, '') !== page.path
-                )
-                    return;
-            }
+            if (!tab || page.viewed) return;
             await chrome.tabs.remove(tabId).catch(() => {});
         }
         opened.add(page);
+        remember(page);
         signal?.throwIfAborted();
         return page;
     }
@@ -67,7 +99,8 @@ export function createWebTabScope(signal) {
             try {
                 await closeAll();
             } finally {
-                chrome.tabs.onActivated.removeListener(watch);
+                chrome.tabs.onActivated.removeListener(watchActivation);
+                chrome.windows.onFocusChanged.removeListener(watchFocus);
             }
         },
     };
