@@ -19,6 +19,10 @@ beforeEach(() => {
             WINDOW_ID_NONE: -1,
             create: vi.fn(async () => ({ ...win, tabs: [tab] })),
             get: vi.fn(async (id) => (id === windowId ? win : null)),
+            update: vi.fn(async (id, changes) => {
+                if (id === windowId) Object.assign(win, changes);
+                return win;
+            }),
             remove: vi.fn(async () => {}),
             onFocusChanged: {
                 addListener: vi.fn((listener) => focusListeners.add(listener)),
@@ -117,6 +121,23 @@ describe('Gemini Web minimized window scope', () => {
         const scope = createWebTabScope();
         const page = await scope.open(url);
         expect(chrome.tabs.query).toHaveBeenCalledExactlyOnceWith({ windowId });
+        expect(page.viewed).toBe(false);
+        await scope.dispose();
+        expect(removeTab).toHaveBeenCalledExactlyOnceWith(tabId);
+    });
+
+    it('minimizes a window when Chrome ignores the initial minimized state', async () => {
+        win.state = 'normal';
+        chrome.windows.create.mockImplementationOnce(async () => ({
+            ...win,
+            tabs: [tab],
+        }));
+        const scope = createWebTabScope();
+        const page = await scope.open(url);
+        expect(chrome.windows.update).toHaveBeenCalledExactlyOnceWith(windowId, {
+            state: 'minimized',
+            focused: false,
+        });
         expect(page.viewed).toBe(false);
         await scope.dispose();
         expect(removeTab).toHaveBeenCalledExactlyOnceWith(tabId);

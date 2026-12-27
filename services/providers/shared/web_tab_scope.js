@@ -39,6 +39,17 @@ export function createWebTabScope(signal) {
             focused: false,
             type: 'normal',
         });
+        // Chrome on macOS can ignore the initial minimized state and return a
+        // normal unfocused window. Minimize it before registering the page so the
+        // initial activation cannot be mistaken for the user viewing the request.
+        if (created?.id && created.state !== 'minimized') {
+            await chrome.windows
+                .update(created.id, {
+                    state: 'minimized',
+                    focused: false,
+                })
+                .catch(() => {});
+        }
         let tab = created?.tabs?.find((item) => item.active) ?? created?.tabs?.[0];
         if (!tab && created?.id) {
             [tab] = await chrome.tabs.query({ windowId: created.id }).catch(() => []);

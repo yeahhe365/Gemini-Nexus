@@ -29,6 +29,10 @@ beforeEach(() => {
             return { ...win, tabs: [tab] };
         }),
         get: vi.fn(async (id) => (id === windowId ? win : null)),
+        update: vi.fn(async (id, changes) => {
+            if (id === windowId) Object.assign(win, changes);
+            return win;
+        }),
         remove: vi.fn(async () => {}),
         onFocusChanged: {
             addListener: vi.fn((listener) => {
