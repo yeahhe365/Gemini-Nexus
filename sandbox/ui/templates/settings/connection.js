@@ -194,7 +194,7 @@ export const ConnectionSettingsTemplate = `
 
                 <div class="setting-field">
                     <label for="mcp-server-name" data-i18n="mcpServerName">Name</label>
-                    <input type="text" id="mcp-server-name" class="settings-input settings-full-input" placeholder="Local Proxy">
+                    <input type="text" id="mcp-server-name" class="settings-input settings-full-input" data-i18n-placeholder="mcpServerNamePlaceholder">
                 </div>
                 <div class="setting-field">
                     <label for="mcp-transport" data-i18n="mcpTransport">Transport</label>

@@ -15,7 +15,7 @@
   </p>
 </div>
 
-> **v5.8.30** 全面国际化：右键菜单、YouTube 视频总结、Gemini Web 请求语言、错误提示与扩展元数据现在都跟随 Gemini Nexus 语言设置。
+> **v5.8.31** 补全工具栏错误提示、标签页锁定提示与 MCP 服务器名称占位符的中文本地化。
 
 ![Chrome 中的 Gemini Nexus，包含模型选择器、对话输入框和三个快捷入口](docs/images/nexus-zh.webp)
 
@@ -158,7 +158,7 @@ Gemini Nexus 可以选择连接到一个或多个外部 MCP 服务器（通过 *
 
 #### 从压缩包安装
 
-1. 将 `gemini-nexus-v5.8.30.zip` 解压到准备长期保留的目录。如果已有解压好的文件夹，可跳过此步。公开发布的安装包可在 [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases) 的 **Assets** 中查看。
+1. 将 `gemini-nexus-v5.8.31.zip` 解压到准备长期保留的目录。如果已有解压好的文件夹，可跳过此步。公开发布的安装包可在 [GitHub Releases](https://github.com/yeahhe365/Gemini-Nexus/releases) 的 **Assets** 中查看。
 2. 在 Chrome 地址栏打开 `chrome://extensions/`，开启右上角的**开发者模式**。
 3. 点击**加载已解压的扩展程序**，选择解压后包含 `manifest.json` 的文件夹。
 4. 打开 Gemini Nexus，在**设置 → API** 中选择模型服务。首次发送消息前，请了解所选服务会接收哪些数据。

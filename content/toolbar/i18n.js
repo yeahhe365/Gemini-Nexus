@@ -328,6 +328,10 @@
             selectionChanged: '原文已更改或无法编辑，请复制修正后的文字。',
             imageEditWebOnly: '图片编辑功能目前仅支持 Gemini Web。请切换到 Gemini Web 后重试。',
             imageLoadFailed: '无法读取这张图片，请尝试打开原图或换一张图片。',
+            backgroundUnavailable: '无法连接到 Gemini Nexus 后台，请稍后重试。',
+            requestFailed: '后台请求失败。',
+            screenCaptureFailed: '无法开始截屏，请重试。',
+            imageCropFailed: '图片裁剪失败，请尝试更换区域或图片。',
         },
         en: {
             captureProviderChanged:
@@ -338,6 +342,10 @@
                 'Image editing is currently only available with Gemini Web. Switch to Gemini Web and try again.',
             imageLoadFailed:
                 'Could not read this image. Try opening the original image or choose another one.',
+            backgroundUnavailable: 'Could not contact Gemini Nexus. Try again.',
+            requestFailed: 'Background request failed.',
+            screenCaptureFailed: 'Could not start screen capture.',
+            imageCropFailed: 'Image crop failed. Try a different region or image.',
         },
     };
 

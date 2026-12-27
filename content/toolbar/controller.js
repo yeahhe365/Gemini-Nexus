@@ -314,7 +314,11 @@
                     mode,
                 });
                 if (response?.status === 'error') {
-                    throw new Error(response.error || 'Could not start screen capture.');
+                    throw new Error(
+                        response.error ||
+                            window.GeminiToolbarStrings?.errors?.screenCaptureFailed ||
+                            'Could not start screen capture.'
+                    );
                 }
             } catch (error) {
                 if (!this.isCurrentCapture(requestId)) return;
@@ -347,7 +351,9 @@
                 if (this.capture !== crop) return;
                 this.capture = null;
                 await this.showExtensionError(
-                    error?.message || 'Image crop failed. Try a different region or image.'
+                    error?.message ||
+                        window.GeminiToolbarStrings?.errors?.imageCropFailed ||
+                        'Image crop failed. Try a different region or image.'
                 );
                 return;
             }

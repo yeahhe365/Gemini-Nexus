@@ -1,4 +1,4 @@
-import { t } from '../core/i18n.js';
+import { formatT, t } from '../core/i18n.js';
 import { TemplateIcons } from './templates/icons.js';
 
 export class TabSelectorController {
@@ -271,7 +271,7 @@ export class TabSelectorController {
             };
 
             this.triggerBtn.appendChild(faviconElement);
-            this.triggerBtn.title = `Locked: ${tab.title}`;
+            this.triggerBtn.title = formatT('lockedTabTitle', { title: tab.title });
             this.triggerBtn.classList.add('tab-switcher-locked');
         } else {
             this.resetTrigger();

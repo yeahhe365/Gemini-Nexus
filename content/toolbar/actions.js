@@ -40,7 +40,12 @@
     }
 
     function getRuntimeMessageErrorText(error) {
-        return error?.message || String(error) || 'Could not contact Gemini Nexus.';
+        return (
+            error?.message ||
+            String(error || '') ||
+            window.GeminiToolbarStrings?.errors?.backgroundUnavailable ||
+            'Could not contact Gemini Nexus.'
+        );
     }
 
     class ToolbarActions {
@@ -118,7 +123,11 @@
                         .then((response) => {
                             if (response?.status === 'error') {
                                 this.showRuntimeMessageError(
-                                    new Error(response.error || 'Background request failed.'),
+                                    new Error(
+                                        response.error ||
+                                            this.toolbarStrings?.errors?.requestFailed ||
+                                            'Background request failed.'
+                                    ),
                                     options
                                 );
                             }
